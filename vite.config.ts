@@ -40,10 +40,12 @@ function versionPlugin(): any {
 export default defineConfig({
   define: {
     __APP_BUILD_TIME__: JSON.stringify(currentBuildTime),
+    'process.env': {},
   },
   server: {
     port: 3000,
     host: '0.0.0.0',
+    allowedHosts: true,
   },
   resolve: {
     alias: {

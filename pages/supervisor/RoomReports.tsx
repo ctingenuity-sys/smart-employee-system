@@ -945,10 +945,11 @@ const RoomReports: React.FC = () => {
                                                     <div className="inline-flex items-center gap-1.5">
                                                         <button
                                                             onClick={() => setSelectedStickerRoom(room)}
-                                                            className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-300 hover:bg-amber-100 transition-colors cursor-pointer border border-amber-200/80 dark:border-amber-800/80"
-                                                            title={isAr ? 'طباعة باركود ولافتة الغرفة والمسح (مقاس كبير للأبواب)' : 'Print Room Barcode & Survey Sign'}
+                                                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-300 hover:bg-amber-100 transition-colors cursor-pointer border border-amber-200/80 dark:border-amber-800/80 flex items-center gap-1 font-bold text-xs"
+                                                            title={isAr ? 'طباعة باركود ولافتة الغرفة والمسح (مقاس كبير للأبواب وطابعات Zebra)' : 'Print Room Barcode & Survey Sign'}
                                                         >
                                                             <i className="fas fa-qrcode"></i>
+                                                            <span>{isAr ? 'الباركود' : 'Barcode'}</span>
                                                         </button>
                                                         <button
                                                             onClick={() => handleOpenModal(room)}

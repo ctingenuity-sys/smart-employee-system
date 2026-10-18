@@ -13,9 +13,9 @@ import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { DepartmentProvider } from './contexts/DepartmentContext';
 import Layout from './components/Layout';
+import Login from './pages/Login';
 
 // --- Lazy Loading Pages (Code Splitting) ---
-const Login = React.lazy(() => import('./pages/Login'));
 const SupervisorDashboard = React.lazy(() => import('./pages/SupervisorDashboard'));
 const SupervisorAttendance = React.lazy(() => import('./pages/supervisor/SupervisorAttendance'));
 const SupervisorEmployees = React.lazy(() => import('./pages/supervisor/SupervisorEmployees'));
@@ -159,6 +159,7 @@ const AppRoutes: React.FC = () => {
       <ErrorBoundary>
         <ReloadPrompt />
         <Routes>
+          <Route path="/" element={<Navigate to="/login" replace />} />
           {/* Public Routes */}
           <Route path="/ticket/:id" element={<Suspense fallback={<Loading />}><PatientTicket /></Suspense>} />
           <Route path="/public/report/:deviceId/:reportType" element={<Suspense fallback={<Loading />}><PublicReportViewer /></Suspense>} />
@@ -169,6 +170,7 @@ const AppRoutes: React.FC = () => {
           <Route path="/public-report" element={<Suspense fallback={<Loading />}><PublicReportViewer /></Suspense>} />
           <Route path="/radiology-logbook" element={<Suspense fallback={<Loading />}><StandaloneRadiologyLogbook /></Suspense>} />
           <Route path="/standalone-logbook" element={<Suspense fallback={<Loading />}><StandaloneRadiologyLogbook /></Suspense>} />
+          <Route path="/pacs-audit" element={<Navigate to="/supervisor" replace />} />
 
           <Route
             path="/login"
@@ -179,14 +181,19 @@ const AppRoutes: React.FC = () => {
                   normalizedRole === UserRole.USER.toLowerCase() ? <Navigate to="/user" replace /> :
                   (normalizedRole === UserRole.CATH_LAB.toLowerCase() || normalizedRole === 'cath_lab' || normalizedRole === 'cath' || normalizedRole === 'cathlab' || (user?.email || '').toLowerCase().includes('cath')) ? <Navigate to="/cath-lab-usage" replace /> :
                   normalizedRole === UserRole.CUSTODY_CLERK.toLowerCase() ? <Navigate to="/inventory" replace /> :
-                  normalizedRole === UserRole.ADMIN.toLowerCase() || normalizedRole === UserRole.SUPERVISOR.toLowerCase() || normalizedRole === UserRole.MANAGER.toLowerCase() ? <Navigate to="/supervisor" replace /> :
-                  <div className="flex items-center justify-center h-screen bg-slate-100">
-                      <div className="text-center p-8 bg-white rounded-2xl shadow-xl">
-                          <i className="fas fa-user-slash text-4xl text-red-500 mb-4"></i>
-                          <h2 className="text-xl font-bold text-slate-800">Account Not Found</h2>
-                          <p className="text-slate-500 mt-2">Your account details are missing. Please contact the administrator.</p>
-                          <button onClick={() => auth.signOut()} className="mt-6 px-6 py-2 bg-slate-800 text-white rounded-lg font-bold hover:bg-slate-700">
-                              Logout
+                  normalizedRole === UserRole.ADMIN.toLowerCase() || 
+                  normalizedRole === UserRole.SUPERVISOR.toLowerCase() || 
+                  normalizedRole === UserRole.MANAGER.toLowerCase() ||
+                  (normalizedRole && (normalizedRole.includes('supervisor') || normalizedRole.includes('manager') || normalizedRole.includes('مشرف') || normalizedRole.includes('مدير') || normalizedRole.includes('admin'))) ? <Navigate to="/supervisor" replace /> :
+                  <div className="flex items-center justify-center min-h-screen bg-slate-950 p-4" dir="rtl">
+                      <div className="text-center p-8 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl max-w-md w-full">
+                          <div className="w-16 h-16 bg-red-500/10 border border-red-500/30 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                              <i className="fas fa-user-slash text-2xl text-red-400"></i>
+                          </div>
+                          <h2 className="text-xl font-bold text-white mb-2">الحساب غير مسجل أو قيد المراجعة</h2>
+                          <p className="text-slate-400 text-sm mb-6">بيانات حسابك غير مكتملة، يرجى التواصل مع المشرف لتفعيل الدور أو تسجيل الخروج.</p>
+                          <button onClick={() => auth.signOut()} className="w-full px-6 py-3 bg-red-600 text-white rounded-xl font-bold hover:bg-red-500 transition-colors shadow-lg shadow-red-600/30">
+                              تسجيل الخروج
                           </button>
                       </div>
                   </div>

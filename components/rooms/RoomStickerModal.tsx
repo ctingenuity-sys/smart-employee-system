@@ -13,7 +13,8 @@ interface RoomStickerModalProps {
   onRoomUpdated?: (updated: RoomReportItem) => void;
 }
 
-export type StickerSizePreset = '100x80' | '100x140' | '100x70' | '70x50';
+export type StickerSizePreset = '100x150' | '100x140' | '100x100' | '100x80' | '100x70' | '70x50' | '50x30';
+export type QrScalePreset = 'normal' | 'large' | 'xlarge';
 
 export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
   room,
@@ -34,6 +35,8 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
 
   // Size preset: default is large 100x80mm door sign
   const [sizePreset, setSizePreset] = useState<StickerSizePreset>('100x80');
+  // QR Scale: 'large' is default for maximum scanning clarity
+  const [qrScale, setQrScale] = useState<QrScalePreset>('large');
   // Print mode: 'thermal' (exact single label) or 'a4' (multi-label sheet)
   const [printMode, setPrintMode] = useState<'thermal' | 'a4'>('thermal');
   // Visual theme: 'zebra_bw' (monochrome for thermal Zebra) or 'color'
@@ -49,15 +52,21 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
   // Dimensions lookup (in mm)
   const dimensions = useMemo(() => {
     switch (sizePreset) {
+      case '100x150':
+        return { width: 100, height: 150, labelAr: 'لافتة عملاقة 4×6 إنش (10×15 سم - الأوضح)', labelEn: 'Jumbo Wall Sign (100x150mm - 4x6")' };
       case '100x140':
         return { width: 100, height: 140, labelAr: 'لافتة جدارية كبيرة (10×14 سم)', labelEn: 'Extended Wall Sign (100x140mm)' };
+      case '100x100':
+        return { width: 100, height: 100, labelAr: 'لافتة مربعة كبيرة للباب (10×10 سم)', labelEn: 'Large Square Sign (100x100mm)' };
       case '100x70':
         return { width: 100, height: 70, labelAr: 'لافتة عريضة (10×7 سم)', labelEn: 'Wide Door Sign (100x70mm)' };
       case '70x50':
         return { width: 70, height: 50, labelAr: 'ملصق مدمج (7×5 سم)', labelEn: 'Compact Label (70x50mm)' };
+      case '50x30':
+        return { width: 50, height: 30, labelAr: 'ملصق زيبرا قياسي (5×3 سم)', labelEn: 'Standard Zebra Label (50x30mm)' };
       case '100x80':
       default:
-        return { width: 100, height: 80, labelAr: 'لافتة باب الغرفة (كبير 10×8 سم - موصى به)', labelEn: 'Room Door Sign (100x80mm - Recommended)' };
+        return { width: 100, height: 80, labelAr: 'لافتة باب الغرفة (10×8 سم - الحجم المعتمد)', labelEn: 'Room Door Sign (100x80mm - Recommended)' };
     }
   }, [sizePreset]);
 
@@ -150,11 +159,11 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
       try {
         const payload = publicUrl || (room.surveyUrl ? room.surveyUrl : `ROOM:${roomNumber}\nDEV:${device}\nEXP:${surveyDate}`);
         
-        // High resolution QR code (360px) pure black #000000
+        // High resolution QR code (480px) pure black #000000 with Level H error correction
         const dataUrl = await QRCode.toDataURL(payload, {
-          width: 360,
+          width: 480,
           margin: 1,
-          errorCorrectionLevel: 'M',
+          errorCorrectionLevel: 'H',
           color: {
             dark: '#000000',
             light: '#ffffff',
@@ -240,7 +249,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
     const h = dimensions.height;
 
     return `
-      <div class="room-sticker-card ${isZebra ? 'theme-zebra-bw' : 'theme-color'} size-${sizePreset}" dir="${isAr ? 'rtl' : 'ltr'}">
+      <div class="room-sticker-card ${isZebra ? 'theme-zebra-bw' : 'theme-color'} size-${sizePreset} qr-scale-${qrScale}" dir="${isAr ? 'rtl' : 'ltr'}">
         <!-- Header: Radiation Safety & Hospital -->
         <div class="card-header">
           <div class="header-left">
@@ -659,20 +668,29 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
               text-overflow: ellipsis;
             }
 
-            /* QR Container: LARGE HIGH RESOLUTION */
+            /* QR Container: LARGE HIGH RESOLUTION & SCALABLE */
             .theme-zebra-bw .qr-container {
               display: flex;
               flex-direction: column;
               align-items: center;
               justify-content: center;
-              width: 28mm;
-              min-width: 28mm;
+              width: 32mm;
+              min-width: 32mm;
             }
 
+            .theme-zebra-bw.qr-scale-normal .qr-container { width: 26mm; min-width: 26mm; }
+            .theme-zebra-bw.qr-scale-normal .qr-border-box { width: 24mm; height: 24mm; border: 1.6px solid #000000 !important; }
+
+            .theme-zebra-bw.qr-scale-large .qr-container { width: 34mm; min-width: 34mm; }
+            .theme-zebra-bw.qr-scale-large .qr-border-box { width: 32mm; height: 32mm; border: 2.2px solid #000000 !important; }
+
+            .theme-zebra-bw.qr-scale-xlarge .qr-container { width: 42mm; min-width: 42mm; }
+            .theme-zebra-bw.qr-scale-xlarge .qr-border-box { width: 40mm; height: 40mm; border: 2.6px solid #000000 !important; }
+
             .theme-zebra-bw .qr-border-box {
-              width: 25mm;
-              height: 25mm;
-              border: 1.6px solid #000000 !important;
+              width: 32mm;
+              height: 32mm;
+              border: 2px solid #000000 !important;
               padding: 0.6mm;
               border-radius: 1mm;
               background: #ffffff !important;
@@ -1031,17 +1049,20 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
             <div>
               <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1.5 flex items-center gap-1.5">
                 <i className="fas fa-expand text-indigo-500"></i>
-                {isAr ? 'حجم الملصق والباركود (مقاس مخصص للأبواب):' : 'Sticker Size Preset:'}
+                {isAr ? 'حجم الملصق واللافتة:' : 'Sticker Size Preset:'}
               </label>
               <select
                 value={sizePreset}
                 onChange={(e) => setSizePreset(e.target.value as StickerSizePreset)}
                 className="w-full text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
               >
-                <option value="100x80">{isAr ? 'لافتة باب الغرفة (كبير 10×8 سم) - موصى به' : 'Door Sign (Large 100x80mm) - Recommended'}</option>
+                <option value="100x150">{isAr ? 'لافتة عملاقة 4×6 إنش (10×15 سم - الأكبر والأوضح)' : 'Jumbo Wall Sign (100x150mm - 4x6")'}</option>
                 <option value="100x140">{isAr ? 'لوحة جدارية موسعة (10×14 سم - كبير جداً)' : 'Extended Wall Sign (100x140mm)'}</option>
+                <option value="100x100">{isAr ? 'لافتة مربعة كبيرة للباب (10×10 سم)' : 'Square Door Sign (100x100mm)'}</option>
+                <option value="100x80">{isAr ? 'لافتة باب الغرفة (10×8 سم - موصى به للأبواب)' : 'Door Sign (100x80mm - Recommended)'}</option>
                 <option value="100x70">{isAr ? 'لافتة عريضة (10×7 سم)' : 'Wide Door Sign (100x70mm)'}</option>
                 <option value="70x50">{isAr ? 'ملصق مدمج (7×5 سم)' : 'Compact Label (70x50mm)'}</option>
+                <option value="50x30">{isAr ? 'ملصق زيبرا قياسي (5×3 سم)' : 'Standard Zebra Label (50x30mm)'}</option>
               </select>
             </div>
 
@@ -1108,6 +1129,52 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                     />
                   </div>
                 )}
+              </div>
+            </div>
+
+            {/* 4. QR Code Size Scale Selector */}
+            <div className="col-span-1 md:col-span-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
+                <i className="fas fa-qrcode text-amber-500"></i>
+                <span>{isAr ? 'حجم الباركود (QR Code Size):' : 'QR Code Size Scale:'}</span>
+                <span className="text-[10px] text-slate-400 font-normal">
+                  {isAr ? '(تكبير الباركود لتسهيل القراءة بالهاتف)' : '(Larger QR for quick scanning)'}
+                </span>
+              </div>
+              <div className="inline-flex rounded-xl p-1 bg-slate-200/80 dark:bg-slate-800 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setQrScale('normal')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    qrScale === 'normal'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  {isAr ? 'عادي (26 مم)' : 'Normal (26mm)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrScale('large')}
+                  className={`px-3 py-1 rounded-lg text-xs font-black transition-all flex items-center gap-1 ${
+                    qrScale === 'large'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{isAr ? 'كبير (34 مم) ⭐ موصى به' : 'Large (34mm) ★ Recommended'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrScale('xlarge')}
+                  className={`px-3 py-1 rounded-lg text-xs font-black transition-all ${
+                    qrScale === 'xlarge'
+                      ? 'bg-black text-white dark:bg-amber-500 dark:text-black shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  {isAr ? 'عملاق (42 مم - وضوح فائق)' : 'Jumbo (42mm)'}
+                </button>
               </div>
             </div>
           </div>
@@ -1265,7 +1332,13 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                 {/* Big High-Contrast QR Code */}
                 <div className="flex flex-col items-center">
                   <div
-                    className={`w-28 h-28 p-1.5 rounded-2xl bg-white border-2 flex items-center justify-center ${
+                    className={`${
+                      qrScale === 'xlarge'
+                        ? 'w-36 h-36'
+                        : qrScale === 'large'
+                        ? 'w-32 h-32'
+                        : 'w-24 h-24'
+                    } p-1.5 rounded-2xl bg-white border-2 flex items-center justify-center transition-all ${
                       isZebra ? 'border-black' : 'border-slate-300 dark:border-slate-700 shadow-md'
                     }`}
                   >

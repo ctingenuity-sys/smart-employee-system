@@ -209,6 +209,22 @@ const translations: Record<string, { ar: string; en: string }> = {
   'cath.customBalloonPlaceholder': { ar: 'اكتب اسم البالون...', en: 'Type balloon name...' },
   
   'cath.repTitle': { ar: 'تقرير استخدام القسطرة', en: 'Cath-Lab Usage Report' },
+  'cath.hotline': { ar: 'حالة طوارئ (Hotline) / خط ساخن', en: 'Emergency / Hotline Case' },
+  'cath.hotlineOnly': { ar: 'حالات الخط الساخن (Hotline) فقط 🔥', en: 'Hotline Cases Only' },
+  'cath.regularOnly': { ar: 'الحالات العادية (غير الطارئة)', en: 'Regular Elective Cases' },
+  'cath.nationality': { ar: 'الجنسية', en: 'Nationality' },
+  'cath.coverage': { ar: 'نوع التغطية المالية', en: 'Coverage Type' },
+  'cath.cash': { ar: 'كاش (نقدي)', en: 'Cash' },
+  'cath.company': { ar: 'شركة / تأمين', en: 'Company / Insurance' },
+  'cath.ministry': { ar: 'وزارة الصحة / نفقة دولة', en: 'Ministry of Health' },
+  'cath.firstEcg': { ar: 'First ECG Time (وقت أول تخطيط قلب)', en: 'First ECG Time' },
+  'cath.arrivedCathLab': { ar: 'Arrived Cath Lab (وقت الوصول للقسطرة)', en: 'Arrived Cath Lab' },
+  'cath.vascularAccess': { ar: 'Vascular Access (وقت الدخول الوعائي)', en: 'Vascular Access' },
+  'cath.doorToDevice': { ar: 'Door to Device (وقت فتح الشريان والأداة)', en: 'Door to Device' },
+  'cath.endingTime': { ar: 'Time of Ending Procedure (وقت انتهاء القسطرة)', en: 'Ending Procedure Time' },
+  'cath.conclusion': { ar: 'Conclusion (النتيجة والتقرير الطبي)', en: 'Conclusion' },
+  'cath.editRecord': { ar: 'تعديل بيانات الحالة والأوقات', en: 'Edit Case & Timestamps' },
+  'cath.saveEdit': { ar: 'حفظ التعديلات', en: 'Save Changes' },
   'cath.repFrom': { ar: 'من', en: 'From' },
   'cath.repTo': { ar: 'إلى', en: 'To' },
   'cath.searchFileId': { ar: 'بحث برقم الملف', en: 'Search by file number' },
@@ -1378,14 +1394,18 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [language, setLanguage] = useState<Language>('ar');
 
   useEffect(() => {
+    try {
       const saved = localStorage.getItem('app_lang') as Language;
       if (saved) setLanguage(saved);
+    } catch (e) {}
   }, []);
 
   const toggleLanguage = () => {
     const newLang = language === 'ar' ? 'en' : 'ar';
     setLanguage(newLang);
-    localStorage.setItem('app_lang', newLang);
+    try {
+      localStorage.setItem('app_lang', newLang);
+    } catch (e) {}
   };
 
   const t = (key: string) => {

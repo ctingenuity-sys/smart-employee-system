@@ -86,6 +86,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "departmentId", "createdBy", "members", "createdAt"]
+    },
+    "cathLabRecord": {
+      "title": "Cath Lab Record",
+      "description": "Patient procedure and consumables record including Hotline STEMI protocols",
+      "type": "object",
+      "properties": {
+        "patientFileNumber": { "type": "string" },
+        "patientName": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "procedureType": { "type": "string" },
+        "isHotline": { "type": "boolean" },
+        "nationality": { "type": "string" },
+        "coverageType": { "type": "string", "enum": ["cash", "company", "ministry"] },
+        "firstEcgTime": { "type": "string" },
+        "arrivedCathLabTime": { "type": "string" },
+        "vascularAccessTime": { "type": "string" },
+        "doorToDeviceTime": { "type": "string" },
+        "endingProcedureTime": { "type": "string" },
+        "conclusion": { "type": "string" },
+        "departmentId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientFileNumber", "patientName", "doctorName", "date", "departmentId"]
     }
   },
   "firestore": {
@@ -112,6 +136,10 @@
     "/department_chat_groups/{groupId}": {
       "schema": "departmentChatGroup",
       "description": "Collection of employee chat groups"
+    },
+    "/cath_lab_records/{recordId}": {
+      "schema": "cathLabRecord",
+      "description": "Collection of cath lab procedure and hotline records"
     }
   }
 }

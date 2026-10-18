@@ -1,10 +1,13 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" class="dark" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1e293b" />
-    <title>نظام الموظفين الذكي</title>
+    <meta name="theme-color" content="#0f172a" />
+    <title>Smart Employee System1 - نظام الموظفين الذكي</title>
+    <meta name="description" content="نظام تسجيل وفهرسة حالات الأشعة والتصوير الطبي المستقل مع التصدير الرسمي لإكسل والطباعة المنسقة" />
+    <meta property="og:title" content="Smart Employee System1 - نظام الموظفين الذكي" />
+    <meta property="og:description" content="نظام تسجيل وفهرسة حالات الأشعة والتصوير الطبي المستقل مع التصدير الرسمي لإكسل والطباعة المنسقة" />
     
     <!-- Immediate Theme Initialization to prevent flash and preserve theme on reload -->
     <script>
@@ -28,11 +31,29 @@
           }
         } catch (e) {}
 
-        // Forward public direct deep-links to HashRouter if opened without hash
+        // Forward public direct deep-links or any route without hash to HashRouter
         try {
           var p = window.location.pathname;
-          if (p && (p.startsWith('/public') || p.startsWith('/ticket') || p.startsWith('/report')) && (!window.location.hash || window.location.hash === '#/')) {
+          if (p && !p.startsWith('/__') && !p.endsWith('.html') && p !== '/' && (!window.location.hash || window.location.hash === '#/')) {
             window.location.replace('/#' + p + window.location.search);
+          }
+        } catch (e) {}
+
+        // Clear any stale Service Workers and caches in dev/preview to prevent cached blank screens
+        try {
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(registrations) {
+              for (var i = 0; i < registrations.length; i++) {
+                registrations[i].unregister();
+              }
+            });
+          }
+          if (window.caches && caches.keys) {
+            caches.keys().then(function(keys) {
+              for (var i = 0; i < keys.length; i++) {
+                caches.delete(keys[i]);
+              }
+            });
           }
         } catch (e) {}
       })();
@@ -45,26 +66,11 @@
     <meta name="apple-mobile-web-app-title" content="نظام الموظفين">
     <meta name="mobile-web-app-capable" content="yes">
     
-    <!-- PWA Auto-Update Script for Chunk Errors -->
+    <!-- Error Monitoring -->
     <script>
       window.addEventListener('error', function(e) {
-        if (e.target && e.target.tagName === 'SCRIPT') {
-          const src = e.target.src || '';
-          if (src.includes('/assets/')) {
-            console.error('Failed to load script chunk. Unregistering service worker and reloading...');
-            if ('serviceWorker' in navigator) {
-              navigator.serviceWorker.getRegistrations().then(function(registrations) {
-                for(let registration of registrations) {
-                  registration.unregister();
-                }
-                setTimeout(function() { window.location.reload(); }, 500);
-              });
-            } else {
-              setTimeout(function() { window.location.reload(); }, 500);
-            }
-          }
-        }
-      }, true);
+        if (e && e.error) console.error('App error:', e.error);
+      });
     </script>
 
     <!-- Suppress Tailwind Production Warning -->
@@ -98,7 +104,8 @@
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript" defer></script>
     
     <script>
-      tailwind.config = {
+      window.tailwind = window.tailwind || {};
+      window.tailwind.config = {
         darkMode: 'class',
         theme: {
           extend: {
@@ -120,8 +127,11 @@
     </script>
     <style>
       body {
-        background-color: #f1f5f9;
-        font-family: 'Cairo', sans-serif; /* Updated to Cairo */
+        background-color: #0f172a;
+        color: #f8fafc;
+        font-family: 'Cairo', sans-serif;
+        margin: 0;
+        padding: 0;
       }
       html.dark body {
         background-color: #0f172a;
@@ -275,10 +285,30 @@
       }
     </style>
 
-<link rel="stylesheet" href="/index.css">
 </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="initial-app-loader" style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #0f172a; color: #f8fafc; font-family: 'Cairo', sans-serif; padding: 24px; text-align: center;">
+        <div style="width: 52px; height: 52px; border: 4px solid #334155; border-top-color: #3b82f6; border-radius: 50%; animation: initial-spin 1s linear infinite; margin-bottom: 20px;"></div>
+        <h2 style="margin: 0; font-size: 19px; font-weight: 700; color: #f8fafc;">نظام الموظفين الذكي</h2>
+        <p style="margin: 8px 0 0 0; font-size: 14px; font-weight: 500; color: #94a3b8;">جاري تشغيل واجهة النظام...</p>
+        <div id="loader-fallback-actions" style="display: none; margin-top: 24px;">
+          <p style="font-size: 13px; color: #cbd5e1; margin-bottom: 12px;">إذا استمر التحميل لفترة طويلة، يرجى النقر أدناه لتحديث النظام:</p>
+          <button onclick="if(window.caches&&caches.keys){caches.keys().then(function(k){return Promise.all(k.map(function(c){return caches.delete(c);}));}).then(function(){window.location.reload();});}else{window.location.reload();}" style="background-color: #2563eb; color: #ffffff; border: none; padding: 10px 24px; border-radius: 10px; font-family: 'Cairo', sans-serif; font-size: 14px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.4);">
+            إعادة تحميل ومسح الكاش
+          </button>
+        </div>
+      </div>
+      <style>
+        @keyframes initial-spin { to { transform: rotate(360deg); } }
+      </style>
+    </div>
+    <script>
+      setTimeout(function() {
+        var fb = document.getElementById('loader-fallback-actions');
+        if (fb) fb.style.display = 'block';
+      }, 4000);
+    </script>
     <script type="module" src="/index.tsx"></script>
 </body>
 </html>

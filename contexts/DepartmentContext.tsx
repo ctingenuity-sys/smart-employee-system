@@ -59,7 +59,10 @@ export const DepartmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 // Set default selected department
                 if (role === UserRole.ADMIN) {
                     // Admin can see all, default to all
-                    const saved = localStorage.getItem('selected_department_id');
+                    let saved: string | null = null;
+                    try {
+                        saved = localStorage.getItem('selected_department_id');
+                    } catch (e) {}
                     if (saved && depts.find(d => d.id === saved)) {
                         setSelectedDepartmentId(saved);
                     } else {
@@ -136,7 +139,9 @@ export const DepartmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // Save admin selection
     useEffect(() => {
         if (role === UserRole.ADMIN && selectedDepartmentId) {
-            localStorage.setItem('selected_department_id', selectedDepartmentId);
+            try {
+                localStorage.setItem('selected_department_id', selectedDepartmentId);
+            } catch (e) {}
         }
     }, [selectedDepartmentId, role]);
 

@@ -9,11 +9,21 @@ import { UserRole } from '../types';
 const OFFLINE_PUNCHES_KEY = 'offline_punches';
 
 const syncOfflinePunches = async () => {
-    if (!navigator.onLine) return;
-    const existingStr = localStorage.getItem(OFFLINE_PUNCHES_KEY);
+    if (typeof window === 'undefined' || !navigator.onLine) return;
+    let existingStr: string | null = null;
+    try {
+        existingStr = localStorage.getItem(OFFLINE_PUNCHES_KEY);
+    } catch (e) {
+        return;
+    }
     if (!existingStr) return;
-    const existing = JSON.parse(existingStr || '[]');
-    if (existing.length === 0) return;
+    let existing: any[] = [];
+    try {
+        existing = JSON.parse(existingStr || '[]');
+    } catch (e) {
+        return;
+    }
+    if (!Array.isArray(existing) || existing.length === 0) return;
 
     const successfulSyncs: number[] = [];
     
@@ -40,8 +50,10 @@ const syncOfflinePunches = async () => {
     
     if (successfulSyncs.length > 0) {
         const remaining = existing.filter((_: any, idx: number) => !successfulSyncs.includes(idx));
-        localStorage.setItem(OFFLINE_PUNCHES_KEY, JSON.stringify(remaining));
-        window.dispatchEvent(new Event('offline-sync-complete'));
+        try {
+            localStorage.setItem(OFFLINE_PUNCHES_KEY, JSON.stringify(remaining));
+            window.dispatchEvent(new Event('offline-sync-complete'));
+        } catch (e) {}
     }
 };
 
@@ -73,6 +85,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [permissions, setPermissions] = useState<string[]>([]);
 
   useEffect(() => {
+    let isResolved = false;
+    // Guaranteed fallback timeout to prevent any infinite freeze in iframes
+    const safetyTimer = setTimeout(() => {
+      if (!isResolved) {
+        isResolved = true;
+        setLoading(false);
+      }
+    }, 2500);
+
     const handleOnline = () => {
         syncOfflinePunches();
     };
@@ -81,11 +102,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const unsubscribe = auth.onAuthStateChanged(async (currentUser) => {
       if (currentUser) {
-        // Optimistic check
-        const cachedRole = localStorage.getItem("role");
-        const cachedName = localStorage.getItem("username");
-        if(cachedRole) setRole(cachedRole);
-        if(cachedName) setUserName(cachedName);
+        // Safe optimistic check
+        try {
+          const cachedRole = localStorage.getItem("role");
+          const cachedName = localStorage.getItem("username");
+          if(cachedRole) setRole(cachedRole);
+          if(cachedName) setUserName(cachedName);
+        } catch (e) {}
         setUser(currentUser);
 
         try {
@@ -201,8 +224,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setDepartmentId(data?.departmentId);
             setPermissions(userPerms); 
             
-            localStorage.setItem("role", userRole);
-            localStorage.setItem("username", name);
+            try {
+              localStorage.setItem("role", userRole);
+              localStorage.setItem("username", name);
+            } catch (e) {}
           } else {
             setRole(null);
             setUserName(currentUser.email || '');
@@ -218,13 +243,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUserName('');
         setDepartmentId(undefined);
         setPermissions([]);
-        localStorage.removeItem("role");
-        localStorage.removeItem("username");
+        try {
+          localStorage.removeItem("role");
+          localStorage.removeItem("username");
+        } catch (e) {}
       }
+      isResolved = true;
+      clearTimeout(safetyTimer);
       setLoading(false);
     });
 
     return () => {
+        isResolved = true;
+        clearTimeout(safetyTimer);
         unsubscribe();
         window.removeEventListener('online', handleOnline);
     };
@@ -232,8 +263,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   if (loading) {
       return (
-          <div className="h-screen flex items-center justify-center bg-slate-100">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+          <div className="min-h-screen flex flex-col items-center justify-center bg-slate-900 text-slate-100 p-6" dir="rtl">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/30 mb-5 animate-pulse">
+                  <i className="fas fa-hospital-user text-2xl text-white"></i>
+              </div>
+              <div className="w-10 h-10 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mb-4"></div>
+              <p className="text-base font-bold text-slate-200">جاري التحقق من الحساب وتسجيل الدخول...</p>
+              <p className="text-xs text-slate-400 mt-2">نظام الموظفين الذكي</p>
           </div>
       );
   }

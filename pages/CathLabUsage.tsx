@@ -129,6 +129,7 @@ const CathLabUsage: React.FC = () => {
 
     // Quick-View Modal State
     const [viewingHotlineRecord, setViewingHotlineRecord] = useState<CathLabRecord | null>(null);
+    const [printingSingleRecord, setPrintingSingleRecord] = useState<CathLabRecord | null>(null);
 
     // Report Hotline Filter
     const [reportHotlineFilter, setReportHotlineFilter] = useState<'all' | 'hotline' | 'regular'>('all');
@@ -163,7 +164,8 @@ const CathLabUsage: React.FC = () => {
     // Report State
     const [reportStart, setReportStart] = useState(new Date().toISOString().split('T')[0]);
     const [reportEnd, setReportEnd] = useState(new Date().toISOString().split('T')[0]);
-    const [reportMode, setReportMode] = useState<'records' | 'summary'>('records');
+    const [reportMode, setReportMode] = useState<'records' | 'cards' | 'summary'>('records');
+    const [printOrientation, setPrintOrientation] = useState<'landscape' | 'portrait'>('landscape');
     const [reportProcedureType, setReportProcedureType] = useState('all');
     const [reportDoctorName, setReportDoctorName] = useState('all');
     const [reportSearch, setReportSearch] = useState('');
@@ -513,20 +515,63 @@ const CathLabUsage: React.FC = () => {
         return Object.values(summary).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
     };
 
+    // Executive KPI Summary Counts for Print and Screen
+    const hotlineCount = filteredRecords.filter(r => r.isHotline).length;
+    const regularCount = filteredRecords.length - hotlineCount;
+    const totalStentsCount = filteredRecords.reduce((acc, r) => {
+        if (r.stents && r.stents.length > 0) {
+            return acc + r.stents.reduce((sAcc, s) => sAcc + (Number(s.count) || 0), 0);
+        }
+        return acc + (Number(r.stentCount) || (r.stentType ? 1 : 0));
+    }, 0);
+    const totalBalloonsCount = filteredRecords.reduce((acc, r) => {
+        if (r.balloons && r.balloons.length > 0) {
+            return acc + r.balloons.reduce((bAcc, b) => bAcc + (Number(b.count) || 0), 0);
+        }
+        return acc + (Number(r.balloonCount) || (r.balloonType ? 1 : 0));
+    }, 0);
+    const totalDcbsCount = filteredRecords.reduce((acc, r) => {
+        if (r.dcbs && r.dcbs.length > 0) {
+            return acc + r.dcbs.reduce((dAcc, d) => dAcc + (Number(d.count) || 0), 0);
+        }
+        return acc + (r.usedDcbPrevial ? (Number(r.dcbPrevialCount) || 1) : 0);
+    }, 0);
+
     return (
-        <div className="p-6 max-w-7xl mx-auto space-y-6">
+        <div className="p-6 max-w-7xl mx-auto space-y-6 print:p-0 print:m-0 print:max-w-none print:w-full print:space-y-4">
             <style>
                 {`
                 @media print {
                     @page {
-                        size: portrait;
+                        size: ${printingSingleRecord ? 'portrait' : printOrientation};
+                        margin: 6mm;
+                    }
+                    body {
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                        background-color: #ffffff !important;
+                    }
+                    .print\\:break-inside-avoid {
+                        break-inside: avoid !important;
+                        page-break-inside: avoid !important;
+                    }
+                    .print\\:hidden {
+                        display: none !important;
+                    }
+                    table {
+                        border-collapse: collapse !important;
+                        width: 100% !important;
+                    }
+                    th, td {
+                        border-color: #000000 !important;
                     }
                 }
                 `}
             </style>
             {toast && <Toast message={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
             
-            <div className="flex flex-wrap gap-2 mb-6 rtl:space-x-reverse print:hidden">
+            <div className={printingSingleRecord ? "print:hidden" : ""}>
+                <div className="flex flex-wrap gap-2 mb-6 rtl:space-x-reverse print:hidden">
                 <button onClick={() => setActiveTab('form')} className={`px-4 py-2 rounded-lg font-bold transition-colors ${activeTab === 'form' ? 'bg-indigo-600 text-white shadow' : 'bg-white text-slate-600 hover:bg-slate-50 border'}`}>
                     {t('cath.tabForm')}
                 </button>
@@ -1245,19 +1290,82 @@ const CathLabUsage: React.FC = () => {
             )}
 
             {activeTab === 'report' && (
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 animate-fade-in-up">
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 animate-fade-in-up print:p-0 print:border-0 print:shadow-none">
                     <PrintHeader
                         compact={true}
                         useOldLogo={true}
                         title={t('cath.repTitle')}
                         subtitle={`${t('cath.repFrom')} ${reportStart} ${t('cath.repTo')} ${reportEnd}${reportDoctorName !== 'all' ? ` | ${t('cath.doctorName')}: ${reportDoctorName}` : ''}${reportProcedureType !== 'all' ? ` | ${t('cath.procedureType')}: ${reportProcedureType}` : ''}${reportHotlineFilter !== 'all' ? (reportHotlineFilter === 'hotline' ? ' | حالات الخط الساخن (Hotline)' : ' | الحالات العادية') : ''} | ${language === 'en' ? 'Total Cases' : 'إجمالي الحالات'}: ${filteredRecords.length}`}
                     />
+
+                    {/* Executive KPI Summary Cards Bar (Printed with crisp high-contrast boxes like Hotline Tickets) */}
+                    <div className="my-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 print:grid-cols-6 print:gap-2 print:my-3">
+                        <div className="border-2 border-slate-800 bg-slate-50 print:bg-white p-2.5 rounded-xl text-center shadow-2xs print:shadow-none">
+                            <span className="block text-[11px] font-bold text-slate-600 print:text-black">إجمالي الحالات</span>
+                            <span className="block font-black text-xl text-indigo-700 print:text-black mt-0.5">{filteredRecords.length}</span>
+                            <span className="block text-[9px] text-slate-400 print:text-slate-600 font-bold">Total Cases</span>
+                        </div>
+                        <div className="border-2 border-rose-600 print:border-slate-800 bg-rose-50/60 print:bg-white p-2.5 rounded-xl text-center shadow-2xs print:shadow-none">
+                            <span className="block text-[11px] font-black text-rose-700 print:text-black flex items-center justify-center gap-1">
+                                <i className="fas fa-bolt text-rose-600 print:hidden text-xs"></i>
+                                <span>الخط الساخن</span>
+                            </span>
+                            <span className="block font-black text-xl text-rose-700 print:text-black mt-0.5">{hotlineCount}</span>
+                            <span className="block text-[9px] text-rose-600 print:text-slate-600 font-bold">Hotline STEMI</span>
+                        </div>
+                        <div className="border-2 border-slate-800 bg-slate-50 print:bg-white p-2.5 rounded-xl text-center shadow-2xs print:shadow-none">
+                            <span className="block text-[11px] font-bold text-slate-600 print:text-black">حالات عادية</span>
+                            <span className="block font-black text-xl text-slate-800 print:text-black mt-0.5">{regularCount}</span>
+                            <span className="block text-[9px] text-slate-400 print:text-slate-600 font-bold">Elective Cases</span>
+                        </div>
+                        <div className="border-2 border-slate-800 bg-slate-50 print:bg-white p-2.5 rounded-xl text-center shadow-2xs print:shadow-none">
+                            <span className="block text-[11px] font-bold text-slate-600 print:text-black">الدعامات (Stents)</span>
+                            <span className="block font-black text-xl text-slate-800 print:text-black mt-0.5">{totalStentsCount}</span>
+                            <span className="block text-[9px] text-slate-400 print:text-slate-600 font-bold">Total Stents</span>
+                        </div>
+                        <div className="border-2 border-slate-800 bg-slate-50 print:bg-white p-2.5 rounded-xl text-center shadow-2xs print:shadow-none">
+                            <span className="block text-[11px] font-bold text-slate-600 print:text-black">البالونات (Balloons)</span>
+                            <span className="block font-black text-xl text-slate-800 print:text-black mt-0.5">{totalBalloonsCount}</span>
+                            <span className="block text-[9px] text-slate-400 print:text-slate-600 font-bold">Total Balloons</span>
+                        </div>
+                        <div className="border-2 border-slate-800 bg-slate-50 print:bg-white p-2.5 rounded-xl text-center shadow-2xs print:shadow-none">
+                            <span className="block text-[11px] font-bold text-slate-600 print:text-black">بالونات DCB</span>
+                            <span className="block font-black text-xl text-slate-800 print:text-black mt-0.5">{totalDcbsCount}</span>
+                            <span className="block text-[9px] text-slate-400 print:text-slate-600 font-bold">DCB Balloons</span>
+                        </div>
+                    </div>
                     
                     <div className="flex flex-wrap justify-between items-center gap-4 mb-6 print:hidden bg-slate-50 p-4 rounded-xl border border-slate-200">
                         <div className="flex flex-wrap items-end gap-3">
-                            <div className="flex bg-white rounded-lg p-1 border border-slate-300 self-center">
-                                <button onClick={() => setReportMode('records')} className={`px-4 py-1.5 rounded-md text-sm font-bold cursor-pointer ${reportMode === 'records' ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}>{t('cath.repModeRecords')}</button>
-                                <button onClick={() => setReportMode('summary')} className={`px-4 py-1.5 rounded-md text-sm font-bold cursor-pointer ${reportMode === 'summary' ? 'bg-indigo-100 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'}`}>{t('cath.repModeSummary')}</button>
+                            {/* Report Mode: Master Table vs Cards (Like Hotline) vs Summary */}
+                            <div className="flex bg-white rounded-lg p-1 border border-slate-300 self-center shadow-2xs">
+                                <button 
+                                    type="button"
+                                    onClick={() => { setReportMode('records'); setPrintOrientation('landscape'); }} 
+                                    className={`px-3 py-1.5 rounded-md text-xs font-black cursor-pointer flex items-center gap-1.5 transition-colors ${reportMode === 'records' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    title="عرض وطباعة جدول الحالات الشامل"
+                                >
+                                    <i className="fas fa-table"></i>
+                                    <span>جدول منظم</span>
+                                </button>
+                                <button 
+                                    type="button"
+                                    onClick={() => { setReportMode('cards'); setPrintOrientation('portrait'); }} 
+                                    className={`px-3 py-1.5 rounded-md text-xs font-black cursor-pointer flex items-center gap-1.5 transition-colors ${reportMode === 'cards' ? 'bg-rose-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    title="عرض وطباعة بطاقات الحالات منظمة ومفصلة كبطاقة الخط الساخن لكل مريض"
+                                >
+                                    <i className="fas fa-id-card"></i>
+                                    <span>بطاقات منظمة</span>
+                                </button>
+                                <button 
+                                    type="button"
+                                    onClick={() => setReportMode('summary')} 
+                                    className={`px-3 py-1.5 rounded-md text-xs font-black cursor-pointer flex items-center gap-1.5 transition-colors ${reportMode === 'summary' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    title="عرض ملخص كميات المستلزمات"
+                                >
+                                    <i className="fas fa-chart-pie"></i>
+                                    <span>{t('cath.repModeSummary')}</span>
+                                </button>
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-slate-500 mb-1">تصنيف الحالة</label>
@@ -1305,193 +1413,533 @@ const CathLabUsage: React.FC = () => {
                                 </div>
                             </div>
                         </div>
-                        <div className="flex items-center gap-3">
-                            <div className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-sm flex items-center gap-2">
-                                <i className="fas fa-user-md"></i>
-                                <span>{language === 'en' ? 'Cases:' : 'عدد الحالات:'}</span>
-                                <span className="font-black text-base">{filteredRecords.length}</span>
+                        <div className="flex items-center gap-2">
+                            {/* Print Orientation Selector */}
+                            <div className="hidden sm:flex items-center bg-white border border-slate-300 rounded-xl p-1 text-xs font-bold shadow-2xs">
+                                <button
+                                    type="button"
+                                    onClick={() => setPrintOrientation('landscape')}
+                                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 ${printOrientation === 'landscape' ? 'bg-slate-800 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    title="طباعة بالعرض Landscape (مناسب للجدول الشامل)"
+                                >
+                                    <i className="fas fa-arrows-alt-h"></i>
+                                    <span>أفقي</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setPrintOrientation('portrait')}
+                                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 ${printOrientation === 'portrait' ? 'bg-slate-800 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'}`}
+                                    title="طباعة بالطول Portrait (مناسب لبطاقات الحالات)"
+                                >
+                                    <i className="fas fa-arrows-alt-v"></i>
+                                    <span>رأسي</span>
+                                </button>
                             </div>
-                            <button onClick={() => window.print()} className="bg-slate-800 text-white px-6 py-2 rounded-xl font-bold hover:bg-slate-700 flex items-center gap-2 cursor-pointer">
-                                <i className="fas fa-print"></i> {t('cath.repPrint')}
+                            <div className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs flex items-center gap-1.5">
+                                <i className="fas fa-user-md"></i>
+                                <span>{language === 'en' ? 'Cases:' : 'الحالات:'}</span>
+                                <span className="font-black text-sm">{filteredRecords.length}</span>
+                            </div>
+                            <button 
+                                onClick={() => window.print()} 
+                                className="bg-slate-900 text-white px-5 py-2 rounded-xl font-bold hover:bg-slate-800 flex items-center gap-2 cursor-pointer shadow-md transition-all active:scale-95"
+                                title="طباعة الصفحة بالكامل بتنسيق منظم عالي الجودة"
+                            >
+                                <i className="fas fa-print text-indigo-300"></i> 
+                                <span>{t('cath.repPrint')}</span>
                             </button>
                         </div>
                     </div>
 
                     <div className="overflow-x-auto">
                         {reportMode === 'records' ? (
-                        <table className="w-full text-sm rtl:text-right ltr:text-left">
-                            <thead className="bg-slate-100 text-slate-600 border-y-2 border-slate-800 print:text-black">
+                        <table className="w-full text-xs rtl:text-right ltr:text-left border-collapse border border-slate-300 print:border-black">
+                            <thead className="bg-slate-100 print:bg-slate-200 text-slate-900 print:text-black border-y-2 border-slate-800 print:border-black">
                                 <tr>
-                                    <th className="p-3">{t('cath.date')}</th>
-                                    <th className="p-3">{t('cath.procedureType')}</th>
-                                    <th className="p-3">{t('cath.fileId')}</th>
-                                    <th className="p-3">{t('cath.patientName')}</th>
-                                    <th className="p-3 whitespace-nowrap">الخط الساخن والتغطية</th>
-                                    <th className="p-3">{t('cath.stentType')}</th>
-                                    <th className="p-3">{t('cath.balloonType')}</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap">{t('cath.date')}</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap">{t('cath.procedureType')}</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap">{t('cath.fileId')}</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black">{t('cath.patientName')}</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap">الخط الساخن والتغطية</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black">{t('cath.stentType')}</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black">{t('cath.balloonType')}</th>
                                     {dcbs.map(d => (
-                                        <th key={d.id} className="p-3 whitespace-nowrap">{d.name}</th>
+                                        <th key={d.id} className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap">{d.name}</th>
                                     ))}
                                     {otherSupplies.map(o => (
-                                        <th key={o.id} className="p-3 whitespace-nowrap text-teal-700">{o.name}</th>
+                                        <th key={o.id} className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap text-teal-800 print:text-black">{o.name}</th>
                                     ))}
-                                    <th className="p-3">{t('cath.doctorName')}</th>
-                                    <th className="p-3 print:hidden">{t('cath.by')}</th>
-                                    {isAdmin && <th className="p-3 print:hidden text-center">إجراءات المشرف</th>}
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap">{t('cath.doctorName')}</th>
+                                    <th className="p-2 print:p-1.5 border border-slate-300 print:border-black print:hidden">{t('cath.by')}</th>
+                                    {isAdmin && <th className="p-2 print:p-1.5 border border-slate-300 print:border-black print:hidden text-center">إجراءات المشرف</th>}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200 print:divide-slate-400 print:text-black">
                                 {filteredRecords.length === 0 ? (
                                     <tr>
-                                        <td colSpan={8 + dcbs.length + otherSupplies.length + 1 + (isAdmin ? 1 : 0)} className="p-8 text-center text-slate-500 font-bold">{t('cath.repEmpty')}</td>
+                                        <td colSpan={8 + dcbs.length + otherSupplies.length + 1 + (isAdmin ? 1 : 0)} className="p-8 text-center text-slate-500 font-bold border border-slate-300 print:border-black">{t('cath.repEmpty')}</td>
                                     </tr>
                                 ) : (
                                     filteredRecords.map(r => (
-                                        <tr key={r.id} className={r.isHotline ? 'bg-rose-50/20 hover:bg-rose-50/40 transition-colors' : 'hover:bg-slate-50 transition-colors'}>
-                                            <td className="p-3 whitespace-nowrap">{r.date}</td>
-                                            <td className="p-3 font-bold text-indigo-600">{r.procedureType || 'CAG+PCI'}</td>
-                                            <td className="p-3 font-mono">{r.patientFileNumber}</td>
-                                            <td className="p-3 font-bold text-slate-800 print:text-black">{r.patientName}</td>
-                                            
-                                            {/* Hotline & Coverage Column */}
-                                            <td className="p-3">
-                                                {r.isHotline ? (
-                                                    <div className="flex flex-col gap-1 items-start">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setViewingHotlineRecord(r)}
-                                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 text-xs font-black hover:bg-rose-200 transition-colors cursor-pointer print:border print:border-rose-400"
-                                                            title="انقر لعرض تفاصيل الخط الساخن والأوقات والتقرير"
-                                                        >
-                                                            <i className="fas fa-bolt text-rose-600"></i>
-                                                            <span>Hotline</span>
-                                                        </button>
-                                                        <div className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                                                            <span className="text-slate-500">التغطية:</span>
-                                                            <span className="text-rose-800 font-black">{formatCoverageLabel(r.coverageType)}</span>
+                                        <React.Fragment key={r.id}>
+                                            <tr className={r.isHotline ? 'bg-rose-50/20 hover:bg-rose-50/40 transition-colors' : 'hover:bg-slate-50 transition-colors'}>
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black whitespace-nowrap font-mono">{r.date}</td>
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black font-bold text-indigo-700 print:text-black">{r.procedureType || 'CAG+PCI'}</td>
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black font-mono font-bold">{r.patientFileNumber}</td>
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black font-bold text-slate-900 print:text-black">{r.patientName}</td>
+                                                
+                                                {/* Hotline & Coverage Column */}
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black">
+                                                    {r.isHotline ? (
+                                                        <div className="flex flex-col gap-1 items-start">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setViewingHotlineRecord(r)}
+                                                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-black hover:bg-rose-200 transition-colors cursor-pointer print:border print:border-rose-400"
+                                                                title="انقر لعرض تفاصيل الخط الساخن والأوقات والتقرير"
+                                                            >
+                                                                <i className="fas fa-bolt text-rose-600"></i>
+                                                                <span>Hotline</span>
+                                                            </button>
+                                                            <div className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
+                                                                <span className="text-slate-500">التغطية:</span>
+                                                                <span className="text-rose-800 font-black">{formatCoverageLabel(r.coverageType)}</span>
+                                                            </div>
+                                                            {r.nationality && (
+                                                                <span className="text-[10px] text-slate-500 font-medium">({r.nationality})</span>
+                                                            )}
+                                                            {r.doorToDeviceTime && (
+                                                                <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-mono font-bold">
+                                                                    D2D: {r.doorToDeviceTime}
+                                                                </span>
+                                                            )}
                                                         </div>
-                                                        {r.nationality && (
-                                                            <span className="text-[10px] text-slate-500 font-medium">({r.nationality})</span>
-                                                        )}
-                                                        {r.doorToDeviceTime && (
-                                                            <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-mono font-bold">
-                                                                D2D: {r.doorToDeviceTime}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                ) : (
-                                                    <span className="text-slate-400 text-xs">-</span>
-                                                )}
-                                            </td>
-
-                                            <td className="p-3">
-                                                {r.stents && r.stents.length > 0 ? (
-                                                    r.stents.map((s, i) => <div key={i}>{s.name} {s.size ? `[${s.size}]` : ''} (x{s.count})</div>)
-                                                ) : (
-                                                    r.stentType ? `${r.stentType} ${r.stentCount && r.stentCount > 0 ? `(x${r.stentCount})` : ''}` : '-'
-                                                )}
-                                            </td>
-                                            <td className="p-3">
-                                                {r.balloons && r.balloons.length > 0 ? (
-                                                    r.balloons.map((s, i) => <div key={i}>{s.name} {s.size ? `[${s.size}]` : ''} (x{s.count})</div>)
-                                                ) : (
-                                                    r.balloonType ? `${r.balloonType} ${r.balloonCount && r.balloonCount > 0 ? `(x${r.balloonCount})` : ''}` : '-'
-                                                )}
-                                            </td>
-                                            {dcbs.map(d => {
-                                                const recordDcb = r.dcbs?.find(rd => rd.name.toLowerCase() === d.name.toLowerCase());
-                                                const isPrevial = d.name.toLowerCase().includes('previal') || d.name.toLowerCase().includes('dcb previal');
-                                                const isUsedPrevial = isPrevial && r.usedDcbPrevial;
-                                                const count = recordDcb ? recordDcb.count : (isUsedPrevial ? r.dcbPrevialCount : 0);
-                                                const size = recordDcb ? recordDcb.size : '';
-
-                                                return (
-                                                    <td key={d.id} className="p-3">
-                                                        {count && count > 0 ? (
-                                                            <div className="font-bold text-indigo-700">
-                                                                {size ? `[${size}] ` : ''}(x{count})
-                                                            </div>
-                                                        ) : (
-                                                            '-'
-                                                        )}
-                                                    </td>
-                                                );
-                                            })}
-                                            {otherSupplies.map(o => {
-                                                const recordOther = r.otherSupplies?.find(ro => ro.name.toLowerCase() === o.name.toLowerCase());
-                                                const count = recordOther ? recordOther.count : 0;
-                                                const size = recordOther ? recordOther.size : '';
-
-                                                return (
-                                                    <td key={o.id} className="p-3">
-                                                        {count && count > 0 ? (
-                                                            <div className="font-bold text-teal-700">
-                                                                {size ? `[${size}] ` : ''}(x{count})
-                                                            </div>
-                                                        ) : (
-                                                            '-'
-                                                        )}
-                                                    </td>
-                                                );
-                                            })}
-                                            <td className="p-3">{r.doctorName}</td>
-                                            <td className="p-3 print:hidden text-xs text-slate-500">{r.createdBy}</td>
-                                            {isAdmin && (
-                                                <td className="p-3 print:hidden text-center whitespace-nowrap">
-                                                    <div className="inline-flex items-center gap-1.5">
-                                                        <button 
-                                                            type="button" 
-                                                            onClick={() => handleOpenEdit(r)} 
-                                                            className="p-1.5 px-2 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer border border-indigo-200 text-xs font-bold flex items-center gap-1"
-                                                            title="تعديل بيانات الحالة والأوقات والكتابة"
-                                                        >
-                                                            <i className="fas fa-edit"></i>
-                                                            <span>تعديل</span>
-                                                        </button>
-                                                        <button 
-                                                            type="button" 
-                                                            onClick={() => handleDeleteRecord(r.id)} 
-                                                            className="p-1.5 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                                                            title="حذف الحالة"
-                                                        >
-                                                            <i className="fas fa-trash"></i>
-                                                        </button>
-                                                    </div>
+                                                    ) : (
+                                                        <span className="text-slate-400 text-xs">-</span>
+                                                    )}
                                                 </td>
+
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black">
+                                                    {r.stents && r.stents.length > 0 ? (
+                                                        r.stents.map((s, i) => <div key={i} className="font-bold text-slate-900 print:text-black">{s.name} {s.size ? `[${s.size}]` : ''} (x{s.count})</div>)
+                                                    ) : (
+                                                        r.stentType ? `${r.stentType} ${r.stentCount && r.stentCount > 0 ? `(x${r.stentCount})` : ''}` : '-'
+                                                    )}
+                                                </td>
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black">
+                                                    {r.balloons && r.balloons.length > 0 ? (
+                                                        r.balloons.map((s, i) => <div key={i} className="font-bold text-slate-900 print:text-black">{s.name} {s.size ? `[${s.size}]` : ''} (x{s.count})</div>)
+                                                    ) : (
+                                                        r.balloonType ? `${r.balloonType} ${r.balloonCount && r.balloonCount > 0 ? `(x${r.balloonCount})` : ''}` : '-'
+                                                    )}
+                                                </td>
+                                                {dcbs.map(d => {
+                                                    const recordDcb = r.dcbs?.find(rd => rd.name.toLowerCase() === d.name.toLowerCase());
+                                                    const isPrevial = d.name.toLowerCase().includes('previal') || d.name.toLowerCase().includes('dcb previal');
+                                                    const isUsedPrevial = isPrevial && r.usedDcbPrevial;
+                                                    const count = recordDcb ? recordDcb.count : (isUsedPrevial ? r.dcbPrevialCount : 0);
+                                                    const size = recordDcb ? recordDcb.size : '';
+
+                                                    return (
+                                                        <td key={d.id} className="p-2 print:p-1.5 border border-slate-300 print:border-black">
+                                                            {count && count > 0 ? (
+                                                                <div className="font-bold text-indigo-700 print:text-black">
+                                                                    {size ? `[${size}] ` : ''}(x{count})
+                                                                </div>
+                                                            ) : (
+                                                                '-'
+                                                            )}
+                                                        </td>
+                                                    );
+                                                })}
+                                                {otherSupplies.map(o => {
+                                                    const recordOther = r.otherSupplies?.find(ro => ro.name.toLowerCase() === o.name.toLowerCase());
+                                                    const count = recordOther ? recordOther.count : 0;
+                                                    const size = recordOther ? recordOther.size : '';
+
+                                                    return (
+                                                        <td key={o.id} className="p-2 print:p-1.5 border border-slate-300 print:border-black">
+                                                            {count && count > 0 ? (
+                                                                <div className="font-bold text-teal-700 print:text-black">
+                                                                    {size ? `[${size}] ` : ''}(x{count})
+                                                                </div>
+                                                            ) : (
+                                                                '-'
+                                                            )}
+                                                        </td>
+                                                    );
+                                                })}
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black font-bold">{r.doctorName}</td>
+                                                <td className="p-2 print:p-1.5 border border-slate-300 print:border-black print:hidden text-xs text-slate-500">{r.createdBy}</td>
+                                                {isAdmin && (
+                                                    <td className="p-2 print:p-1.5 border border-slate-300 print:border-black print:hidden text-center whitespace-nowrap">
+                                                        <div className="inline-flex items-center gap-1.5">
+                                                            {r.isHotline && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setPrintingSingleRecord(r)}
+                                                                    className="p-1 px-2 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer border border-rose-200 text-xs font-bold flex items-center gap-1 shadow-2xs"
+                                                                    title="طباعة نموذج الخط الساخن لهذه الحالة"
+                                                                >
+                                                                    <i className="fas fa-print"></i>
+                                                                    <span>نموذج</span>
+                                                                </button>
+                                                            )}
+                                                            <button 
+                                                                type="button" 
+                                                                onClick={() => handleOpenEdit(r)} 
+                                                                className="p-1 px-2 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer border border-indigo-200 text-xs font-bold flex items-center gap-1 shadow-2xs"
+                                                                title="تعديل بيانات الحالة والأوقات والكتابة"
+                                                            >
+                                                                <i className="fas fa-edit"></i>
+                                                                <span>تعديل</span>
+                                                            </button>
+                                                            <button 
+                                                                type="button" 
+                                                                onClick={() => handleDeleteRecord(r.id)} 
+                                                                className="p-1 px-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                                                title="حذف الحالة"
+                                                            >
+                                                                <i className="fas fa-trash"></i>
+                                                            </button>
+                                                        </div>
+                                                    </td>
+                                                )}
+                                            </tr>
+
+                                            {/* Dedicated Hotline Timestamps & Data Row (Appears prominently in Print and on screen) */}
+                                            {r.isHotline && (
+                                                <tr className="bg-rose-50/40 print:bg-white border-b-2 border-slate-800 print:border-black print:break-inside-avoid">
+                                                    <td colSpan={8 + dcbs.length + otherSupplies.length + 1 + (isAdmin ? 1 : 0)} className="p-2.5 print:p-2 border border-slate-300 print:border-black">
+                                                        <div className="bg-white print:bg-white p-3 rounded-xl border-2 border-rose-300 print:border-slate-800 shadow-2xs print:shadow-none space-y-2">
+                                                            {/* Header bar of hotline data */}
+                                                            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-slate-800 pb-1.5">
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    <span className="font-black text-rose-700 print:text-black text-xs md:text-sm flex items-center gap-1.5">
+                                                                        <i className="fas fa-bolt text-rose-600 print:hidden"></i>
+                                                                        <span>🔥 بروتوكول الخط الساخن (Hotline Emergency Protocol)</span>
+                                                                    </span>
+                                                                    <span className="bg-rose-100 print:bg-slate-200 text-rose-900 print:text-black font-black px-2.5 py-0.5 rounded text-xs border border-rose-300 print:border-slate-600">
+                                                                        جهة التغطية: {formatCoverageLabel(r.coverageType)}
+                                                                    </span>
+                                                                    {r.nationality && (
+                                                                        <span className="bg-slate-100 print:bg-slate-200 text-slate-800 print:text-black font-black px-2.5 py-0.5 rounded text-xs border border-slate-300 print:border-slate-600">
+                                                                            الجنسية: {r.nationality}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="flex items-center gap-2">
+                                                                    {r.doorToDeviceTime && (
+                                                                        <div className="bg-rose-600 print:bg-black text-white font-mono font-black px-3 py-1 rounded text-xs tracking-wider border border-rose-700 print:border-black">
+                                                                            Door to Device: {r.doorToDeviceTime}
+                                                                        </div>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setPrintingSingleRecord(r)}
+                                                                        className="print:hidden px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+                                                                    >
+                                                                        <i className="fas fa-print"></i>
+                                                                        <span>طباعة نموذج الحالة</span>
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* 5 Timestamps clearly printed with prominent high-contrast boxes */}
+                                                            <div>
+                                                                <span className="block text-[11px] font-black text-slate-800 print:text-black mb-1">
+                                                                    مسار الأوقات بالكامل (Protocol Timestamps):
+                                                                </span>
+                                                                <div className="grid grid-cols-5 gap-2 text-center">
+                                                                    <div className="bg-slate-50 print:bg-white p-2 rounded-lg border-2 border-slate-300 print:border-slate-800">
+                                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">1. First ECG Time</span>
+                                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black mt-0.5">{r.firstEcgTime || '-'}</span>
+                                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">أول تخطيط قلب</span>
+                                                                    </div>
+                                                                    <div className="bg-slate-50 print:bg-white p-2 rounded-lg border-2 border-slate-300 print:border-slate-800">
+                                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">2. Arrived Cath Lab</span>
+                                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black mt-0.5">{r.arrivedCathLabTime || '-'}</span>
+                                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">الوصول للمعمل</span>
+                                                                    </div>
+                                                                    <div className="bg-slate-50 print:bg-white p-2 rounded-lg border-2 border-slate-300 print:border-slate-800">
+                                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">3. Vascular Access</span>
+                                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black mt-0.5">{r.vascularAccessTime || '-'}</span>
+                                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">الدخول الوعائي</span>
+                                                                    </div>
+                                                                    <div className="bg-rose-50 print:bg-slate-100 p-2 rounded-lg border-2 border-rose-400 print:border-slate-800">
+                                                                        <span className="block text-[10px] font-black text-rose-700 print:text-black">4. Door to Device</span>
+                                                                        <span className="block font-mono font-black text-sm text-rose-700 print:text-black mt-0.5">{r.doorToDeviceTime || '-'}</span>
+                                                                        <span className="block text-[9px] text-rose-600 print:text-slate-900 font-black">من الباب للجهاز</span>
+                                                                    </div>
+                                                                    <div className="bg-slate-50 print:bg-white p-2 rounded-lg border-2 border-slate-300 print:border-slate-800">
+                                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">5. Ending Procedure</span>
+                                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black mt-0.5">{r.endingProcedureTime || '-'}</span>
+                                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">انتهاء الإجراء</span>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Medical Conclusion */}
+                                                            {r.conclusion && (
+                                                                <div className="bg-slate-50 print:bg-white p-2 rounded-lg border-2 border-slate-300 print:border-slate-800">
+                                                                    <span className="block text-[11px] font-black text-slate-800 print:text-black mb-0.5">
+                                                                        الخلاصة والتقرير الطبي (Conclusion):
+                                                                    </span>
+                                                                    <p className="text-xs font-bold text-slate-800 print:text-black whitespace-pre-wrap leading-relaxed">
+                                                                        {r.conclusion}
+                                                                    </p>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                </tr>
                                             )}
-                                        </tr>
+
+                                            {/* Regular Case Notes & Conclusion Sub-row if entered */}
+                                            {(!r.isHotline && r.conclusion) && (
+                                                <tr className="bg-slate-50/50 print:bg-white border-b-2 border-slate-300 print:border-black print:break-inside-avoid">
+                                                    <td colSpan={8 + dcbs.length + otherSupplies.length + 1 + (isAdmin ? 1 : 0)} className="p-2 border border-slate-300 print:border-black">
+                                                        <div className="bg-white print:bg-white p-2.5 rounded-lg border border-slate-300 print:border-slate-800 flex items-start gap-2">
+                                                            <span className="text-[11px] font-black text-slate-800 print:text-black whitespace-nowrap">
+                                                                تقرير وملاحظات الحالة:
+                                                            </span>
+                                                            <p className="text-xs font-bold text-slate-800 print:text-black whitespace-pre-wrap leading-relaxed">
+                                                                {r.conclusion}
+                                                            </p>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </React.Fragment>
                                     ))
                                 )}
                             </tbody>
                         </table>
+                        ) : reportMode === 'cards' ? (
+                        /* Detailed Cards View - Exactly organized like the Hotline sheet for each patient */
+                        <div className="space-y-4 print:space-y-4">
+                            {filteredRecords.length === 0 ? (
+                                <div className="p-12 text-center text-slate-500 font-bold bg-slate-50 rounded-2xl border border-slate-200">
+                                    {t('cath.repEmpty')}
+                                </div>
+                            ) : (
+                                filteredRecords.map((r) => (
+                                    <div 
+                                        key={r.id} 
+                                        className={`border-2 ${r.isHotline ? 'border-rose-600 print:border-slate-800' : 'border-slate-800'} rounded-2xl p-4 md:p-5 bg-white print:break-inside-avoid shadow-2xs print:shadow-none space-y-3`}
+                                    >
+                                        {/* Card Top Header */}
+                                        <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-slate-800 pb-2.5">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="font-mono font-black text-sm bg-slate-900 text-white px-2.5 py-1 rounded-lg">
+                                                    #{r.patientFileNumber}
+                                                </span>
+                                                <h4 className="font-black text-lg text-slate-900 print:text-black">
+                                                    {r.patientName}
+                                                </h4>
+                                                {r.isHotline ? (
+                                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-100 text-rose-800 text-xs font-black border border-rose-300 print:border-black print:bg-slate-200 print:text-black">
+                                                        <i className="fas fa-bolt text-rose-600 print:hidden"></i>
+                                                        <span>🔥 خط ساخن (Hotline STEMI)</span>
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold border border-slate-300 print:border-black print:bg-white print:text-black">
+                                                        <span>حالة اعتيادية / مجدولة</span>
+                                                    </span>
+                                                )}
+                                                {r.coverageType && (
+                                                    <span className="bg-slate-100 print:bg-slate-200 text-slate-800 print:text-black font-black px-2.5 py-0.5 rounded text-xs border border-slate-300 print:border-slate-600">
+                                                        التغطية: {formatCoverageLabel(r.coverageType)}
+                                                    </span>
+                                                )}
+                                                {r.nationality && (
+                                                    <span className="bg-slate-100 print:bg-slate-200 text-slate-800 print:text-black font-black px-2.5 py-0.5 rounded text-xs border border-slate-300 print:border-slate-600">
+                                                        الجنسية: {r.nationality}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            <div className="flex items-center gap-3">
+                                                <div className="flex items-center gap-3 text-xs font-black text-slate-700 print:text-black bg-slate-50 print:bg-white px-3 py-1.5 rounded-xl border border-slate-200 print:border-slate-800">
+                                                    <span><i className="far fa-calendar-alt text-indigo-600 print:hidden ml-1"></i>{r.date}</span>
+                                                    <span>|</span>
+                                                    <span><i className="fas fa-stethoscope text-indigo-600 print:hidden ml-1"></i>{r.procedureType || 'CAG+PCI'}</span>
+                                                    <span>|</span>
+                                                    <span><i className="fas fa-user-md text-indigo-600 print:hidden ml-1"></i>د. {r.doctorName}</span>
+                                                </div>
+
+                                                {/* Print Single Sheet & Supervisor Edit Buttons (Hidden on Print) */}
+                                                <div className="flex items-center gap-1.5 print:hidden">
+                                                    {r.isHotline && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setPrintingSingleRecord(r)}
+                                                            className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded-lg cursor-pointer flex items-center gap-1 shadow-2xs"
+                                                            title="طباعة نموذج الخط الساخن المنفرد"
+                                                        >
+                                                            <i className="fas fa-print"></i>
+                                                            <span>نموذج</span>
+                                                        </button>
+                                                    )}
+                                                    {isAdmin && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleOpenEdit(r)}
+                                                            className="px-2.5 py-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-lg cursor-pointer flex items-center gap-1 shadow-2xs"
+                                                            title="تعديل بيانات الحالة"
+                                                        >
+                                                            <i className="fas fa-edit"></i>
+                                                            <span>تعديل</span>
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* If Hotline: Complete 5 Protocol Timestamps in High-Contrast Boxed Grid */}
+                                        {r.isHotline && (
+                                            <div className="bg-rose-50/40 print:bg-white p-3 rounded-xl border-2 border-rose-300 print:border-slate-800 space-y-2">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="font-black text-xs md:text-sm text-rose-800 print:text-black flex items-center gap-1.5">
+                                                        <i className="fas fa-stopwatch text-rose-600 print:hidden"></i>
+                                                        <span>مسار وتوقيتات الخط الساخن (Emergency Protocol Timeline):</span>
+                                                    </span>
+                                                    {r.doorToDeviceTime && (
+                                                        <span className="bg-rose-600 print:bg-black text-white font-mono font-black px-3 py-0.5 rounded text-xs border border-rose-700 print:border-black">
+                                                            Door to Device: {r.doorToDeviceTime}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="grid grid-cols-5 gap-2 text-center pt-1">
+                                                    <div className="border-2 border-slate-300 print:border-slate-800 p-2 rounded-lg bg-white">
+                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">1. First ECG</span>
+                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black my-0.5">{r.firstEcgTime || '-'}</span>
+                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">أول تخطيط قلب</span>
+                                                    </div>
+                                                    <div className="border-2 border-slate-300 print:border-slate-800 p-2 rounded-lg bg-white">
+                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">2. Arrived Cath</span>
+                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black my-0.5">{r.arrivedCathLabTime || '-'}</span>
+                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">الوصول للمعمل</span>
+                                                    </div>
+                                                    <div className="border-2 border-slate-300 print:border-slate-800 p-2 rounded-lg bg-white">
+                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">3. Vascular Access</span>
+                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black my-0.5">{r.vascularAccessTime || '-'}</span>
+                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">الدخول الوعائي</span>
+                                                    </div>
+                                                    <div className="border-2 border-rose-400 print:border-slate-800 p-2 rounded-lg bg-rose-50 print:bg-slate-100">
+                                                        <span className="block text-[10px] font-black text-rose-700 print:text-black">4. Door to Device</span>
+                                                        <span className="block font-mono font-black text-sm text-rose-700 print:text-black my-0.5">{r.doorToDeviceTime || '-'}</span>
+                                                        <span className="block text-[9px] text-rose-600 print:text-slate-900 font-black">من الباب للجهاز</span>
+                                                    </div>
+                                                    <div className="border-2 border-slate-300 print:border-slate-800 p-2 rounded-lg bg-white">
+                                                        <span className="block text-[10px] font-black text-slate-600 print:text-black">5. Ending Proc.</span>
+                                                        <span className="block font-mono font-black text-sm text-slate-900 print:text-black my-0.5">{r.endingProcedureTime || '-'}</span>
+                                                        <span className="block text-[9px] text-slate-500 print:text-slate-800 font-bold">انتهاء الإجراء</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* Consumables Log Box */}
+                                        <div className="border-2 border-slate-800 rounded-xl p-3 bg-white space-y-1.5 text-xs">
+                                            <span className="block font-black text-slate-800 print:text-black border-b border-slate-200 pb-1">
+                                                المستلزمات والدعامات والبالونات المستهلكة (Consumables Log):
+                                            </span>
+                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-1">
+                                                <div className="p-2 bg-slate-50 print:bg-white rounded-lg border border-slate-200 print:border-slate-400">
+                                                    <span className="block text-[10px] font-bold text-slate-500 print:text-black">الدعامات (Stents):</span>
+                                                    <span className="font-black text-slate-900 print:text-black">
+                                                        {r.stents && r.stents.length > 0 
+                                                            ? r.stents.map(s => `${s.name} [${s.size||'-'}] (x${s.count})`).join(', ') 
+                                                            : (r.stentType ? `${r.stentType} (x${r.stentCount||1})` : 'لا يوجد')}
+                                                    </span>
+                                                </div>
+                                                <div className="p-2 bg-slate-50 print:bg-white rounded-lg border border-slate-200 print:border-slate-400">
+                                                    <span className="block text-[10px] font-bold text-slate-500 print:text-black">البالونات (Balloons):</span>
+                                                    <span className="font-black text-slate-900 print:text-black">
+                                                        {r.balloons && r.balloons.length > 0 
+                                                            ? r.balloons.map(b => `${b.name} [${b.size||'-'}] (x${b.count})`).join(', ') 
+                                                            : (r.balloonType ? `${r.balloonType} (x${r.balloonCount||1})` : 'لا يوجد')}
+                                                    </span>
+                                                </div>
+                                                <div className="p-2 bg-slate-50 print:bg-white rounded-lg border border-slate-200 print:border-slate-400">
+                                                    <span className="block text-[10px] font-bold text-slate-500 print:text-black">بالونات DCB:</span>
+                                                    <span className="font-black text-slate-900 print:text-black">
+                                                        {r.dcbs && r.dcbs.length > 0 
+                                                            ? r.dcbs.map(d => `${d.name} [${d.size||'-'}] (x${d.count})`).join(', ') 
+                                                            : (r.usedDcbPrevial ? `DCB Previal (x${r.dcbPrevialCount||1})` : 'لا يوجد')}
+                                                    </span>
+                                                </div>
+                                                <div className="p-2 bg-slate-50 print:bg-white rounded-lg border border-slate-200 print:border-slate-400">
+                                                    <span className="block text-[10px] font-bold text-slate-500 print:text-black">مستلزمات أخرى:</span>
+                                                    <span className="font-black text-slate-900 print:text-black">
+                                                        {r.otherSupplies && r.otherSupplies.length > 0 
+                                                            ? r.otherSupplies.map(o => `${o.name} [${o.size||'-'}] (x${o.count})`).join(', ') 
+                                                            : 'لا يوجد'}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Conclusion & Clinical Notes */}
+                                        {r.conclusion && (
+                                            <div className="border-2 border-slate-800 rounded-xl p-3 bg-slate-50 print:bg-white text-xs space-y-1">
+                                                <span className="block font-black text-slate-900 print:text-black">
+                                                    الخلاصة والتقرير الطبي وملاحظات الإجراء (Conclusion):
+                                                </span>
+                                                <p className="font-bold text-slate-800 print:text-black whitespace-pre-wrap leading-relaxed">
+                                                    {r.conclusion}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))
+                            )}
+                        </div>
                         ) : (
-                        <table className="w-full text-sm rtl:text-right ltr:text-left">
-                            <thead className="bg-slate-100 text-slate-600 border-y-2 border-slate-800 print:text-black">
+                        <table className="w-full text-xs rtl:text-right ltr:text-left border-collapse border border-slate-400 print:border-black">
+                            <thead className="bg-slate-100 print:bg-slate-200 text-slate-900 border-y-2 border-slate-800 print:border-black print:text-black">
                                 <tr>
-                                    <th className="p-3">{t('cath.summaryType')}</th>
-                                    <th className="p-3">{t('cath.summaryName')}</th>
-                                    <th className="p-3">{t('cath.summarySize')}</th>
-                                    <th className="p-3 text-center w-32">{t('cath.summaryCount')}</th>
+                                    <th className="p-2.5 border border-slate-400 print:border-black font-black">{t('cath.summaryType')}</th>
+                                    <th className="p-2.5 border border-slate-400 print:border-black font-black">{t('cath.summaryName')}</th>
+                                    <th className="p-2.5 border border-slate-400 print:border-black font-black">{t('cath.summarySize')}</th>
+                                    <th className="p-2.5 border border-slate-400 print:border-black font-black text-center w-32">{t('cath.summaryCount')}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200 print:divide-slate-400 print:text-black">
                                 {getSummaryData().length === 0 ? (
                                     <tr>
-                                        <td colSpan={4} className="p-8 text-center text-slate-500 font-bold">{t('cath.repEmpty')}</td>
+                                        <td colSpan={4} className="p-8 text-center text-slate-500 font-bold border border-slate-300 print:border-black">{t('cath.repEmpty')}</td>
                                     </tr>
                                 ) : (
                                     getSummaryData().map((s, idx) => (
                                         <tr key={idx}>
-                                            <td className="p-3 font-bold text-slate-700 whitespace-nowrap">{s.category}</td>
-                                            <td className="p-3 font-medium">{s.name}</td>
-                                            <td className="p-3 text-slate-600 font-mono">{s.size}</td>
-                                            <td className="p-3 font-bold text-lg text-indigo-600 bg-indigo-50 text-center">{s.count}</td>
+                                            <td className="p-2.5 border border-slate-300 print:border-black font-bold text-slate-700 whitespace-nowrap">{s.category}</td>
+                                            <td className="p-2.5 border border-slate-300 print:border-black font-medium">{s.name}</td>
+                                            <td className="p-2.5 border border-slate-300 print:border-black text-slate-600 font-mono">{s.size}</td>
+                                            <td className="p-2.5 border border-slate-300 print:border-black font-black text-base text-indigo-700 bg-indigo-50/50 print:bg-white text-center">{s.count}</td>
                                         </tr>
                                     ))
                                 )}
                             </tbody>
                         </table>
                         )}
+                    </div>
+
+                    {/* Official Signatures Block for Main Report Print */}
+                    <div className="hidden print:grid grid-cols-3 gap-6 pt-6 mt-6 text-center border-t-2 border-slate-800 print:break-inside-avoid">
+                        <div className="space-y-6">
+                            <span className="block text-xs font-black text-slate-900 print:text-black">توقيع الطبيب المشرف / المعالج:</span>
+                            <div className="border-b-2 border-slate-800 w-3/4 mx-auto"></div>
+                        </div>
+                        <div className="space-y-6">
+                            <span className="block text-xs font-black text-slate-900 print:text-black">تمريض وفنيو القسطرة:</span>
+                            <div className="border-b-2 border-slate-800 w-3/4 mx-auto"></div>
+                        </div>
+                        <div className="space-y-6">
+                            <span className="block text-xs font-black text-slate-900 print:text-black">اعتماد رئيس قسم القسطرة:</span>
+                            <div className="border-b-2 border-slate-800 w-3/4 mx-auto"></div>
+                        </div>
                     </div>
                     <PrintFooter />
                 </div>
@@ -1598,21 +2046,35 @@ const CathLabUsage: React.FC = () => {
                             )}
                         </div>
 
-                        <div className="mt-6 flex justify-between items-center border-t pt-4">
-                            {isAdmin && (
+                        <div className="mt-6 flex flex-wrap justify-between items-center gap-3 border-t pt-4">
+                            <div className="flex flex-wrap items-center gap-2">
                                 <button
                                     type="button"
                                     onClick={() => {
                                         const rec = viewingHotlineRecord;
                                         setViewingHotlineRecord(null);
-                                        handleOpenEdit(rec);
+                                        setPrintingSingleRecord(rec);
                                     }}
-                                    className="px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-sm hover:bg-indigo-100 flex items-center gap-2 cursor-pointer"
+                                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm flex items-center gap-2 cursor-pointer shadow-sm transition-colors"
                                 >
-                                    <i className="fas fa-edit"></i>
-                                    <span>تعديل بيانات وأوقات هذه الحالة</span>
+                                    <i className="fas fa-print"></i>
+                                    <span>طباعة استمارة الحالة الفردية</span>
                                 </button>
-                            )}
+                                {isAdmin && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const rec = viewingHotlineRecord;
+                                            setViewingHotlineRecord(null);
+                                            handleOpenEdit(rec);
+                                        }}
+                                        className="px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-sm hover:bg-indigo-100 flex items-center gap-2 cursor-pointer"
+                                    >
+                                        <i className="fas fa-edit"></i>
+                                        <span>تعديل بيانات وأوقات هذه الحالة</span>
+                                    </button>
+                                )}
+                            </div>
                             <button
                                 type="button"
                                 onClick={() => setViewingHotlineRecord(null)}
@@ -1890,6 +2352,204 @@ const CathLabUsage: React.FC = () => {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+            </div>
+
+            {/* Dedicated Single Patient Printable Hotline Sheet */}
+            {printingSingleRecord && (
+                <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm overflow-y-auto p-4 md:p-8 flex flex-col items-center print:static print:bg-white print:p-0 print:m-0 print:block print:w-full print:h-auto">
+                    <div className="w-full max-w-4xl bg-white rounded-2xl shadow-2xl p-6 md:p-10 border border-slate-300 print:border-none print:shadow-none print:p-2 print:max-w-none print:w-full space-y-6">
+                        {/* Non-print action bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4 print:hidden">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-lg">
+                                    <i className="fas fa-print"></i>
+                                </div>
+                                <div>
+                                    <h3 className="text-lg font-black text-slate-800">
+                                        معاينة طباعة استمارة طوارئ الخط الساخن (Hotline Protocol Sheet)
+                                    </h3>
+                                    <p className="text-xs text-slate-500 font-medium">
+                                        الملف: {printingSingleRecord.patientFileNumber} | المريض: {printingSingleRecord.patientName}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => window.print()}
+                                    className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md flex items-center gap-2 cursor-pointer transition-colors"
+                                >
+                                    <i className="fas fa-print"></i>
+                                    <span>طباعة الاستمارة الآن</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setPrintingSingleRecord(null)}
+                                    className="px-4 py-2.5 rounded-xl border border-slate-300 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer transition-colors"
+                                >
+                                    إغلاق
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Printable Sheet Content */}
+                        <PrintHeader
+                            compact={false}
+                            useOldLogo={true}
+                            title="استمارة بروتوكول الخط الساخن والقسطرة الطارئة"
+                            subtitle="STEMI / Primary PCI Emergency Cath-Lab Protocol & Audit Sheet"
+                        />
+
+                        {/* Patient & Administrative Data Box */}
+                        <div className="border-2 border-slate-800 rounded-xl p-4 bg-slate-50/50 print:bg-white space-y-3">
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-500 print:text-black">رقم الملف (File No):</span>
+                                    <span className="font-mono font-black text-base text-slate-900 print:text-black">{printingSingleRecord.patientFileNumber}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-500 print:text-black">اسم المريض (Patient Name):</span>
+                                    <span className="font-black text-base text-slate-900 print:text-black">{printingSingleRecord.patientName}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-500 print:text-black">الجنسية (Nationality):</span>
+                                    <span className="font-black text-base text-slate-900 print:text-black">{printingSingleRecord.nationality || '-'}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-500 print:text-black">جهة التغطية (Coverage):</span>
+                                    <span className="font-black text-base text-rose-700 print:text-black underline">{formatCoverageLabel(printingSingleRecord.coverageType)}</span>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm border-t border-slate-300 pt-2">
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-500 print:text-black">الطبيب المعالج (Consultant):</span>
+                                    <span className="font-black text-slate-900 print:text-black">{printingSingleRecord.doctorName}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-500 print:text-black">تاريخ الإجراء (Date):</span>
+                                    <span className="font-mono font-black text-slate-900 print:text-black">{printingSingleRecord.date}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-xs font-bold text-slate-500 print:text-black">نوع الإجراء (Procedure):</span>
+                                    <span className="font-black text-indigo-700 print:text-black">{printingSingleRecord.procedureType || 'CAG+PCI'}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Timestamps Protocol Timeline (Prominently Highlighted) */}
+                        <div className="border-2 border-slate-800 rounded-xl p-4 bg-white space-y-3">
+                            <div className="flex items-center justify-between border-b-2 border-slate-800 pb-2">
+                                <h4 className="font-black text-base text-slate-900 print:text-black flex items-center gap-2">
+                                    <i className="fas fa-stopwatch text-rose-600 print:hidden"></i>
+                                    <span>سلسلة أوقات مسار الخط الساخن (Clinical Protocol Timestamps)</span>
+                                </h4>
+                                {printingSingleRecord.doorToDeviceTime && (
+                                    <div className="bg-rose-600 print:bg-black text-white font-mono font-black px-3 py-1 rounded text-sm">
+                                        Door to Device: {printingSingleRecord.doorToDeviceTime}
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-5 gap-3 text-center pt-2">
+                                <div className="border-2 border-slate-300 print:border-slate-800 p-3 rounded-xl bg-slate-50 print:bg-white">
+                                    <span className="block text-xs font-black text-slate-600 print:text-black">1. First ECG Time</span>
+                                    <span className="block font-mono font-black text-xl text-slate-900 print:text-black my-1">{printingSingleRecord.firstEcgTime || '-'}</span>
+                                    <span className="block text-[10px] text-slate-500 print:text-slate-800 font-bold">أول تخطيط قلب</span>
+                                </div>
+                                <div className="border-2 border-slate-300 print:border-slate-800 p-3 rounded-xl bg-slate-50 print:bg-white">
+                                    <span className="block text-xs font-black text-slate-600 print:text-black">2. Arrived Cath Lab</span>
+                                    <span className="block font-mono font-black text-xl text-slate-900 print:text-black my-1">{printingSingleRecord.arrivedCathLabTime || '-'}</span>
+                                    <span className="block text-[10px] text-slate-500 print:text-slate-800 font-bold">الوصول للمعمل</span>
+                                </div>
+                                <div className="border-2 border-slate-300 print:border-slate-800 p-3 rounded-xl bg-slate-50 print:bg-white">
+                                    <span className="block text-xs font-black text-slate-600 print:text-black">3. Vascular Access</span>
+                                    <span className="block font-mono font-black text-xl text-slate-900 print:text-black my-1">{printingSingleRecord.vascularAccessTime || '-'}</span>
+                                    <span className="block text-[10px] text-slate-500 print:text-slate-800 font-bold">الدخول الوعائي</span>
+                                </div>
+                                <div className="border-2 border-rose-500 print:border-slate-800 p-3 rounded-xl bg-rose-50 print:bg-slate-100">
+                                    <span className="block text-xs font-black text-rose-700 print:text-black">4. Door to Device</span>
+                                    <span className="block font-mono font-black text-xl text-rose-700 print:text-black my-1">{printingSingleRecord.doorToDeviceTime || '-'}</span>
+                                    <span className="block text-[10px] text-rose-600 print:text-slate-900 font-black">من الباب للجهاز</span>
+                                </div>
+                                <div className="border-2 border-slate-300 print:border-slate-800 p-3 rounded-xl bg-slate-50 print:bg-white">
+                                    <span className="block text-xs font-black text-slate-600 print:text-black">5. Ending Procedure</span>
+                                    <span className="block font-mono font-black text-xl text-slate-900 print:text-black my-1">{printingSingleRecord.endingProcedureTime || '-'}</span>
+                                    <span className="block text-[10px] text-slate-500 print:text-slate-800 font-bold">انتهاء الإجراء</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Consumables Used Box */}
+                        <div className="border-2 border-slate-800 rounded-xl p-4 bg-white space-y-2">
+                            <h4 className="font-black text-sm text-slate-900 print:text-black border-b border-slate-200 pb-1">
+                                المستلزمات والدعامات والبالونات المستخدمة (Consumables Log):
+                            </h4>
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                                <div>
+                                    <span className="font-bold text-slate-500 print:text-black">الدعامات (Stents): </span>
+                                    <span className="font-bold text-slate-900 print:text-black">
+                                        {printingSingleRecord.stents && printingSingleRecord.stents.length > 0
+                                            ? printingSingleRecord.stents.map(s => `${s.name} [${s.size||'-'}] (x${s.count})`).join(', ')
+                                            : (printingSingleRecord.stentType || 'لا يوجد')}
+                                    </span>
+                                </div>
+                                <div>
+                                    <span className="font-bold text-slate-500 print:text-black">البالونات (Balloons): </span>
+                                    <span className="font-bold text-slate-900 print:text-black">
+                                        {printingSingleRecord.balloons && printingSingleRecord.balloons.length > 0
+                                            ? printingSingleRecord.balloons.map(b => `${b.name} [${b.size||'-'}] (x${b.count})`).join(', ')
+                                            : (printingSingleRecord.balloonType || 'لا يوجد')}
+                                    </span>
+                                </div>
+                                <div>
+                                    <span className="font-bold text-slate-500 print:text-black">بالونات DCB: </span>
+                                    <span className="font-bold text-slate-900 print:text-black">
+                                        {printingSingleRecord.dcbs && printingSingleRecord.dcbs.length > 0
+                                            ? printingSingleRecord.dcbs.map(d => `${d.name} [${d.size||'-'}] (x${d.count})`).join(', ')
+                                            : (printingSingleRecord.usedDcbPrevial ? `DCB Previal (x${printingSingleRecord.dcbPrevialCount})` : 'لا يوجد')}
+                                    </span>
+                                </div>
+                                <div>
+                                    <span className="font-bold text-slate-500 print:text-black">مستلزمات أخرى: </span>
+                                    <span className="font-bold text-slate-900 print:text-black">
+                                        {printingSingleRecord.otherSupplies && printingSingleRecord.otherSupplies.length > 0
+                                            ? printingSingleRecord.otherSupplies.map(o => `${o.name} [${o.size||'-'}] (x${o.count})`).join(', ')
+                                            : 'لا يوجد'}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Medical Conclusion */}
+                        <div className="border-2 border-slate-800 rounded-xl p-4 bg-white space-y-2">
+                            <h4 className="font-black text-sm text-slate-900 print:text-black">
+                                الخلاصة والتقرير الطبي وملاحظات الإجراء (Conclusion & Procedure Notes):
+                            </h4>
+                            <p className="text-sm font-bold text-slate-900 print:text-black bg-slate-50 print:bg-slate-100 p-3 rounded-lg border border-slate-300 whitespace-pre-wrap min-h-[70px]">
+                                {printingSingleRecord.conclusion || 'لا توجد ملاحظات إضافية.'}
+                            </p>
+                        </div>
+
+                        {/* Signatures Block */}
+                        <div className="grid grid-cols-3 gap-6 pt-4 text-center border-t-2 border-slate-800">
+                            <div className="space-y-6">
+                                <span className="block text-xs font-black text-slate-800 print:text-black">توقيع الطبيب المعالج (Operator):</span>
+                                <div className="border-b-2 border-slate-400 print:border-black w-3/4 mx-auto"></div>
+                            </div>
+                            <div className="space-y-6">
+                                <span className="block text-xs font-black text-slate-800 print:text-black">تمريض / فني القسطرة (Cath Tech):</span>
+                                <div className="border-b-2 border-slate-400 print:border-black w-3/4 mx-auto"></div>
+                            </div>
+                            <div className="space-y-6">
+                                <span className="block text-xs font-black text-slate-800 print:text-black">اعتماد مشرف القسم (Supervisor):</span>
+                                <div className="border-b-2 border-slate-400 print:border-black w-3/4 mx-auto"></div>
+                            </div>
+                        </div>
+
+                        <PrintFooter />
                     </div>
                 </div>
             )}

@@ -13,7 +13,7 @@ interface RoomStickerModalProps {
   onRoomUpdated?: (updated: RoomReportItem) => void;
 }
 
-export type StickerSizePreset = '100x150' | '100x140' | '100x100' | '100x80' | '100x70' | '70x50' | '50x30';
+export type StickerSizePreset = '100x150' | '100x140' | '100x100' | '100x80' | '100x70' | '70x50' | '50x30' | 'custom';
 export type QrScalePreset = 'normal' | 'large' | 'xlarge';
 
 export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
@@ -35,6 +35,16 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
 
   // Size preset: default is large 100x80mm door sign
   const [sizePreset, setSizePreset] = useState<StickerSizePreset>('100x80');
+  const [customWidthMm, setCustomWidthMm] = useState<number>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('room_sticker_custom_w') : null;
+    const n = saved ? parseFloat(saved) : 100;
+    return Number.isFinite(n) && n >= 25 && n <= 195 ? n : 100;
+  });
+  const [customHeightMm, setCustomHeightMm] = useState<number>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('room_sticker_custom_h') : null;
+    const n = saved ? parseFloat(saved) : 80;
+    return Number.isFinite(n) && n >= 20 && n <= 280 ? n : 80;
+  });
   // QR Scale: 'large' is default for maximum scanning clarity
   const [qrScale, setQrScale] = useState<QrScalePreset>('large');
   // Print mode: 'thermal' (exact single label) or 'a4' (multi-label sheet)
@@ -52,6 +62,16 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
   // Dimensions lookup (in mm)
   const dimensions = useMemo(() => {
     switch (sizePreset) {
+      case 'custom': {
+        const w = Math.max(25, Math.min(195, Number(customWidthMm) || 100));
+        const h = Math.max(20, Math.min(280, Number(customHeightMm) || 80));
+        return {
+          width: w,
+          height: h,
+          labelAr: `مقاس مخصص (${w}×${h} مم)`,
+          labelEn: `Custom (${w}×${h}mm)`,
+        };
+      }
       case '100x150':
         return { width: 100, height: 150, labelAr: 'لافتة عملاقة 4×6 إنش (10×15 سم - الأوضح)', labelEn: 'Jumbo Wall Sign (100x150mm - 4x6")' };
       case '100x140':
@@ -68,7 +88,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
       default:
         return { width: 100, height: 80, labelAr: 'لافتة باب الغرفة (10×8 سم - الحجم المعتمد)', labelEn: 'Room Door Sign (100x80mm - Recommended)' };
     }
-  }, [sizePreset]);
+  }, [sizePreset, customWidthMm, customHeightMm]);
 
   // Sync state when room changes
   useEffect(() => {
@@ -344,6 +364,10 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
     const rawCard = generateStickerRawHtml();
     const w = dimensions.width;
     const h = dimensions.height;
+    const a4Cols = Math.max(1, Math.floor((194 + 6) / (w + 6)));
+    const scaleFactor = Math.min(1, w / 97, h / 77);
+    const innerW = (w / scaleFactor).toFixed(3);
+    const innerH = (h / scaleFactor).toFixed(3);
     let contentHtml = '';
 
     if (printMode === 'thermal') {
@@ -354,8 +378,8 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
       `;
     } else {
       // A4 Sheet mode
-      const count = Math.max(1, Math.min(12, copiesCount));
-      const stickers = Array(count).fill(rawCard).join('');
+      const count = Math.max(1, Math.min(24, copiesCount));
+      const stickers = Array(count).fill(`<div class="a4-sticker-slot">${rawCard}</div>`).join('');
       contentHtml = `
         <div class="a4-sheet-wrapper">
           ${stickers}
@@ -411,12 +435,30 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
             .a4-sheet-wrapper {
               width: 210mm;
               min-height: 297mm;
-              padding: 10mm;
+              padding: 8mm;
               display: grid;
-              grid-template-columns: repeat(2, ${w}mm);
-              gap: 8mm 10mm;
+              grid-template-columns: repeat(${a4Cols}, ${w}mm);
+              gap: 6mm;
               justify-content: center;
               align-content: start;
+            }
+            .a4-sticker-slot {
+              width: ${w}mm;
+              height: ${h}mm;
+              overflow: hidden;
+              position: relative;
+              page-break-inside: avoid;
+            }
+            .a4-sticker-slot .room-sticker-card {
+              position: absolute;
+              top: 0;
+              left: 0;
+              width: ${innerW}mm;
+              height: ${innerH}mm;
+              max-width: none;
+              max-height: none;
+              transform: scale(${scaleFactor});
+              transform-origin: top left;
             }
             `}
 
@@ -1053,7 +1095,17 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
               </label>
               <select
                 value={sizePreset}
-                onChange={(e) => setSizePreset(e.target.value as StickerSizePreset)}
+                onChange={(e) => {
+                  const val = e.target.value as StickerSizePreset;
+                  setSizePreset(val);
+                  if (val !== 'custom') {
+                    const [pw, ph] = val.split('x').map(Number);
+                    if (pw && ph) {
+                      setCustomWidthMm(pw);
+                      setCustomHeightMm(ph);
+                    }
+                  }
+                }}
                 className="w-full text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
               >
                 <option value="100x150">{isAr ? 'لافتة عملاقة 4×6 إنش (10×15 سم - الأكبر والأوضح)' : 'Jumbo Wall Sign (100x150mm - 4x6")'}</option>
@@ -1063,6 +1115,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                 <option value="100x70">{isAr ? 'لافتة عريضة (10×7 سم)' : 'Wide Door Sign (100x70mm)'}</option>
                 <option value="70x50">{isAr ? 'ملصق مدمج (7×5 سم)' : 'Compact Label (70x50mm)'}</option>
                 <option value="50x30">{isAr ? 'ملصق زيبرا قياسي (5×3 سم)' : 'Standard Zebra Label (50x30mm)'}</option>
+                <option value="custom">{isAr ? 'مقاس مخصص (تحديد العرض والطول يدوياً)' : 'Custom Size (Width × Height)'}</option>
               </select>
             </div>
 
@@ -1122,15 +1175,69 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                     <input
                       type="number"
                       min={1}
-                      max={8}
+                      max={24}
                       value={copiesCount}
-                      onChange={(e) => setCopiesCount(Math.max(1, parseInt(e.target.value) || 1))}
+                      onChange={(e) => setCopiesCount(Math.max(1, Math.min(24, parseInt(e.target.value, 10) || 1)))}
                       className="w-10 text-xs font-bold bg-transparent text-center text-slate-800 dark:text-white outline-none"
                     />
                   </div>
                 )}
               </div>
             </div>
+
+            {/* Custom Width x Height Controls when printing on A4 or custom size selected */}
+            {(printMode === 'a4' || sizePreset === 'custom') && (
+              <div className="col-span-1 md:col-span-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
+                  <i className="fas fa-ruler-combined text-indigo-500"></i>
+                  <span>{isAr ? 'مقاس الملصق على ورقة A4 (العرض × الطول):' : 'Custom Sticker Dimensions (W × H):'}</span>
+                  <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 font-black">
+                    {`${(dimensions.width / 10).toFixed(1)} × ${(dimensions.height / 10).toFixed(1)} ${isAr ? 'سم' : 'cm'}`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] font-bold text-slate-500">{isAr ? 'العرض (مم):' : 'W (mm):'}</span>
+                    <input
+                      type="number"
+                      min={25}
+                      max={195}
+                      value={sizePreset === 'custom' ? customWidthMm : dimensions.width}
+                      onChange={(e) => {
+                        const v = Math.max(25, Math.min(195, Number(e.target.value) || 25));
+                        setCustomWidthMm(v);
+                        if (sizePreset !== 'custom') {
+                          setCustomHeightMm(dimensions.height);
+                          setSizePreset('custom');
+                        }
+                        try { localStorage.setItem('room_sticker_custom_w', String(v)); } catch {}
+                      }}
+                      className="w-14 text-xs font-mono font-black bg-transparent text-center text-slate-800 dark:text-white outline-none"
+                    />
+                  </div>
+                  <span className="text-xs font-black text-slate-400">×</span>
+                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] font-bold text-slate-500">{isAr ? 'الطول (مم):' : 'H (mm):'}</span>
+                    <input
+                      type="number"
+                      min={20}
+                      max={280}
+                      value={sizePreset === 'custom' ? customHeightMm : dimensions.height}
+                      onChange={(e) => {
+                        const v = Math.max(20, Math.min(280, Number(e.target.value) || 20));
+                        setCustomHeightMm(v);
+                        if (sizePreset !== 'custom') {
+                          setCustomWidthMm(dimensions.width);
+                          setSizePreset('custom');
+                        }
+                        try { localStorage.setItem('room_sticker_custom_h', String(v)); } catch {}
+                      }}
+                      className="w-14 text-xs font-mono font-black bg-transparent text-center text-slate-800 dark:text-white outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* 4. QR Code Size Scale Selector */}
             <div className="col-span-1 md:col-span-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">

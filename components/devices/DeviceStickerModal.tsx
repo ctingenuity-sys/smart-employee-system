@@ -24,8 +24,19 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
   const [installDate, setInstallDate] = useState<string>(device.installDate || '');
   const [isSavingRoom, setIsSavingRoom] = useState(false);
 
-  // Print mode: 'thermal' (70x50mm exact single label) or 'a4' (sheet with 8 labels)
+  // Print mode: 'thermal' (70x50mm exact single label) or 'a4' (sheet with custom size labels)
   const [printMode, setPrintMode] = useState<'thermal' | 'a4'>('thermal');
+  // Custom A4 sticker dimensions in mm
+  const [a4WidthMm, setA4WidthMm] = useState<number>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('device_sticker_a4_w') : null;
+    const n = saved ? parseFloat(saved) : 70;
+    return Number.isFinite(n) && n >= 25 && n <= 195 ? n : 70;
+  });
+  const [a4HeightMm, setA4HeightMm] = useState<number>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('device_sticker_a4_h') : null;
+    const n = saved ? parseFloat(saved) : 50;
+    return Number.isFinite(n) && n >= 20 && n <= 280 ? n : 50;
+  });
   // Visual theme: 'zebra_bw' (pure 100% monochrome black for Zebra / thermal printers) or 'color' (standard colored)
   const [stickerTheme, setStickerTheme] = useState<'zebra_bw' | 'color'>('zebra_bw');
   const [copiesCount, setCopiesCount] = useState<number>(1);
@@ -300,9 +311,15 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
     `;
   };
 
-  // Generate full printable page with exact 7cm x 5cm dimensions
+  // Generate full printable page with exact 7cm x 5cm dimensions (or custom A4 dimensions)
   const getFullPrintHtml = () => {
     const rawCard = generateStickerRawHtml();
+    const safeW = Math.max(25, Math.min(195, Number(a4WidthMm) || 70));
+    const safeH = Math.max(20, Math.min(280, Number(a4HeightMm) || 50));
+    const a4Cols = Math.max(1, Math.floor((194 + 6) / (safeW + 6)));
+    const a4Scale = Math.min(safeW / 67, safeH / 47);
+    const innerW = (safeW / a4Scale).toFixed(3);
+    const innerH = (safeH / a4Scale).toFixed(3);
     let contentHtml = '';
 
     if (printMode === 'thermal') {
@@ -312,9 +329,11 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
         </div>
       `;
     } else {
-      // A4 sheet mode (8 stickers per page: 2 columns x 4 rows)
-      const count = Math.max(1, Math.min(12, copiesCount));
-      const stickers = Array(count).fill(rawCard).join('');
+      // A4 sheet mode with custom sticker dimensions
+      const count = Math.max(1, Math.min(30, copiesCount));
+      const stickers = Array(count)
+        .fill(`<div class="a4-sticker-slot">${rawCard}</div>`)
+        .join('');
       contentHtml = `
         <div class="a4-sheet-wrapper">
           ${stickers}
@@ -327,7 +346,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
       <html lang="${isAr ? 'ar' : 'en'}" dir="${isAr ? 'rtl' : 'ltr'}">
         <head>
           <meta charset="utf-8" />
-          <title>${device.name} - Asset Label (70x50mm)</title>
+          <title>${device.name} - Asset Label (${printMode === 'a4' ? `${safeW}x${safeH}mm` : '70x50mm'})</title>
           <style>
             @charset "utf-8";
             *, *::before, *::after {
@@ -370,12 +389,30 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             .a4-sheet-wrapper {
               width: 210mm;
               min-height: 297mm;
-              padding: 10mm 15mm;
+              padding: 8mm;
               display: grid;
-              grid-template-columns: repeat(2, 70mm);
-              gap: 8mm 20mm;
+              grid-template-columns: repeat(${a4Cols}, ${safeW}mm);
+              gap: 6mm;
               justify-content: center;
               align-content: start;
+            }
+            .a4-sticker-slot {
+              width: ${safeW}mm;
+              height: ${safeH}mm;
+              overflow: hidden;
+              position: relative;
+              page-break-inside: avoid;
+            }
+            .a4-sticker-slot .sticker-card {
+              position: absolute;
+              top: 0;
+              left: 0;
+              width: ${innerW}mm;
+              height: ${innerH}mm;
+              max-width: none;
+              max-height: none;
+              transform: scale(${a4Scale});
+              transform-origin: top left;
             }
             `}
 
@@ -1337,55 +1374,134 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             </div>
 
             {/* 2. Paper / Media Mode Selector */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  {isAr ? 'حجم الورق والمقاس:' : 'Paper Size:'}
-                </span>
-                <div className="inline-flex rounded-xl p-1 bg-slate-200 dark:bg-slate-700">
-                  <button
-                    type="button"
-                    onClick={() => setPrintMode('thermal')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
-                      printMode === 'thermal'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    <i className="fas fa-receipt mr-1 ml-1"></i>
-                    {isAr ? 'رول حراري (7×5 سم فردي)' : 'Thermal Roll (70×50mm)'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPrintMode('a4')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
-                      printMode === 'a4'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    <i className="fas fa-copy mr-1 ml-1"></i>
-                    {isAr ? 'ورقة A4 (ملصقات متعددة)' : 'A4 Sticker Sheet'}
-                  </button>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    {isAr ? 'حجم الورق والمقاس:' : 'Paper Size:'}
+                  </span>
+                  <div className="inline-flex rounded-xl p-1 bg-slate-200 dark:bg-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setPrintMode('thermal')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
+                        printMode === 'thermal'
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                      }`}
+                    >
+                      <i className="fas fa-receipt mr-1 ml-1"></i>
+                      {isAr ? 'رول حراري (7×5 سم فردي)' : 'Thermal Roll (70×50mm)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintMode('a4')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
+                        printMode === 'a4'
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                      }`}
+                    >
+                      <i className="fas fa-copy mr-1 ml-1"></i>
+                      {isAr ? 'ورقة A4 (ملصقات متعددة)' : 'A4 Sticker Sheet'}
+                    </button>
+                  </div>
                 </div>
+
+                {printMode === 'a4' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500">
+                      {isAr ? 'عدد الملصقات في الصفحة:' : 'Stickers per sheet:'}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={copiesCount}
+                      onChange={(e) => setCopiesCount(Math.max(1, Math.min(30, parseInt(e.target.value, 10) || 1)))}
+                      className="w-16 p-1.5 text-center rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-black text-slate-900 dark:text-white outline-none focus:border-blue-500"
+                    />
+                  </div>
+                )}
               </div>
 
               {printMode === 'a4' && (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-500">
-                    {isAr ? 'عدد الملصقات في الصفحة:' : 'Stickers per sheet:'}
-                  </span>
-                  <select
-                    value={copiesCount}
-                    onChange={(e) => setCopiesCount(Number(e.target.value))}
-                    className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-black"
-                  >
-                    <option value={1}>1</option>
-                    <option value={2}>2</option>
-                    <option value={4}>4</option>
-                    <option value={6}>6</option>
-                    <option value={8}>8 (صفحة كاملة)</option>
-                  </select>
+                <div className="pt-2.5 border-t border-slate-200 dark:border-slate-700/70 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      <i className="fas fa-ruler-combined text-blue-600"></i>
+                      {isAr ? 'تحديد مقاس الاستيكر على ورقة A4 (العرض × الطول):' : 'Sticker Dimensions on A4 (Width × Height):'}
+                    </span>
+                    <span className="text-[11px] font-mono font-bold text-blue-600 dark:text-blue-400">
+                      {`${(a4WidthMm / 10).toFixed(1)} × ${(a4HeightMm / 10).toFixed(1)} ${isAr ? 'سم' : 'cm'}`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block mb-1">
+                        {isAr ? 'العرض (مم):' : 'Width (mm):'}
+                      </label>
+                      <input
+                        type="number"
+                        min={25}
+                        max={195}
+                        value={a4WidthMm}
+                        onChange={(e) => {
+                          const v = Math.max(25, Math.min(195, Number(e.target.value) || 25));
+                          setA4WidthMm(v);
+                          try { localStorage.setItem('device_sticker_a4_w', String(v)); } catch {}
+                        }}
+                        className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-mono font-black text-slate-900 dark:text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block mb-1">
+                        {isAr ? 'الطول / الارتفاع (مم):' : 'Height (mm):'}
+                      </label>
+                      <input
+                        type="number"
+                        min={20}
+                        max={280}
+                        value={a4HeightMm}
+                        onChange={(e) => {
+                          const v = Math.max(20, Math.min(280, Number(e.target.value) || 20));
+                          setA4HeightMm(v);
+                          try { localStorage.setItem('device_sticker_a4_h', String(v)); } catch {}
+                        }}
+                        className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-mono font-black text-slate-900 dark:text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div className="col-span-2 flex flex-wrap gap-1.5">
+                      {[
+                        { w: 50, h: 30, label: '5×3 سم' },
+                        { w: 70, h: 50, label: '7×5 سم' },
+                        { w: 90, h: 60, label: '9×6 سم' },
+                        { w: 100, h: 70, label: '10×7 سم' },
+                        { w: 100, h: 150, label: '10×15 سم' },
+                      ].map((p) => (
+                        <button
+                          key={`${p.w}x${p.h}`}
+                          type="button"
+                          onClick={() => {
+                            setA4WidthMm(p.w);
+                            setA4HeightMm(p.h);
+                            try {
+                              localStorage.setItem('device_sticker_a4_w', String(p.w));
+                              localStorage.setItem('device_sticker_a4_h', String(p.h));
+                            } catch {}
+                          }}
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-black border transition-colors ${
+                            a4WidthMm === p.w && a4HeightMm === p.h
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:border-blue-400'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1464,7 +1580,9 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
           >
             <i className="fas fa-print"></i>
             <span>
-              {isAr ? 'طباعة الملصق الآن (7 سم × 5 سم)' : 'Print Sticker Now (7cm × 5cm)'}
+              {printMode === 'a4'
+                ? (isAr ? `طباعة ورقة A4 (${a4WidthMm}×${a4HeightMm} مم)` : `Print A4 Sheet (${a4WidthMm}×${a4HeightMm}mm)`)
+                : (isAr ? 'طباعة الملصق الآن (7 سم × 5 سم)' : 'Print Sticker Now (7cm × 5cm)')}
             </span>
           </button>
         </div>

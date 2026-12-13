@@ -367,9 +367,25 @@ export const StandaloneRadiologyLogbook: React.FC = () => {
         return saved ? Math.max(1, parseInt(saved, 10) || 1) : 1;
     });
 
-    // Sticker Widget & Custom Thermal Label Maker State (طباعة وتصميم ستيكر 2.5 × 5 سم)
+    // Sticker Widget & Custom Thermal Label Maker State (طباعة وتصميم ستيكر 2.5 × 5 سم أو على A4)
     const [stickerCase, setStickerCase] = useState<StandaloneCase | null>(null);
     const [isStickerWidgetOpen, setIsStickerWidgetOpen] = useState<boolean>(false);
+    const [stickerPrintMode, setStickerPrintMode] = useState<'thermal' | 'a4'>(() => {
+        const saved = localStorage.getItem('stand_sticker_print_mode');
+        return saved === 'a4' ? 'a4' : 'thermal';
+    });
+    const [stickerA4WidthMm, setStickerA4WidthMm] = useState<number>(() => {
+        const n = parseFloat(localStorage.getItem('stand_sticker_a4_w') || '50');
+        return Number.isFinite(n) && n >= 25 && n <= 195 ? n : 50;
+    });
+    const [stickerA4HeightMm, setStickerA4HeightMm] = useState<number>(() => {
+        const n = parseFloat(localStorage.getItem('stand_sticker_a4_h') || '25');
+        return Number.isFinite(n) && n >= 15 && n <= 280 ? n : 25;
+    });
+    const [stickerA4Copies, setStickerA4Copies] = useState<number>(() => {
+        const n = parseInt(localStorage.getItem('stand_sticker_a4_copies') || '1', 10);
+        return Number.isFinite(n) && n >= 1 && n <= 40 ? n : 1;
+    });
     const [usGenderChoice, setUsGenderChoice] = useState<'M' | 'F'>('M');
     const [usCustomSeqNum, setUsCustomSeqNum] = useState<string>('');
     const [customStickerForm, setCustomStickerForm] = useState({
@@ -715,6 +731,221 @@ export const StandaloneRadiologyLogbook: React.FC = () => {
         // Save custom center header to localStorage
         if (customStickerForm.centerHeader) {
             localStorage.setItem('stand_sticker_center_header', customStickerForm.centerHeader);
+        }
+
+        if (stickerPrintMode === 'a4') {
+            const esc = (s: string) =>
+                String(s || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+
+            const w = Math.max(25, Math.min(195, Number(stickerA4WidthMm) || 50));
+            const h = Math.max(15, Math.min(280, Number(stickerA4HeightMm) || 25));
+            const qty = Math.max(1, Math.min(40, Number(stickerA4Copies) || 1));
+            const cols = Math.max(1, Math.floor((194 + 5) / (w + 5)));
+            const scale = Math.min(w / 50, h / 25);
+            const innerW = (w / scale).toFixed(3);
+            const innerH = (h / scale).toFixed(3);
+
+            const headerText = esc(customStickerForm.centerHeader || txt('مستشفى / مركز الأشعة والتصوير الطبي', 'Radiology & Imaging Center'));
+            const patientText = esc(customStickerForm.patientName || txt('اسم المريض', 'Patient Name'));
+            const examHtml = customStickerForm.examName
+                ? `<div class="exam-line"><strong>${esc(txt('فحص:', 'Exam:'))}</strong> ${esc(customStickerForm.examName)}</div>`
+                : '';
+            const serialHtml = customStickerForm.modalitySerial
+                ? `<span class="badge-serial">${esc(customStickerForm.modalitySerial)}</span>`
+                : '';
+            const mrnHtml = customStickerForm.fileNumber
+                ? `<span class="badge-mrn">MRN: ${esc(customStickerForm.fileNumber)}</span>`
+                : '';
+            const usHtml = customStickerForm.modality === 'US' && customStickerForm.usSubSerial
+                ? `<span class="badge-us">${esc(customStickerForm.usSubSerial)}</span>`
+                : '';
+            const dateText = esc(customStickerForm.date || selectedDate || getLocalToday());
+            const modText = esc(customStickerForm.modality);
+            const timeText = esc(customStickerForm.time || getCurrentTime());
+
+            const singleCard = `
+              <div class="a4-sticker-slot">
+                <div class="sticker-card" dir="${isEn ? 'ltr' : 'rtl'}">
+                  <div class="sticker-header">${headerText}</div>
+                  <div class="sticker-body">
+                    <div class="patient-name">${patientText}</div>
+                    ${examHtml}
+                    <div class="badges-row">${serialHtml}${mrnHtml}${usHtml}</div>
+                  </div>
+                  <div class="sticker-footer">
+                    <span>${dateText}</span>
+                    <span class="mod-label">${modText}</span>
+                    <span>${timeText}</span>
+                  </div>
+                </div>
+              </div>
+            `;
+
+            const html = `
+              <!DOCTYPE html>
+              <html lang="${isEn ? 'en' : 'ar'}" dir="${isEn ? 'ltr' : 'rtl'}">
+                <head>
+                  <meta charset="utf-8" />
+                  <title>Radiology Sticker A4 (${w}x${h}mm)</title>
+                  <style>
+                    @page { size: A4 portrait; margin: 0; }
+                    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+                    html, body {
+                      width: 100%;
+                      background: #ffffff;
+                      color: #000000;
+                      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Cairo", "Arial", sans-serif;
+                      -webkit-print-color-adjust: exact !important;
+                      print-color-adjust: exact !important;
+                    }
+                    .a4-sheet {
+                      width: 210mm;
+                      min-height: 297mm;
+                      padding: 8mm;
+                      display: grid;
+                      grid-template-columns: repeat(${cols}, ${w}mm);
+                      gap: 5mm;
+                      justify-content: center;
+                      align-content: start;
+                    }
+                    .a4-sticker-slot {
+                      width: ${w}mm;
+                      height: ${h}mm;
+                      overflow: hidden;
+                      position: relative;
+                      page-break-inside: avoid;
+                    }
+                    .sticker-card {
+                      position: absolute;
+                      top: 0;
+                      left: 0;
+                      width: ${innerW}mm;
+                      height: ${innerH}mm;
+                      padding: 1.2mm 1.6mm;
+                      border: 1px solid #000000;
+                      border-radius: 1.5mm;
+                      background: #ffffff;
+                      color: #000000;
+                      display: flex;
+                      flex-direction: column;
+                      justify-content: space-between;
+                      text-align: center;
+                      line-height: 1.15;
+                      transform: scale(${scale});
+                      transform-origin: top left;
+                    }
+                    .sticker-header {
+                      border-bottom: 1px solid #000000;
+                      padding-bottom: 0.4mm;
+                      font-size: 7.5px;
+                      font-weight: 900;
+                      text-transform: uppercase;
+                      white-space: nowrap;
+                      overflow: hidden;
+                      text-overflow: ellipsis;
+                    }
+                    .sticker-body {
+                      margin: auto 0;
+                      padding: 0.5mm 0;
+                      display: flex;
+                      flex-direction: column;
+                      align-items: center;
+                      gap: 0.5mm;
+                    }
+                    .patient-name {
+                      font-size: 11px;
+                      font-weight: 900;
+                      max-width: 100%;
+                      white-space: nowrap;
+                      overflow: hidden;
+                      text-overflow: ellipsis;
+                    }
+                    .exam-line {
+                      font-size: 8.5px;
+                      font-weight: 700;
+                      max-width: 100%;
+                      white-space: nowrap;
+                      overflow: hidden;
+                      text-overflow: ellipsis;
+                    }
+                    .badges-row {
+                      display: flex;
+                      align-items: center;
+                      justify-content: center;
+                      gap: 1.2mm;
+                      flex-wrap: wrap;
+                    }
+                    .badge-serial {
+                      font-size: 10.5px;
+                      font-weight: 900;
+                      font-family: monospace;
+                      border: 1px solid #000000;
+                      padding: 0.2mm 1mm;
+                      border-radius: 0.8mm;
+                    }
+                    .badge-mrn {
+                      font-size: 8.5px;
+                      font-weight: 700;
+                      font-family: monospace;
+                    }
+                    .badge-us {
+                      font-size: 8.5px;
+                      font-weight: 900;
+                      font-family: monospace;
+                      background: #000000;
+                      color: #ffffff;
+                      padding: 0.2mm 1mm;
+                      border-radius: 0.8mm;
+                    }
+                    .sticker-footer {
+                      border-top: 1px solid #000000;
+                      padding-top: 0.4mm;
+                      display: flex;
+                      justify-content: space-between;
+                      align-items: center;
+                      font-size: 7.5px;
+                      font-family: monospace;
+                      font-weight: 700;
+                    }
+                    .mod-label {
+                      font-family: sans-serif;
+                      font-weight: 900;
+                    }
+                  </style>
+                </head>
+                <body>
+                  <div class="a4-sheet">
+                    ${Array(qty).fill(singleCard).join('')}
+                  </div>
+                </body>
+              </html>
+            `;
+
+            const iframe = document.createElement('iframe');
+            iframe.style.position = 'fixed';
+            iframe.style.width = '0px';
+            iframe.style.height = '0px';
+            iframe.style.border = '0';
+            iframe.style.opacity = '0';
+            document.body.appendChild(iframe);
+            const docRef = iframe.contentWindow?.document;
+            if (docRef) {
+                docRef.open();
+                docRef.write(html);
+                docRef.close();
+                setTimeout(() => {
+                    iframe.contentWindow?.focus();
+                    iframe.contentWindow?.print();
+                    setTimeout(() => {
+                        if (document.body.contains(iframe)) document.body.removeChild(iframe);
+                    }, 1500);
+                }, 300);
+            }
+            return;
         }
 
         // Inject dynamic page dimensions style specifically for thermal label printing (50mm x 25mm)
@@ -5057,8 +5288,131 @@ export const StandaloneRadiologyLogbook: React.FC = () => {
                                     </div>
 
                                     <p className="text-[10px] text-slate-400 mt-2 text-center">
-                                        🖨️ {txt('المقاس مصمم بدقة لطابعات الباركود والاستيكرات الحرارية مقاس 50×25 مم', 'Strictly formatted for 50×25 mm thermal barcode sticker printers')}
+                                        🖨️ {stickerPrintMode === 'a4'
+                                            ? txt(`طباعة على ورق A4 بمقاس مخصص (${stickerA4WidthMm}×${stickerA4HeightMm} مم)`, `A4 sheet printing (${stickerA4WidthMm}×${stickerA4HeightMm} mm)`)
+                                            : txt('المقاس مصمم بدقة لطابعات الباركود والاستيكرات الحرارية مقاس 50×25 مم', 'Strictly formatted for 50×25 mm thermal barcode sticker printers')}
                                     </p>
+
+                                    {/* Paper Mode & A4 Custom Dimensions Selector */}
+                                    <div className="mt-3 p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setStickerPrintMode('thermal');
+                                                    localStorage.setItem('stand_sticker_print_mode', 'thermal');
+                                                }}
+                                                className={`py-1.5 px-2 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                                                    stickerPrintMode === 'thermal'
+                                                        ? 'bg-teal-600 text-white border-teal-400'
+                                                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                                }`}
+                                            >
+                                                <i className="fas fa-receipt ml-1 mr-1"></i>
+                                                {txt('رول حراري (5×2.5 سم)', 'Thermal (50×25mm)')}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setStickerPrintMode('a4');
+                                                    localStorage.setItem('stand_sticker_print_mode', 'a4');
+                                                }}
+                                                className={`py-1.5 px-2 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                                                    stickerPrintMode === 'a4'
+                                                        ? 'bg-indigo-600 text-white border-indigo-400'
+                                                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                                }`}
+                                            >
+                                                <i className="fas fa-file-alt ml-1 mr-1"></i>
+                                                {txt('ورقة A4 (تحديد المقاس)', 'A4 Sheet (Custom Size)')}
+                                            </button>
+                                        </div>
+
+                                        {stickerPrintMode === 'a4' && (
+                                            <div className="space-y-2 pt-2 border-t border-slate-800">
+                                                <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">
+                                                    <span>📏 {txt('مقاس الاستيكر على A4 (العرض × الطول):', 'Sticker Size (W × H):')}</span>
+                                                    <span className="font-mono text-teal-400">
+                                                        {`${(stickerA4WidthMm / 10).toFixed(1)} × ${(stickerA4HeightMm / 10).toFixed(1)} ${txt('سم', 'cm')}`}
+                                                    </span>
+                                                </div>
+                                                <div className="grid grid-cols-3 gap-1.5">
+                                                    <div>
+                                                        <label className="block text-[9px] text-slate-400 mb-0.5">{txt('العرض (مم)', 'Width (mm)')}</label>
+                                                        <input
+                                                            type="number"
+                                                            min={25}
+                                                            max={195}
+                                                            value={stickerA4WidthMm}
+                                                            onChange={e => {
+                                                                const v = Math.max(25, Math.min(195, Number(e.target.value) || 25));
+                                                                setStickerA4WidthMm(v);
+                                                                localStorage.setItem('stand_sticker_a4_w', String(v));
+                                                            }}
+                                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono font-bold text-white text-center focus:outline-none focus:ring-1 focus:ring-teal-500"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-[9px] text-slate-400 mb-0.5">{txt('الطول (مم)', 'Height (mm)')}</label>
+                                                        <input
+                                                            type="number"
+                                                            min={15}
+                                                            max={280}
+                                                            value={stickerA4HeightMm}
+                                                            onChange={e => {
+                                                                const v = Math.max(15, Math.min(280, Number(e.target.value) || 15));
+                                                                setStickerA4HeightMm(v);
+                                                                localStorage.setItem('stand_sticker_a4_h', String(v));
+                                                            }}
+                                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono font-bold text-white text-center focus:outline-none focus:ring-1 focus:ring-teal-500"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-[9px] text-slate-400 mb-0.5">{txt('النسخ', 'Copies')}</label>
+                                                        <input
+                                                            type="number"
+                                                            min={1}
+                                                            max={40}
+                                                            value={stickerA4Copies}
+                                                            onChange={e => {
+                                                                const v = Math.max(1, Math.min(40, parseInt(e.target.value, 10) || 1));
+                                                                setStickerA4Copies(v);
+                                                                localStorage.setItem('stand_sticker_a4_copies', String(v));
+                                                            }}
+                                                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono font-bold text-white text-center focus:outline-none focus:ring-1 focus:ring-teal-500"
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <div className="flex flex-wrap gap-1">
+                                                    {[
+                                                        { w: 50, h: 25, label: '5×2.5 سم' },
+                                                        { w: 60, h: 35, label: '6×3.5 سم' },
+                                                        { w: 70, h: 40, label: '7×4 سم' },
+                                                        { w: 80, h: 50, label: '8×5 سم' },
+                                                        { w: 100, h: 60, label: '10×6 سم' },
+                                                    ].map(p => (
+                                                        <button
+                                                            key={`${p.w}x${p.h}`}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setStickerA4WidthMm(p.w);
+                                                                setStickerA4HeightMm(p.h);
+                                                                localStorage.setItem('stand_sticker_a4_w', String(p.w));
+                                                                localStorage.setItem('stand_sticker_a4_h', String(p.h));
+                                                            }}
+                                                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border cursor-pointer transition ${
+                                                                stickerA4WidthMm === p.w && stickerA4HeightMm === p.h
+                                                                    ? 'bg-indigo-600 text-white border-indigo-400'
+                                                                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                                            }`}
+                                                        >
+                                                            {p.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
 
                                 {/* Action Buttons */}
@@ -5069,7 +5423,11 @@ export const StandaloneRadiologyLogbook: React.FC = () => {
                                         className="w-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-black py-3 rounded-2xl text-xs shadow-lg transition flex items-center justify-center gap-2 cursor-pointer scale-100 hover:scale-101 active:scale-98"
                                     >
                                         <i className="fas fa-print text-sm"></i>
-                                        <span>{txt('طباعة الاستيكر الآن (2.5 × 5 سم)', 'Print Sticker Now (2.5 × 5 cm)')}</span>
+                                        <span>
+                                            {stickerPrintMode === 'a4'
+                                                ? txt(`طباعة على ورقة A4 (${stickerA4WidthMm}×${stickerA4HeightMm} مم)`, `Print on A4 (${stickerA4WidthMm}×${stickerA4HeightMm} mm)`)
+                                                : txt('طباعة الاستيكر الآن (2.5 × 5 سم)', 'Print Sticker Now (2.5 × 5 cm)')}
+                                        </span>
                                     </button>
 
                                     <div className="flex gap-2">

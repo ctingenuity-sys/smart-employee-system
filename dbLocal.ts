@@ -1,7 +1,4 @@
-
-import Dexie, { Table } from 'dexie';
-
-// Define the interface for our local appointment
+// In-memory stub for local appointments (replaces dexie which is not installed)
 export interface LocalAppointment {
   id: string;
   patientName: string;
@@ -15,33 +12,56 @@ export interface LocalAppointment {
   time: string; // HH:mm
   status: 'pending' | 'processing' | 'done' | 'scheduled';
   notes?: string;
-  
+
   // Operational fields
   registrationNumber?: string;
   performedBy?: string;
   performedByName?: string;
   startedAt?: Date;
   completedAt?: Date;
-  
+
   // Booking fields
   scheduledDate?: string;
   roomNumber?: string;
   preparation?: string;
-  
+
   // Sync
   isSynced?: boolean;
   createdAt: Date;
 }
 
-class RadiologyDatabase extends Dexie {
-  appointments!: Table<LocalAppointment>;
+class InMemoryAppointmentTable {
+  private store = new Map<string, LocalAppointment>();
 
-  constructor() {
-    super('RadiologyLocalDB');
-    this.version(1).stores({
-      appointments: 'id, date, status, examType, fileNumber, createdAt' // Indexed fields
-    });
+  async toArray(): Promise<LocalAppointment[]> {
+    return Array.from(this.store.values());
   }
+
+  async get(id: string): Promise<LocalAppointment | undefined> {
+    return this.store.get(id);
+  }
+
+  async put(item: LocalAppointment): Promise<string> {
+    this.store.set(item.id, item);
+    return item.id;
+  }
+
+  async add(item: LocalAppointment): Promise<string> {
+    this.store.set(item.id, item);
+    return item.id;
+  }
+
+  async delete(id: string): Promise<void> {
+    this.store.delete(id);
+  }
+
+  async clear(): Promise<void> {
+    this.store.clear();
+  }
+}
+
+class RadiologyDatabase {
+  appointments = new InMemoryAppointmentTable();
 }
 
 export const dbLocal = new RadiologyDatabase();

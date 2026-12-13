@@ -8,13 +8,14 @@ import { getStorage } from "firebase/storage";
 
 setLogLevel('error');
 
+const env = (import.meta as any).env || {};
 const inventoryConfig = {
-  apiKey: "AIzaSyAvPJezfCpQnGIgSXMUL_MuJskJKjTWBtE",
-  authDomain: "radiology-inventory.appspot.com",
-  projectId: "radiology-inventory",
-  storageBucket: "radiology-inventory.appspot.com",
-  messagingSenderId: "62836498953",
-  appId: "1:62836498953:web:85899db40356c26cb30ed8", // Adapted for web based on provided android ID structure
+  apiKey: env.VITE_INVENTORY_API_KEY || env.VITE_FIREBASE_DATA_API_KEY || "AIzaSyAvPJezfCpQnGIgSXMUL_MuJskJKjTWBtE",
+  authDomain: env.VITE_INVENTORY_AUTH_DOMAIN || env.VITE_FIREBASE_DATA_AUTH_DOMAIN || "radiology-inventory.appspot.com",
+  projectId: env.VITE_INVENTORY_PROJECT_ID || env.VITE_FIREBASE_DATA_PROJECT_ID || "radiology-inventory",
+  storageBucket: env.VITE_INVENTORY_STORAGE_BUCKET || env.VITE_FIREBASE_DATA_STORAGE_BUCKET || "radiology-inventory.appspot.com",
+  messagingSenderId: env.VITE_INVENTORY_MESSAGING_SENDER_ID || env.VITE_FIREBASE_DATA_MESSAGING_SENDER_ID || "62836498953",
+  appId: env.VITE_INVENTORY_APP_ID || env.VITE_FIREBASE_DATA_APP_ID || "1:62836498953:web:85899db40356c26cb30ed8",
 };
 
 // Initialize a secondary app instance for Inventory to avoid conflict with the main app

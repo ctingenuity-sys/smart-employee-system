@@ -335,7 +335,7 @@ const SupervisorDashboard: React.FC = () => {
                   const data = doc.data();
                   if (selectedDepartmentId && data.departmentId && data.departmentId !== selectedDepartmentId) return;
                   checkExpiry(data.maintDate, 'Device PPM Expiry', data.name || `Device ${data.serial}`, '/supervisor/devices', 'fa-tools');
-                  checkExpiry(data.qualDate, 'Device QC Expiry', data.name || `Device ${data.serial}`, '/supervisor/devices', 'fa-microscope');
+                  checkExpiry(data.qualDate, 'Device QA Expiry', data.name || `Device ${data.serial}`, '/supervisor/devices', 'fa-microscope');
               });
 
               // 3. FMS Reports (Filtered by selected department if applicable)
@@ -722,7 +722,7 @@ const SupervisorDashboard: React.FC = () => {
       { 
           id: 'devices', 
           title: dir === 'rtl' ? 'أجهزة ومعدات القسم' : 'Device Inventory & PPM', 
-          subtitle: dir === 'rtl' ? 'فحوصات الصيانة الدورية والجودة' : 'PPM maintenance & QC schedules',
+          subtitle: dir === 'rtl' ? 'فحوصات الصيانة الدورية والجودة' : 'PPM maintenance & QA schedules',
           icon: 'fa-microscope', 
           path: '/supervisor/devices', 
           gradient: 'from-sky-500 to-blue-600', 

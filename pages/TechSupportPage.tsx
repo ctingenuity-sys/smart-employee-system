@@ -1,7 +1,6 @@
 
 import React, { useState } from 'react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { GoogleGenAI } from "@google/genai";
 import VoiceInput from '../components/VoiceInput';
 // @ts-ignore
 import { addDoc, collection, Timestamp } from 'firebase/firestore';
@@ -77,16 +76,18 @@ const TechSupportPage: React.FC = () => {
         setLoading(true);
         setResponse("");
         try {
-         const apiKey = (import.meta as any).env.VITE_GEMINI_API_KEY;
-            if (!apiKey) {
-                throw new Error("Missing API Key. Please add GEMINI_API_KEY to your .env file.");
-            }
-            
-            const ai = new GoogleGenAI({ apiKey });
-            const response = await ai.models.generateContent({
-                model: 'gemini-2.5-flash',
-                contents: prompt
+            const res = await fetch('/api/ai/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: 'gemini-2.5-flash',
+                    contents: prompt
+                })
             });
+            const response = await res.json();
+            if (!res.ok) {
+                throw new Error(response.error || "Failed to reach AI service.");
+            }
             setResponse(response.text || "No response generated.");
         } catch(e: any) { 
             console.error("AI Error:", e);

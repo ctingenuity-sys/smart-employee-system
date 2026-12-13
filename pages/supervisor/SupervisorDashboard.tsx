@@ -279,7 +279,7 @@ const SupervisorDashboard: React.FC = () => {
               devSnap.forEach(doc => {
                   const data = doc.data();
                   checkExpiry(data.maintDate, 'Device PPM Expiry', data.name || `Device ${data.serial}`, '/supervisor/devices', 'fa-tools');
-                  checkExpiry(data.qualDate, 'Device QC Expiry', data.name || `Device ${data.serial}`, '/supervisor/devices', 'fa-microscope');
+                  checkExpiry(data.qualDate, 'Device QA Expiry', data.name || `Device ${data.serial}`, '/supervisor/devices', 'fa-microscope');
               });
 
               // 3. FMS Reports

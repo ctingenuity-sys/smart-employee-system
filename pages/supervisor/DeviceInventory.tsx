@@ -114,7 +114,7 @@ const DeviceInventory: React.FC = () => {
     try {
       const params = new URLSearchParams(window.location.search);
       const targetDeviceId = params.get('deviceId');
-      const targetReport = params.get('report'); // 'ppm' or 'qc'
+      const targetReport = params.get('report'); // 'ppm', 'qa', or legacy 'qc'
 
       if (targetDeviceId) {
         const found = devices.find((d) => d.id === targetDeviceId);
@@ -122,7 +122,7 @@ const DeviceInventory: React.FC = () => {
           setInspectDevice(found);
           if (targetReport === 'ppm' && found.maintUrl) {
             openDocumentUrl(found.maintUrl);
-          } else if (targetReport === 'qc' && found.qualUrl) {
+          } else if ((targetReport === 'qa' || targetReport === 'qc') && found.qualUrl) {
             openDocumentUrl(found.qualUrl);
           }
         }
@@ -172,7 +172,7 @@ const DeviceInventory: React.FC = () => {
 
         const isPdf = res.isPdf;
         const fieldNameAr = field === 'maintUrl' ? 'تقرير الصيانة' : field === 'qualUrl' ? 'شهادة الجودة' : 'صورة الجهاز';
-        const fieldNameEn = field === 'maintUrl' ? 'Maintenance Report' : field === 'qualUrl' ? 'QC Certificate' : 'Device Image';
+        const fieldNameEn = field === 'maintUrl' ? 'Maintenance Report' : field === 'qualUrl' ? 'QA Certificate' : 'Device Image';
         
         let msg = '';
         if (isAr) {
@@ -207,10 +207,10 @@ const DeviceInventory: React.FC = () => {
     }
   };
 
-  // Handler to explicitly delete an attached report (PPM or QC) and free storage
+  // Handler to explicitly delete an attached report (PPM or QA) and free storage
   const handleDeleteReport = async (field: 'maintUrl' | 'qualUrl') => {
-    const fieldNameAr = field === 'maintUrl' ? 'تقرير الصيانة (PPM)' : 'شهادة الجودة (QC)';
-    const fieldNameEn = field === 'maintUrl' ? 'PPM Report' : 'QC Certificate';
+    const fieldNameAr = field === 'maintUrl' ? 'تقرير الصيانة (PPM)' : 'شهادة ضمان الجودة (QA)';
+    const fieldNameEn = field === 'maintUrl' ? 'PPM Report' : 'QA Certificate';
 
     if (
       !window.confirm(
@@ -420,7 +420,7 @@ const DeviceInventory: React.FC = () => {
           [isAr ? 'تاريخ التركيب' : 'Install Date']: d.installDate || 'N/A',
           [isAr ? 'تاريخ صيانة PPM' : 'PPM Date']: d.maintDate || 'N/A',
           [isAr ? 'الأيام المتبقية لـ PPM' : 'PPM Days Left']: ppmDays !== null ? ppmDays : 'N/A',
-          [isAr ? 'تاريخ فحص الجودة QC' : 'QC Date']: d.enableQA ? (d.qualDate || 'N/A') : (isAr ? 'غير مفعّل' : 'Disabled'),
+          [isAr ? 'تاريخ فحص الجودة QA' : 'QA Date']: d.enableQA ? (d.qualDate || 'N/A') : (isAr ? 'غير مفعّل' : 'Disabled'),
           [isAr ? 'الحالة التشغيلية' : 'Status']: isAr ? st.textAr : st.textEn,
         };
       });
@@ -1191,7 +1191,7 @@ const DeviceInventory: React.FC = () => {
                 <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   {isAr
                     ? 'سجل بيانات التوريد، الصيانة الدورية، ومستندات الجودة'
-                    : 'Record device specs, PPM cycles, and QC reports'}
+                    : 'Record device specs, PPM cycles, and QA reports'}
                 </p>
               </div>
               <button
@@ -1528,13 +1528,13 @@ const DeviceInventory: React.FC = () => {
                   />
                   <span>
                     {isAr
-                      ? 'تفعيل معايير ضبط الجودة والمعايرة (QC Audit)'
-                      : 'Enable Quality Control (QC)'}
+                      ? 'تفعيل معايير ضمان الجودة والمعايرة (QA Audit)'
+                      : 'Enable Quality Assurance (QA)'}
                   </span>
                 </label>
               </div>
 
-              {/* QC Section */}
+              {/* QA Section */}
               {formData.enableQA && (
                 <div
                   className={`p-4 rounded-2xl border md:col-span-2 transition-colors ${
@@ -1549,7 +1549,7 @@ const DeviceInventory: React.FC = () => {
                     }`}
                   >
                     <i className="fas fa-certificate"></i>
-                    {isAr ? 'معايير ضبط الجودة والمعايرة (QC)' : 'Quality Control (QC)'}
+                    {isAr ? 'معايير ضمان الجودة والمعايرة (QA)' : 'Quality Assurance (QA)'}
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -1558,7 +1558,7 @@ const DeviceInventory: React.FC = () => {
                           isDark ? 'text-slate-400' : 'text-slate-600'
                         }`}
                       >
-                        {isAr ? 'تاريخ انتهاء شهادة الجودة' : 'QC Expiry Date'}
+                        {isAr ? 'تاريخ انتهاء شهادة الجودة' : 'QA Expiry Date'}
                       </label>
                       <input
                         type="date"
@@ -1629,7 +1629,7 @@ const DeviceInventory: React.FC = () => {
                             type="button"
                             onClick={() => openDocumentUrl(formData.qualUrl)}
                             className="p-2.5 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-colors shadow-sm"
-                            title={isAr ? 'معاينة وفتح شهادة الجودة' : 'Preview QC certificate'}
+                            title={isAr ? 'معاينة وفتح شهادة الجودة' : 'Preview QA certificate'}
                           >
                             <i className="fas fa-eye"></i>
                           </button>
@@ -1641,7 +1641,7 @@ const DeviceInventory: React.FC = () => {
                             type="button"
                             onClick={() => handleDeleteReport('qualUrl')}
                             className="p-2.5 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors shadow-sm"
-                            title={isAr ? 'حذف شهادة الجودة نهائياً ومسحها' : 'Delete QC certificate'}
+                            title={isAr ? 'حذف شهادة الجودة نهائياً ومسحها' : 'Delete QA certificate'}
                           >
                             <i className="fas fa-trash-alt"></i>
                           </button>

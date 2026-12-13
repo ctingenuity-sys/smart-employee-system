@@ -129,7 +129,7 @@ export const getDeviceComplianceStatus = (dev: DeviceItem): DeviceComplianceInfo
   if (ppm === 'EXPIRED' || qc === 'EXPIRED') {
     const expiredReasons: string[] = [];
     if (ppm === 'EXPIRED') expiredReasons.push('صيانة PPM');
-    if (qc === 'EXPIRED') expiredReasons.push('فحص الجودة QC');
+    if (qc === 'EXPIRED') expiredReasons.push('فحص الجودة QA');
 
     return {
       isCompliant: false,

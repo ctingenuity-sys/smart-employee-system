@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { GoogleGenAI } from "@google/genai";
 import { auth } from '../firebase';
 import Toast from '../components/Toast';
 
@@ -42,11 +41,6 @@ const HRAssistantPage: React.FC = () => {
         setIsThinking(true);
         setResponse(""); 
         try {
-         const apiKey = (import.meta as any).env.VITE_GEMINI_API_KEY;
-            if (!apiKey) {
-                throw new Error("API Key configuration missing.");
-            }
-            const ai = new GoogleGenAI({ apiKey });
             const prompt = `
               ${policyContext}
               
@@ -55,10 +49,16 @@ const HRAssistantPage: React.FC = () => {
               Provide a clear and accurate answer:
             `;
             
-            const result = await ai.models.generateContent({
-                model: 'gemini-2.5-flash',
-                contents: prompt
+            const res = await fetch('/api/ai/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: 'gemini-2.5-flash',
+                    contents: prompt
+                })
             });
+            const result = await res.json();
+            if (!res.ok) throw new Error(result.error || "API request failed");
             setResponse(result.text || "I'm sorry, I couldn't generate an answer.");
         } catch(e: any) { 
             console.error("AI Error:", e);

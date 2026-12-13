@@ -101,7 +101,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
           {device.enableQA && (
             <span className="px-2 py-0.5 rounded-md bg-purple-950/70 backdrop-blur-md border border-purple-400/40 text-purple-200 text-[10px] font-mono font-bold flex items-center gap-1">
               <i className="fas fa-certificate text-[9px] text-purple-300"></i>
-              QC ON
+              QA ON
             </span>
           )}
         </div>

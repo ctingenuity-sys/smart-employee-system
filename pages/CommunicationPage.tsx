@@ -12,7 +12,6 @@ import { useDepartment } from '../contexts/DepartmentContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useFilteredUsers } from '../hooks/useFilteredUsers';
-import { GoogleGenAI } from "@google/genai";
 
 const CommunicationPage: React.FC = () => {
     const { t, dir } = useLanguage();
@@ -571,17 +570,11 @@ const CommunicationPage: React.FC = () => {
         setInsightsContent('');
 
         try {
-            const apiKey = (import.meta as any).env.VITE_GEMINI_API_KEY;
-            if (!apiKey) {
-                throw new Error("Missing Gemini API Key in .env");
-            }
-
             const logTexts = shiftLogs.slice(0, 40).map(l => {
                 const date = l.createdAt?.toDate ? l.createdAt.toDate().toLocaleDateString('en-US') : '';
                 return `- [${date}][${l.shiftType || 'Shift'}][${l.location || 'General'}] ${l.userName} (${l.category}): ${l.content} ${l.isImportant ? '!!FLAGGED!!' : ''} ${l.receivedBy ? `[Received by: ${l.receivedBy}]` : '[PENDING RECEIPT]'}`;
             }).join('\n');
 
-            const ai = new GoogleGenAI({ apiKey });
             const prompt = `
                 You are a senior hospital supervisor & clinical operations expert analyzing department shift handover logs.
                 Review the following shift logs and create a structured Arabic / English executive handover summary with:
@@ -596,10 +589,16 @@ const CommunicationPage: React.FC = () => {
                 ${logTexts}
             `;
 
-            const response = await ai.models.generateContent({
-                model: 'gemini-2.5-flash',
-                contents: prompt
+            const res = await fetch('/api/ai/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: 'gemini-2.5-flash',
+                    contents: prompt
+                })
             });
+            const response = await res.json();
+            if (!res.ok) throw new Error(response.error || 'فشل الاتصال');
 
             setInsightsContent(response.text || "No insights found.");
         } catch (e: any) {

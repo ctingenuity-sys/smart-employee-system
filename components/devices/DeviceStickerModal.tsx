@@ -75,10 +75,10 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
     return isAr ? `${months} أشهر` : `${months} months`;
   }, [installDate, isAr]);
 
-  // Safely resolve report QR content for PPM / QC (prevent oversized data URLs from breaking QR generation)
+  // Safely resolve report QR content for PPM / QA (prevent oversized data URLs from breaking QR generation)
   const resolveReportQrPayload = (
     rawUrl: string | undefined | null,
-    type: 'PPM' | 'QC',
+    type: 'PPM' | 'QA',
     dev: DeviceItem,
     room: string
   ): string => {
@@ -114,7 +114,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
       setIsGeneratingQr(true);
       try {
         const ppmContent = resolveReportQrPayload(device.maintUrl, 'PPM', device, roomNumber);
-        const qcContent = resolveReportQrPayload(device.qualUrl, 'QC', device, roomNumber);
+        const qcContent = resolveReportQrPayload(device.qualUrl, 'QA', device, roomNumber);
 
         // Generate PPM QR Code client-side (Pure #000000 black prevents dithering blur on Zebra thermal printheads)
         let ppmData = '';
@@ -151,8 +151,8 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             },
           });
         } catch (qcErr) {
-          console.warn('Fallback QC QR generation:', qcErr);
-          qcData = await QRCode.toDataURL(`QC:${device.name || 'ASSET'}\nSN:${device.serial || 'N/A'}`, {
+          console.warn('Fallback QA QR generation:', qcErr);
+          qcData = await QRCode.toDataURL(`QA:${device.name || 'ASSET'}\nSN:${device.serial || 'N/A'}`, {
             width: 260,
             margin: 1,
             errorCorrectionLevel: 'L',
@@ -175,7 +175,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               margin: 1,
               color: { dark: '#000000', light: '#ffffff' },
             });
-            const fallbackQc = await QRCode.toDataURL(`QC:${device.name || 'ASSET'}`, {
+            const fallbackQc = await QRCode.toDataURL(`QA:${device.name || 'ASSET'}`, {
               width: 260,
               margin: 1,
               color: { dark: '#000000', light: '#ffffff' },
@@ -287,10 +287,10 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             </div>
           </div>
 
-          <!-- QC Block -->
+          <!-- QA Block -->
           <div class="inspect-box qc-box">
             <div class="inspect-header qc-header">
-              <span class="inspect-title">${isAr ? 'ضبط الجودة QC' : 'Quality Control QC'}</span>
+              <span class="inspect-title">${isAr ? 'ضمان الجودة QA' : 'Quality Assurance QA'}</span>
               <span class="inspect-badge ${isQcOverdue ? 'badge-overdue' : 'badge-ok'}">
                 ${device.enableQA ? (device.qualDate ? (isQcOverdue ? (isAr ? 'منتهي' : 'Due') : (isAr ? 'سارٍ' : 'Valid')) : (isAr ? '—' : 'N/A')) : (isAr ? 'معفى' : 'Exempt')}
               </span>
@@ -299,10 +299,10 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               <div class="inspect-details">
                 <span class="detail-label">${isAr ? 'تاريخ الانتهاء:' : 'Expiry Date:'}</span>
                 <span class="detail-date ${isQcOverdue && !isZebra ? 'text-danger' : ''}">${device.enableQA ? (device.qualDate || (isAr ? 'غير مسجل' : 'Not set')) : (isAr ? 'غير مفعل' : 'Disabled')}</span>
-                <span class="scan-tip">${isAr ? 'امسح لتقرير QC' : 'Scan for QC Report'}</span>
+                <span class="scan-tip">${isAr ? 'امسح لتقرير QA' : 'Scan for QA Report'}</span>
               </div>
               <div class="qr-wrapper">
-                <img src="${qcQrUrl}" alt="QC QR" class="qr-img" />
+                <img src="${qcQrUrl}" alt="QA QR" class="qr-img" />
               </div>
             </div>
           </div>
@@ -984,8 +984,8 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               </h3>
               <p className="text-xs text-sky-100 font-medium mt-0.5">
                 {isAr
-                  ? 'ملصق معتمد لتعريف الأجهزة بالأشعة متضمن الباركود لتقارير PPM و QC'
-                  : 'Certified radiology equipment tag with PPM & QC report barcodes'}
+                  ? 'ملصق معتمد لتعريف الأجهزة بالأشعة متضمن الباركود لتقارير PPM و QA'
+                  : 'Certified radiology equipment tag with PPM & QA report barcodes'}
               </p>
             </div>
           </div>
@@ -1065,7 +1065,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               </span>
               <span className="text-slate-300">•</span>
               <span className="font-bold text-slate-500 dark:text-slate-400">
-                {isAr ? 'انتهاء QC:' : 'QC Expiry:'} <strong className={isQcOverdue ? 'text-rose-600' : 'text-purple-600'}>{device.enableQA ? (device.qualDate || (isAr ? 'غير مسجل' : 'N/A')) : (isAr ? 'معفى' : 'N/A')}</strong>
+                {isAr ? 'انتهاء QA:' : 'QA Expiry:'} <strong className={isQcOverdue ? 'text-rose-600' : 'text-purple-600'}>{device.enableQA ? (device.qualDate || (isAr ? 'غير مسجل' : 'N/A')) : (isAr ? 'معفى' : 'N/A')}</strong>
               </span>
             </div>
           </div>
@@ -1279,7 +1279,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                       <span className={`text-[8.5px] font-black ${
                         stickerTheme === 'zebra_bw' ? 'text-black' : 'text-purple-900'
                       }`}>
-                        {isAr ? 'الجودة QC' : 'Quality QC'}
+                        {isAr ? 'الجودة QA' : 'Quality QA'}
                       </span>
                       <span
                         className={`text-[7px] font-black px-1 rounded ${
@@ -1312,7 +1312,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                           stickerTheme === 'zebra_bw' ? 'text-black' : 'text-purple-700'
                         }`}>
                           <i className="fas fa-qrcode"></i>
-                          {isAr ? 'امسح لتقرير QC' : 'Scan QC'}
+                          {isAr ? 'امسح لتقرير QA' : 'Scan QA'}
                         </span>
                       </div>
 
@@ -1322,7 +1322,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                         {isGeneratingQr ? (
                           <i className="fas fa-spinner fa-spin text-slate-800 text-xs"></i>
                         ) : (
-                          <img src={qcQrUrl} alt="QC QR" className="w-full h-full object-contain" />
+                          <img src={qcQrUrl} alt="QA QR" className="w-full h-full object-contain" />
                         )}
                       </div>
                     </div>

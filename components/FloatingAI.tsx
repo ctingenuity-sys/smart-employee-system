@@ -1,6 +1,5 @@
 
 import React, { useState, useRef, useEffect } from 'react';
-import { GoogleGenAI } from "@google/genai";
 import { useLanguage } from '../contexts/LanguageContext';
 import Modal from './Modal';
 
@@ -25,17 +24,21 @@ const FloatingAI: React.FC = () => {
         setIsThinking(true);
         
         try {
-            const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-            // Use gemini-3-flash-preview as it is the recommended model for basic text tasks
-            const response = await ai.models.generateContent({
-                model: 'gemini-3-flash-preview',
-                contents: `Context: Radiology Department Assistant. Role: Help medical staff. Question: "${userQ}"`,
-                config: {
-                    systemInstruction: "You are RadBot, a helpful AI assistant for a hospital radiology department. Be professional, concise, and accurate."
-                }
+            const res = await fetch('/api/ai/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: 'gemini-3-flash-preview',
+                    contents: `Context: Radiology Department Assistant. Role: Help medical staff. Question: "${userQ}"`,
+                    config: {
+                        systemInstruction: "You are RadBot, a helpful AI assistant for a hospital radiology department. Be professional, concise, and accurate."
+                    }
+                })
             });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Request failed');
 
-            setHistory(prev => [...prev, { q: userQ, a: response.text || "I'm sorry, I couldn't process that." }]);
+            setHistory(prev => [...prev, { q: userQ, a: data.text || "I'm sorry, I couldn't process that." }]);
         } catch (error: any) {
             let msg = "Communication error with AI brain.";
             if (error.message?.includes('429')) msg = "Brain overload (Quota). Please try again shortly.";

@@ -287,7 +287,7 @@ export const DeviceDetailsModal: React.FC<DeviceDetailsModalProps> = ({
                         </div>
                         <div>
                           <h4 className="text-xs font-black text-purple-950 dark:text-purple-200 uppercase">
-                            {isAr ? 'معايير ضبط الجودة (Quality Control - QC)' : 'Quality Control (QC)'}
+                            {isAr ? 'معايير ضمان الجودة (Quality Assurance - QA)' : 'Quality Assurance (QA)'}
                           </h4>
                           <span className="text-[10px] text-purple-700 dark:text-purple-300">
                             {device.qualDate ? `${isAr ? 'تاريخ الانتهاء' : 'Due'}: ${device.qualDate}` : (isAr ? 'لم يحدد موعد' : 'No date specified')}

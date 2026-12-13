@@ -11,13 +11,14 @@ import { getStorage } from "firebase/storage";
 // Suppress benign connection retry warning logs
 setLogLevel('error');
 
+const env = (import.meta as any).env || {};
 export const firebaseConfig = {
-    apiKey: "AIzaSyDSHlCxPQqbiAQS03SuFhW8xzSCuSf_aKA", // <--- استبدل هذا بمفتاح المشروع الجديد إذا أنشأت واحدًا
-    authDomain: "radiology-schedule-1ffba.firebaseapp.com",
-    projectId: "radiology-schedule-1ffba",
-    storageBucket: "radiology-schedule-1ffba.firebasestorage.app",
-    messagingSenderId: "795761727835",
-    appId: "1:795761727835:web:a7590200ee4cf6bb33227e"
+    apiKey: env.VITE_FIREBASE_API_KEY || "AIzaSyDSHlCxPQqbiAQS03SuFhW8xzSCuSf_aKA",
+    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || "radiology-schedule-1ffba.firebaseapp.com",
+    projectId: env.VITE_FIREBASE_PROJECT_ID || "radiology-schedule-1ffba",
+    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || "radiology-schedule-1ffba.firebasestorage.app",
+    messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || "795761727835",
+    appId: env.VITE_FIREBASE_APP_ID || "1:795761727835:web:a7590200ee4cf6bb33227e"
 };
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();

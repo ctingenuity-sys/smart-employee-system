@@ -146,16 +146,16 @@ export const PublicReportViewer: React.FC = () => {
         if (foundData.isRoomSurvey) {
           resolvedType = 'survey';
           resolvedTargetUrl = foundData.maintUrl || '';
-        } else if (reportType === 'qc' || reportType === 'quality') {
+        } else if (reportType === 'qa' || reportType === 'qc' || reportType === 'quality') {
           resolvedTargetUrl = foundData.qualUrl || '';
-          resolvedType = 'qc';
+          resolvedType = 'qa';
         } else if (reportType === 'device') {
           if (foundData.maintUrl) {
             resolvedTargetUrl = foundData.maintUrl;
             resolvedType = 'ppm';
           } else if (foundData.qualUrl) {
             resolvedTargetUrl = foundData.qualUrl;
-            resolvedType = 'qc';
+            resolvedType = 'qa';
           }
         } else {
           // Default: PPM
@@ -164,7 +164,7 @@ export const PublicReportViewer: React.FC = () => {
             resolvedType = 'ppm';
           } else if (foundData.qualUrl) {
             resolvedTargetUrl = foundData.qualUrl;
-            resolvedType = 'qc';
+            resolvedType = 'qa';
           }
         }
 
@@ -344,17 +344,17 @@ export const PublicReportViewer: React.FC = () => {
 
   // Active Document Metadata
   const isRoomSurvey = Boolean(device?.isRoomSurvey || activeReportType === 'survey');
-  const isPpm = !isRoomSurvey && activeReportType !== 'qc' && activeReportType !== 'quality';
+  const isPpm = !isRoomSurvey && activeReportType !== 'qa' && activeReportType !== 'qc' && activeReportType !== 'quality';
   const reportTitleAr = isRoomSurvey
     ? 'تقرير وشهادة المسح الإشعاعي للغرفة'
     : isPpm
     ? 'تقرير الصيانة الوقائية السنوي (PPM)'
-    : 'تقرير ضبط ومراقبة الجودة (QC)';
+    : 'تقرير ضمان الجودة (QA)';
   const reportTitleEn = isRoomSurvey
     ? 'Room Radiation Survey & Safety Certificate'
     : isPpm
     ? 'PPM Maintenance Inspection Report'
-    : 'Quality Control (QC) Certificate';
+    : 'Quality Assurance (QA) Certificate';
   const dueDate = isRoomSurvey ? (device?.surveyDate || device?.maintDate) : (isPpm ? device?.maintDate : device?.qualDate);
   const daysLeft = dueDate ? getDaysRemaining(dueDate) : null;
   const complianceInfo = device ? getDeviceComplianceStatus(device as any) : null;
@@ -368,7 +368,7 @@ export const PublicReportViewer: React.FC = () => {
     const cleanDevName = (device?.name || 'Device').replace(/[^a-zA-Z0-9_\u0600-\u06FF-]/g, '_');
     a.download = isRoomSurvey
       ? `Radiation_Survey_Room_${device?.roomNumber || 'Room'}.pdf`
-      : `${isPpm ? 'PPM_Report' : 'QC_Report'}_${cleanDevName}.pdf`;
+      : `${isPpm ? 'PPM_Report' : 'QA_Report'}_${cleanDevName}.pdf`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -392,7 +392,7 @@ export const PublicReportViewer: React.FC = () => {
     }
   };
 
-  const handleSwitchReport = (type: 'ppm' | 'qc') => {
+  const handleSwitchReport = (type: 'ppm' | 'qa') => {
     if (!deviceId) return;
     navigate(`/public/report/${deviceId}/${type}`);
   };
@@ -467,7 +467,7 @@ export const PublicReportViewer: React.FC = () => {
                     ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
                     : 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
                 }`}>
-                  {isRoomSurvey ? 'RADIATION SURVEY' : isPpm ? 'PPM REPORT' : 'QC REPORT'}
+                  {isRoomSurvey ? 'RADIATION SURVEY' : isPpm ? 'PPM REPORT' : 'QA REPORT'}
                 </span>
                 <span className="text-xs sm:text-sm font-bold text-white truncate max-w-[150px] sm:max-w-[280px]">
                   {isRoomSurvey ? `غرفة ${device.roomNumber}` : (device.name || 'Medical Device')}
@@ -484,7 +484,7 @@ export const PublicReportViewer: React.FC = () => {
             </div>
           </div>
 
-          {/* Quick Switch (PPM / QC) - Only show for Devices */}
+          {/* Quick Switch (PPM / QA) - Only show for Devices */}
           {!isRoomSurvey && (
             <div className="hidden sm:flex items-center bg-slate-800/80 p-0.5 rounded-lg border border-slate-700 text-xs">
               <button
@@ -497,13 +497,13 @@ export const PublicReportViewer: React.FC = () => {
                 PPM
               </button>
               <button
-                onClick={() => handleSwitchReport('qc')}
+                onClick={() => handleSwitchReport('qa')}
                 className={`px-2.5 py-1 rounded-md font-bold transition-all ${
                   !isPpm ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <i className="fas fa-certificate ml-1"></i>
-                QC
+                QA
               </button>
             </div>
           )}
@@ -591,7 +591,7 @@ export const PublicReportViewer: React.FC = () => {
               الرقم التسلسلي: <strong className="text-white font-mono">{device.serial || 'N/A'}</strong>
             </span>
             <span className="flex items-center gap-1.5">
-              <span>صلاحية {isPpm ? 'PPM' : 'QC'}:</span>
+              <span>صلاحية {isPpm ? 'PPM' : 'QA'}:</span>
               <strong className={`font-mono px-2 py-0.5 rounded text-[10px] font-bold ${
                 daysLeft === null
                   ? 'bg-slate-800 text-slate-300'
@@ -629,12 +629,12 @@ export const PublicReportViewer: React.FC = () => {
               PPM
             </button>
             <button
-              onClick={() => handleSwitchReport('qc')}
+              onClick={() => handleSwitchReport('qa')}
               className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                 !isPpm ? 'bg-purple-600 text-white' : 'text-slate-400'
               }`}
             >
-              QC
+              QA
             </button>
           </div>
         </div>
@@ -663,7 +663,7 @@ export const PublicReportViewer: React.FC = () => {
               <h3 className="text-base sm:text-lg font-bold text-white">
                 {isRoomSurvey
                   ? 'شهادة المسح الإشعاعي للغرفة قيد التحديث'
-                  : `لا يوجد تقرير PDF مرفق حالياً لـ (${isPpm ? 'PPM' : 'QC'})`}
+                  : `لا يوجد تقرير PDF مرفق حالياً لـ (${isPpm ? 'PPM' : 'QA'})`}
               </h3>
               <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
                 {isRoomSurvey
@@ -718,10 +718,10 @@ export const PublicReportViewer: React.FC = () => {
             {!isRoomSurvey && (
               <div className="pt-2 flex justify-center gap-2">
                 <button
-                  onClick={() => handleSwitchReport(isPpm ? 'qc' : 'ppm')}
+                  onClick={() => handleSwitchReport(isPpm ? 'qa' : 'ppm')}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition"
                 >
-                  عرض {isPpm ? 'تقرير الـ QC' : 'تقرير الـ PPM'} بدلاً من ذلك
+                  عرض {isPpm ? 'تقرير الـ QA' : 'تقرير الـ PPM'} بدلاً من ذلك
                 </button>
               </div>
             )}
@@ -788,7 +788,7 @@ export const PublicReportViewer: React.FC = () => {
                   <div className="w-full flex items-center justify-between max-w-[850px] px-2 mb-1.5 text-[11px] text-slate-500 font-mono">
                     <span>صفحة {pageNumber} من {numPages}</span>
                     <span className="text-[10px] text-slate-600 hidden sm:inline">
-                      {device.name} &bull; {isPpm ? 'PPM' : 'QC'}
+                      {device.name} &bull; {isPpm ? 'PPM' : 'QA'}
                     </span>
                   </div>
 

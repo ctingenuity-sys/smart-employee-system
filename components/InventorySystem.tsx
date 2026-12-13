@@ -11,7 +11,6 @@ import Toast from '../components/Toast';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDepartment } from '../contexts/DepartmentContext';
 import { PrintHeader, PrintFooter } from './PrintLayout';
-import { GoogleGenAI } from "@google/genai";
 import imageCompression from 'browser-image-compression';
 
 export const normalizeArabic = (text?: string): string => {
@@ -627,10 +626,6 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const generateForecast = async () => {
         setIsForecasting(true);
         try {
-            const apiKey = (process.env.API_KEY || '').trim();
-            if (!apiKey) throw new Error("API Key missing");
-            const ai = new GoogleGenAI({ apiKey });
-
             // Prepare Data: Current Stock + Usage History (last 30 days)
             const thirtyDaysAgo = new Date();
             thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
@@ -679,13 +674,19 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 ]
             `;
 
-            const response = await ai.models.generateContent({
-                model: 'gemini-2.5-flash',
-                contents: prompt,
-                config: { responseMimeType: 'application/json' }
+            const res = await fetch('/api/ai/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: 'gemini-2.5-flash',
+                    contents: prompt,
+                    config: { responseMimeType: 'application/json' }
+                })
             });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Forecast request failed');
 
-            const resultText = response.text || "[]";
+            const resultText = data.text || "[]";
             const predictions = JSON.parse(resultText) as ForecastResult[];
             setForecasts(predictions);
             setToast({ msg: 'Forecast Generated!', type: 'success' });

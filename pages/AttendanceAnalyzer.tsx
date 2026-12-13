@@ -2,7 +2,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
 // @ts-ignore
 import { useNavigate } from 'react-router-dom';
-import { GoogleGenAI } from '@google/genai';
 import { db } from '../firebase'; 
 // @ts-ignore
 import { collection, addDoc, getDocs, deleteDoc, doc, setDoc } from 'firebase/firestore'; 

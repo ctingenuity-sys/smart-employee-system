@@ -27,7 +27,7 @@ export const DeviceTableView: React.FC<DeviceTableViewProps> = ({
               <th className="py-4 px-4">{isAr ? 'التصنيف' : 'Category'}</th>
               <th className="py-4 px-4">{isAr ? 'الرقم التسلسلي' : 'Serial Number'}</th>
               <th className="py-4 px-4">{isAr ? 'الصيانة الوقائية PPM' : 'PPM Expiry'}</th>
-              <th className="py-4 px-4">{isAr ? 'معايير الجودة QC' : 'QC Expiry'}</th>
+              <th className="py-4 px-4">{isAr ? 'معايير الجودة QA' : 'QA Expiry'}</th>
               <th className="py-4 px-4">{isAr ? 'الحالة التشغيلية' : 'Operational Status'}</th>
               <th className="py-4 px-6 text-center">{isAr ? 'الإجراءات' : 'Actions'}</th>
             </tr>
@@ -152,7 +152,7 @@ export const DeviceTableView: React.FC<DeviceTableViewProps> = ({
                               openDocumentUrl(device.qualUrl!);
                             }}
                             className="text-purple-500 hover:text-purple-700 text-xs p-1"
-                            title={isAr ? 'عرض شهادة QC' : 'View QC'}
+                            title={isAr ? 'عرض شهادة QA' : 'View QA'}
                           >
                             <i className="fas fa-file-pdf"></i>
                           </button>

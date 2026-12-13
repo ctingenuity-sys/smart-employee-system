@@ -5,13 +5,14 @@ import { getFirestore, initializeFirestore, persistentLocalCache, persistentMult
 
 setLogLevel('error');
 
+const env = (import.meta as any).env || {};
 const appointmentsConfig = {
-  apiKey: "AIzaSyDwJ1DSNOP1juagArkLRNo2deOrHJPe9IE",
-  authDomain: "appointment-72d56.firebaseapp.com",
-  projectId: "appointment-72d56",
-  storageBucket: "appointment-72d56.firebasestorage.app",
-  messagingSenderId: "341667253074",
-  appId: "1:341667253074:web:0ce28f191a78303a48888b"
+  apiKey: env.VITE_FIREBASE_APPOINTMENTS_API_KEY || "AIzaSyDwJ1DSNOP1juagArkLRNo2deOrHJPe9IE",
+  authDomain: env.VITE_FIREBASE_APPOINTMENTS_AUTH_DOMAIN || "appointment-72d56.firebaseapp.com",
+  projectId: env.VITE_FIREBASE_APPOINTMENTS_PROJECT_ID || "appointment-72d56",
+  storageBucket: env.VITE_FIREBASE_APPOINTMENTS_STORAGE_BUCKET || "appointment-72d56.firebasestorage.app",
+  messagingSenderId: env.VITE_FIREBASE_APPOINTMENTS_MESSAGING_SENDER_ID || "341667253074",
+  appId: env.VITE_FIREBASE_APPOINTMENTS_APP_ID || "1:341667253074:web:0ce28f191a78303a48888b"
 };
 
 // Initialize a secondary app instance for Appointments to avoid conflict with the main app

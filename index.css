@@ -1,0 +1,414 @@
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-slate-950 text-slate-200 overflow-x-hidden;
+    background-image: radial-gradient(circle at 50% -20%, #1e293b 0%, #020617 100%);
+  }
+}
+
+@supports (height: 100dvh) {
+  .h-screen {
+    height: 100dvh;
+  }
+}
+
+/* Glassmorphism Refined */
+.glass-morphism {
+  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.glass-morphism-dark {
+  background: rgba(15, 23, 42, 0.6);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+/* Animations */
+@keyframes shine {
+  0% { transform: translateX(-100%) skewX(-15deg); }
+  50% { transform: translateX(100%) skewX(-15deg); }
+  100% { transform: translateX(100%) skewX(-15deg); }
+}
+
+.animate-shine {
+  animation: shine 3s infinite;
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-15px); }
+}
+
+.animate-float-slow {
+  animation: float-slow 8s ease-in-out infinite;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Custom Scrollbar for dark theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* Grid Pattern Overlay */
+.grid-bg {
+  background-size: 40px 40px;
+  background-image: linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px),
+                    linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px);
+}
+
+.card-hover-effect {
+  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.card-hover-effect:hover {
+  transform: translateY(-5px) scale(1.01);
+  box-shadow: 0 20px 40px -15px rgba(0,0,0,0.5);
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+/* Non-print view for body-attached portals */
+.logbook-print-portal,
+.sticker-print-portal {
+  display: none;
+}
+
+/* =========================================================
+   GENERAL SYSTEM PRINTING STYLES (جداول الشفتات، الحضور، التقارير، إلخ)
+   ========================================================= */
+@media print {
+  @page {
+    size: auto;
+    margin: 5mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+    font-family: 'Cairo', sans-serif !important;
+    font-size: 11px !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* Keep #root visible for regular app pages, hide attached portals */
+  body:not(.print-sticker-only):not(.print-logbook-only) #root {
+    display: block !important;
+    visibility: visible !important;
+    width: 100% !important;
+  }
+
+  body:not(.print-sticker-only):not(.print-logbook-only) .logbook-print-portal,
+  body:not(.print-sticker-only):not(.print-logbook-only) .sticker-print-portal,
+  body:not(.print-sticker-only):not(.print-logbook-only) #printable-radiology-logbook,
+  body:not(.print-sticker-only):not(.print-logbook-only) #printable-radiology-sticker {
+    display: none !important;
+  }
+
+  /* Hide interactive controls and UI chrome during print */
+  header,
+  nav,
+  aside,
+  button,
+  .no-print,
+  .toast,
+  .modal-backdrop,
+  input:not([type="checkbox"]),
+  select,
+  .print\:hidden,
+  .sidebar,
+  .incoming-queue-container,
+  .fast-registration-bar,
+  .modality-chips-container {
+    display: none !important;
+  }
+
+  .print\:block {
+    display: block !important;
+  }
+
+  .min-h-screen {
+    min-height: 0 !important;
+    height: auto !important;
+  }
+
+  /* Prevent truncation or clipping in print */
+  .overflow-y-auto,
+  .overflow-x-auto,
+  .overflow-hidden,
+  .custom-scrollbar {
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    page-break-inside: auto;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* Doctor Schedule Table Grid & Print Separators */
+  table.doctor-schedule-table,
+  .doctor-schedule-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+  table.doctor-schedule-table tbody tr,
+  .doctor-schedule-table tbody tr {
+    border-bottom: 2px solid #0f172a !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  table.doctor-schedule-table tbody td,
+  .doctor-schedule-table tbody td {
+    border-bottom: 2px solid #0f172a !important;
+    background-color: transparent !important;
+    position: static !important;
+  }
+}
+
+/* Screen Doctor Schedule Table Separators */
+table.doctor-schedule-table tbody tr,
+.doctor-schedule-table tbody tr {
+  border-bottom: 2px solid #334155;
+}
+table.doctor-schedule-table tbody td,
+.doctor-schedule-table tbody td {
+  border-bottom: 2px solid #334155;
+}
+
+/* =========================================================
+   MEDICAL LOGBOOK PRINTING STYLES (A4 Landscape / Portrait)
+   ========================================================= */
+@media print {
+  body.print-logbook-only {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 10pt !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.print-logbook-only #root,
+  body.print-logbook-only .sticker-print-portal,
+  body.print-logbook-only #printable-radiology-sticker {
+    display: none !important;
+  }
+
+  body.print-logbook-only .logbook-print-portal,
+  body.print-logbook-only #printable-radiology-logbook {
+    display: block !important;
+    visibility: visible !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-sizing: border-box !important;
+  }
+
+  body.print-logbook-only .logbook-print-portal *,
+  body.print-logbook-only #printable-radiology-logbook * {
+    visibility: visible !important;
+  }
+
+  .printable-logbook-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    margin-top: 10px !important;
+    font-size: 9.5pt !important;
+  }
+
+  .printable-logbook-table th,
+  .printable-logbook-table td {
+    border: 1px solid #1e293b !important;
+    padding: 6px 8px !important;
+    color: #000000 !important;
+    background: transparent !important;
+    text-align: right !important;
+  }
+
+  .printable-logbook-table th {
+    background-color: #f1f5f9 !important;
+    font-weight: 900 !important;
+    text-align: center !important;
+  }
+
+  .printable-logbook-table tr {
+    page-break-inside: avoid !important;
+  }
+
+  .print-footer-signatures {
+    display: flex !important;
+    justify-content: space-between !important;
+    margin-top: 30px !important;
+    padding-top: 15px !important;
+    border-top: 1px dashed #64748b !important;
+    page-break-inside: avoid !important;
+  }
+}
+
+/* =========================================================
+   ANNUAL APPRAISAL A4 PRINTING STYLES (Portrait Isolated Print)
+   ========================================================= */
+@media print {
+  body.print-evaluation-only {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    color: #000000 !important;
+  }
+
+  body.print-evaluation-only #root {
+    display: none !important;
+  }
+
+  body.print-evaluation-only #annual-evaluation-print-portal {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+  }
+
+  body.print-evaluation-only #annual-evaluation-print-portal * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.print-evaluation-only .print-page {
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.print-evaluation-only .print-page-break {
+    page-break-before: always !important;
+    break-before: page !important;
+    margin-top: 0 !important;
+    padding-top: 4mm !important;
+  }
+}
+
+/* =========================================================
+   THERMAL STICKER PRINTING STYLES (2.5cm x 5cm / 50mm x 25mm)
+   ========================================================= */
+@media print {
+  body.print-sticker-only #root,
+  body.print-sticker-only .logbook-print-portal,
+  body.print-sticker-only #printable-radiology-logbook {
+    display: none !important;
+  }
+
+  body.print-sticker-only {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 50mm !important;
+    height: 25mm !important;
+    max-width: 50mm !important;
+    max-height: 25mm !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+  }
+
+  body.print-sticker-only .sticker-print-portal,
+  body.print-sticker-only #printable-radiology-sticker {
+    display: block !important;
+    visibility: visible !important;
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 50mm !important;
+    height: 25mm !important;
+    max-width: 50mm !important;
+    max-height: 25mm !important;
+    margin: 0 !important;
+    padding: 1mm 1.5mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+    page-break-before: avoid !important;
+    page-break-after: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body.print-sticker-only .sticker-print-portal *,
+  body.print-sticker-only #printable-radiology-sticker * {
+    visibility: visible !important;
+  }
+}
+

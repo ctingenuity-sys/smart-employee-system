@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" class="dark" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>Smart Employee System1 - نظام الموظفين الذكي</title>
+    <meta name="description" content="نظام تسجيل وفهرسة حالات الأشعة والتصوير الطبي المستقل مع التصدير الرسمي لإكسل والطباعة المنسقة" />
+    <meta property="og:title" content="Smart Employee System1 - نظام الموظفين الذكي" />
+    <meta property="og:description" content="نظام تسجيل وفهرسة حالات الأشعة والتصوير الطبي المستقل مع التصدير الرسمي لإكسل والطباعة المنسقة" />
+    
+    <!-- Immediate Theme Initialization to prevent flash and preserve theme on reload -->
+    <script>
+      (function() {
+        try {
+          var saved = localStorage.getItem('app_theme') || localStorage.getItem('theme');
+          if (!saved) {
+            var match = document.cookie.match(/(?:^|;\s*)app_theme=(dark|light)/);
+            if (match) saved = match[1];
+          }
+          var theme = (saved === 'light' || saved === 'dark') ? saved : 'dark';
+          var root = document.documentElement;
+          if (theme === 'dark') {
+            root.classList.add('dark');
+            root.setAttribute('data-theme', 'dark');
+            root.style.colorScheme = 'dark';
+          } else {
+            root.classList.remove('dark');
+            root.setAttribute('data-theme', 'light');
+            root.style.colorScheme = 'light';
+          }
+        } catch (e) {}
+
+        // Forward public direct deep-links or any route without hash to HashRouter
+        try {
+          var p = window.location.pathname;
+          if (p && !p.startsWith('/__') && !p.endsWith('.html') && p !== '/' && (!window.location.hash || window.location.hash === '#/')) {
+            window.location.replace('/#' + p + window.location.search);
+          }
+        } catch (e) {}
+
+        // Clear any stale Service Workers and caches in dev/preview to prevent cached blank screens
+        try {
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(registrations) {
+              for (var i = 0; i < registrations.length; i++) {
+                registrations[i].unregister();
+              }
+            });
+          }
+          if (window.caches && caches.keys) {
+            caches.keys().then(function(keys) {
+              for (var i = 0; i < keys.length; i++) {
+                caches.delete(keys[i]);
+              }
+            });
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" type="image/png" href="/app-icon-3d.png">
+    <link rel="apple-touch-icon" href="/app-icon-3d.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="نظام الموظفين">
+    <meta name="mobile-web-app-capable" content="yes">
+    
+    <!-- Error Monitoring -->
+    <script>
+      window.addEventListener('error', function(e) {
+        if (e && e.error) console.error('App error:', e.error);
+      });
+    </script>
+
+    <!-- Suppress Tailwind Production Warning -->
+    <script>
+      (function() {
+        var originalWarn = console.warn;
+        console.warn = function(...args) {
+          if (args.length > 0) {
+            const msg = args.join(' ');
+            if (typeof msg === 'string' && (msg.includes('cdn.tailwindcss.com') || msg.includes('production'))) {
+              return;
+            }
+          }
+          originalWarn.apply(console, args);
+        };
+      })();
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- CHANGED FONT TO CAIRO -->
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@200..1000&family=Oswald:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+    <!-- ADDED TESSERACT.JS FOR CLIENT-SIDE OCR -->
+    <script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js' defer></script>
+    <!-- ADDED HTML2CANVAS FOR SCREENSHOTS -->
+    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js" defer></script>
+    <!-- ADDED HTML5-QRCODE FOR CERTIFICATE SCANNING -->
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript" defer></script>
+    
+    <script>
+      window.tailwind = window.tailwind || {};
+      window.tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['"Cairo"', 'sans-serif'], // Updated to Cairo
+              serif: ['"Cairo"', 'serif'],     // Updated to Cairo
+              oswald: ['"Oswald"', 'sans-serif'],
+            },
+            colors: {
+              primary: '#2563eb', // blue-600
+              secondary: '#1e293b', // slate-800
+              accent: '#f59e0b', // amber-500
+              danger: '#dc2626', // red-600
+              success: '#16a34a', // green-600
+            }
+          }
+        }
+      }
+    </script>
+    <style>
+      body {
+        background-color: #0f172a;
+        color: #f8fafc;
+        font-family: 'Cairo', sans-serif;
+        margin: 0;
+        padding: 0;
+      }
+      html.dark body {
+        background-color: #0f172a;
+        color: #f8fafc;
+      }
+      /* Custom Scrollbar */
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #f1f5f9; 
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #cbd5e1; 
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8; 
+      }
+      html.dark ::-webkit-scrollbar-track {
+        background: #0f172a;
+      }
+      html.dark ::-webkit-scrollbar-thumb {
+        background: #334155;
+      }
+      html.dark ::-webkit-scrollbar-thumb:hover {
+        background: #475569;
+      }
+
+      /* Unified Executive Slate Theme across system pages */
+      html.dark .bg-white {
+        background-color: #1e293b !important;
+        color: #f1f5f9;
+      }
+      html.dark .bg-slate-50,
+      html.dark .bg-slate-100,
+      html.dark .bg-gray-50,
+      html.dark .bg-gray-100 {
+        background-color: #0f172a !important;
+        color: #f1f5f9;
+      }
+      html.dark .bg-slate-200,
+      html.dark .bg-gray-200 {
+        background-color: #334155 !important;
+        color: #f8fafc;
+      }
+      html.dark .border-slate-100,
+      html.dark .border-slate-200,
+      html.dark .border-slate-300,
+      html.dark .border-gray-100,
+      html.dark .border-gray-200,
+      html.dark .border-gray-300 {
+        border-color: #334155 !important;
+      }
+      html.dark .text-slate-800,
+      html.dark .text-slate-900,
+      html.dark .text-gray-800,
+      html.dark .text-gray-900,
+      html.dark .text-slate-700,
+      html.dark .text-gray-700 {
+        color: #f8fafc !important;
+      }
+      html.dark .text-slate-600,
+      html.dark .text-gray-600 {
+        color: #cbd5e1 !important;
+      }
+      html.dark .text-slate-500,
+      html.dark .text-gray-500 {
+        color: #94a3b8 !important;
+      }
+      html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]),
+      html.dark select,
+      html.dark textarea {
+        background-color: #1e293b !important;
+        border-color: #334155 !important;
+        color: #f8fafc !important;
+      }
+      html.dark table thead th {
+        background-color: #0f172a !important;
+        color: #cbd5e1 !important;
+        border-color: #334155 !important;
+      }
+      html.dark table tbody tr {
+        border-color: #334155 !important;
+      }
+      html.dark table tbody tr:hover {
+        background-color: rgba(51, 65, 85, 0.4) !important;
+      }
+      html.dark .divide-slate-200,
+      html.dark .divide-gray-200 {
+        border-color: #334155 !important;
+      }
+      
+      @media print {
+        @page {
+          size: auto;
+          margin: 0.5cm;
+        }
+        body {
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+          background-color: white !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          font-family: 'Cairo', sans-serif !important;
+          font-size: 11px;
+        }
+        
+        body.print-evaluation-only #root {
+          display: none !important;
+        }
+        
+        .no-print, button:not(.allow-print), input:not(.allow-print), select:not(.allow-print), .print\:hidden, nav, header:not(.print-header), .sidebar, .toast {
+          display: none !important;
+        }
+
+        .min-h-screen {
+          min-height: 0 !important;
+          height: auto !important;
+          padding: 0 !important;
+        }
+        
+        h1, h2, h3, h4, h5, h6 {
+          color: #000 !important;
+        }
+        
+        table {
+          width: 100% !important;
+          border-collapse: collapse !important;
+          page-break-inside: auto;
+        }
+        tr {
+          page-break-inside: avoid;
+          page-break-after: auto;
+        }
+        thead {
+          display: table-header-group;
+        }
+        tfoot {
+          display: table-footer-group;
+        }
+        
+        * {
+           box-shadow: none !important; 
+           text-shadow: none !important;
+        }
+        
+        .print\:block { display: block !important; }
+        .print\:hidden { display: none !important; }
+      }
+    </style>
+
+</head>
+  <body>
+    <div id="root">
+      <div id="initial-app-loader" style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #0f172a; color: #f8fafc; font-family: 'Cairo', sans-serif; padding: 24px; text-align: center;">
+        <div style="width: 52px; height: 52px; border: 4px solid #334155; border-top-color: #3b82f6; border-radius: 50%; animation: initial-spin 1s linear infinite; margin-bottom: 20px;"></div>
+        <h2 style="margin: 0; font-size: 19px; font-weight: 700; color: #f8fafc;">نظام الموظفين الذكي</h2>
+        <p style="margin: 8px 0 0 0; font-size: 14px; font-weight: 500; color: #94a3b8;">جاري تشغيل واجهة النظام...</p>
+        <div id="loader-fallback-actions" style="display: none; margin-top: 24px;">
+          <p style="font-size: 13px; color: #cbd5e1; margin-bottom: 12px;">إذا استمر التحميل لفترة طويلة، يرجى النقر أدناه لتحديث النظام:</p>
+          <button onclick="if(window.caches&&caches.keys){caches.keys().then(function(k){return Promise.all(k.map(function(c){return caches.delete(c);}));}).then(function(){window.location.reload();});}else{window.location.reload();}" style="background-color: #2563eb; color: #ffffff; border: none; padding: 10px 24px; border-radius: 10px; font-family: 'Cairo', sans-serif; font-size: 14px; font-weight: bold; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.4);">
+            إعادة تحميل ومسح الكاش
+          </button>
+        </div>
+      </div>
+      <style>
+        @keyframes initial-spin { to { transform: rotate(360deg); } }
+      </style>
+    </div>
+    <script>
+      setTimeout(function() {
+        var fb = document.getElementById('loader-fallback-actions');
+        if (fb) fb.style.display = 'block';
+      }, 4000);
+    </script>
+    <script type="module" src="/index.tsx"></script>
+</body>
+</html>

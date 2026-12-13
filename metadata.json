@@ -1,0 +1,11 @@
+{
+  "name": "Smart Employee System1",
+  "description": "نظام تسجيل وفهرسة حالات الأشعة والتصوير الطبي المستقل مع التصدير الرسمي لإكسل والطباعة المنسقة",
+  "requestFramePermissions": [
+    "geolocation",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "penalty": {
+      "title": "Penalty",
+      "description": "A penalty issued to an employee based on labor law.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "description": "ID of the employee receiving the penalty" },
+        "managerId": { "type": "string", "description": "ID of the manager issuing the penalty" },
+        "penaltyType": { "type": "string", "description": "Type of penalty (e.g., Warning, Deduction)" },
+        "description": { "type": "string", "description": "Detailed description of the violation" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"], "description": "Status of the penalty" },
+        "rejectionReason": { "type": "string", "description": "Reason for rejection if rejected" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "managerId", "penaltyType", "description", "status", "createdAt"]
+    },
+    "certification": {
+      "title": "Certification",
+      "description": "Professional certification or license for an employee.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "description": "ID of the employee" },
+        "name": { "type": "string", "description": "Name of the certification (e.g., BLS, ACLS, License)" },
+        "expiryDate": { "type": "string", "format": "date", "description": "Date of expiry" },
+        "documentUrl": { "type": "string", "description": "URL to the uploaded document" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "name", "expiryDate", "createdAt"]
+    },
+    "shiftHandover": {
+      "title": "Shift Handover",
+      "description": "Digital log for shift change notes.",
+      "type": "object",
+      "properties": {
+        "shiftId": { "type": "string" },
+        "fromUserId": { "type": "string" },
+        "toUserId": { "type": "string" },
+        "departmentId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shiftId", "fromUserId", "departmentId", "notes", "createdAt"]
+    },
+    "onCallSchedule": {
+      "title": "On-Call Schedule",
+      "description": "Schedule for on-call staff.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string" },
+        "departmentId": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" }
+      },
+      "required": ["userId", "role", "departmentId", "date", "startTime", "endTime"]
+    },
+    "departmentChatMessage": {
+      "title": "Department Chat Message",
+      "description": "Real-time internal chat message between members of a department",
+      "type": "object",
+      "properties": {
+        "departmentId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string" },
+        "content": { "type": "string" },
+        "type": { "type": "string", "enum": ["text", "urgent", "announcement", "voice"] },
+        "isPinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["departmentId", "senderId", "senderName", "content", "createdAt"]
+    },
+    "departmentChatGroup": {
+      "title": "Department Chat Group",
+      "description": "Custom work groups created by employees in the department",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "departmentId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "members": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "departmentId", "createdBy", "members", "createdAt"]
+    },
+    "cathLabRecord": {
+      "title": "Cath Lab Record",
+      "description": "Patient procedure and consumables record including Hotline STEMI protocols",
+      "type": "object",
+      "properties": {
+        "patientFileNumber": { "type": "string" },
+        "patientName": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "procedureType": { "type": "string" },
+        "isHotline": { "type": "boolean" },
+        "nationality": { "type": "string" },
+        "coverageType": { "type": "string", "enum": ["cash", "company", "ministry"] },
+        "firstEcgTime": { "type": "string" },
+        "arrivedCathLabTime": { "type": "string" },
+        "vascularAccessTime": { "type": "string" },
+        "doorToDeviceTime": { "type": "string" },
+        "endingProcedureTime": { "type": "string" },
+        "conclusion": { "type": "string" },
+        "departmentId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientFileNumber", "patientName", "doctorName", "date", "departmentId"]
+    }
+  },
+  "firestore": {
+    "/penalties/{penaltyId}": {
+      "schema": "penalty",
+      "description": "Collection of penalties"
+    },
+    "/certifications/{certId}": {
+      "schema": "certification",
+      "description": "Collection of employee certifications"
+    },
+    "/shiftHandovers/{handoverId}": {
+      "schema": "shiftHandover",
+      "description": "Collection of shift handover notes"
+    },
+    "/onCallSchedules/{scheduleId}": {
+      "schema": "onCallSchedule",
+      "description": "Collection of on-call schedules"
+    },
+    "/department_chats/{messageId}": {
+      "schema": "departmentChatMessage",
+      "description": "Collection of department chat messages"
+    },
+    "/department_chat_groups/{groupId}": {
+      "schema": "departmentChatGroup",
+      "description": "Collection of employee chat groups"
+    },
+    "/cath_lab_records/{recordId}": {
+      "schema": "cathLabRecord",
+      "description": "Collection of cath lab procedure and hotline records"
+    }
+  }
+}

@@ -1,35 +1,128 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /penalties/{penaltyId} {
-      allow read, write: if request.auth != null;
+    function isSignedIn() {
+      return request.auth != null;
     }
-    match /certifications/{certId} {
-      allow read, write: if request.auth != null;
+
+    function callerRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
     }
+
+    function isManagerial() {
+      return isSignedIn() && (callerRole() in ['admin', 'supervisor', 'manager']);
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
     match /users/{userId} {
-      allow read, write: if request.auth != null;
+      allow read: if isSignedIn();
+
+      allow create: if isManagerial() || (
+        isOwner(userId) &&
+        !(request.resource.data.get('role', 'user') in ['admin', 'supervisor', 'manager'])
+      );
+
+      allow update: if isManagerial() || (
+        isOwner(userId) &&
+        // Never allow self-escalation of role
+        request.resource.data.get('role', resource.data.role) == resource.data.role &&
+        (
+          // Case A: Initial biometric registration (only when no biometricId is bound yet)
+          (
+            resource.data.get('biometricId', null) == null &&
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'permissions', 'departmentId'])
+          )
+          ||
+          // Case B: Subsequent updates — credential ID, public key, and hardware bindings are immutable;
+          // signCount can only increment (>= existing)
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'biometricId',
+              'biometricPublicKey',
+              'biometricTransports',
+              'biometricDeviceFingerprint',
+              'biometricHardwareSignature',
+              'biometricRegisteredAt',
+              'role',
+              'permissions',
+              'departmentId'
+            ]) &&
+            request.resource.data.get('biometricSignCount', 0) >= resource.data.get('biometricSignCount', 0)
+          )
+        )
+      );
+
+      allow delete: if isManagerial();
     }
-    match /shiftHandovers/{handoverId} {
-      allow read, write: if request.auth != null;
+
+    match /attendance_logs/{logId} {
+      allow read: if isSignedIn();
+      allow create: if isManagerial() || (
+        isSignedIn() &&
+        request.resource.data.userId == request.auth.uid
+      );
+      allow update, delete: if isManagerial();
     }
-    match /onCallSchedules/{scheduleId} {
-      allow read, write: if request.auth != null;
+
+    match /attendance_overrides/{overrideId} {
+      allow read: if isManagerial() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update: if isManagerial();
+      allow delete: if isManagerial() || (isSignedIn() && resource.data.userId == request.auth.uid);
     }
-    match /department_chats/{messageId} {
-      allow read, write: if request.auth != null;
+
+    match /location_checks/{checkId} {
+      allow read: if isManagerial() || (isSignedIn() && resource.data.targetUserId == request.auth.uid);
+      allow create, delete: if isManagerial();
+      allow update: if isManagerial() || (
+        isSignedIn() &&
+        resource.data.targetUserId == request.auth.uid &&
+        resource.data.status == 'pending' &&
+        request.resource.data.targetUserId == resource.data.targetUserId &&
+        request.resource.data.supervisorId == resource.data.supervisorId
+      );
     }
-    match /department_chat_groups/{groupId} {
-      allow read, write: if request.auth != null;
-    }
-    match /annual_evaluations/{evalId} {
-      allow read, write: if request.auth != null;
-    }
-    match /cath_lab_records/{recordId} {
-      allow read, write: if request.auth != null;
-    }
-    match /cath_lab_supplies/{supplyId} {
-      allow read, write: if request.auth != null;
-    }
+
+    // Existing operational collections (require authentication)
+    match /penalties/{id} { allow read, write: if isSignedIn(); }
+    match /certifications/{id} { allow read, write: if isSignedIn(); }
+    match /shiftHandovers/{id} { allow read, write: if isSignedIn(); }
+    match /onCallSchedules/{id} { allow read, write: if isSignedIn(); }
+    match /department_chats/{id} { allow read, write: if isSignedIn(); }
+    match /department_chat_groups/{id} { allow read, write: if isSignedIn(); }
+    match /annual_evaluations/{id} { allow read, write: if isSignedIn(); }
+    match /cath_lab_records/{id} { allow read, write: if isSignedIn(); }
+    match /cath_lab_supplies/{id} { allow read, write: if isSignedIn(); }
+    match /schedules/{id} { allow read, write: if isSignedIn(); }
+    match /schedule_templates/{id} { allow read, write: if isSignedIn(); }
+    match /actions/{id} { allow read, write: if isSignedIn(); }
+    match /action_logs/{id} { allow read, write: if isSignedIn(); }
+    match /announcements/{id} { allow read, write: if isSignedIn(); }
+    match /appointments/{id} { allow read, write: if isSignedIn(); }
+    match /completed_cases_archive/{id} { allow read, write: if isSignedIn(); }
+    match /custody_transfers/{id} { allow read, write: if isSignedIn(); }
+    match /daily_archives/{id} { allow read, write: if isSignedIn(); }
+    match /departmentTasks/{id} { allow read, write: if isSignedIn(); }
+    match /departments/{id} { allow read, write: if isSignedIn(); }
+    match /distributions/{id} { allow read, write: if isSignedIn(); }
+    match /employee_records/{id} { allow read, write: if isSignedIn(); }
+    match /fms_reports/{id} { allow read, write: if isSignedIn(); }
+    match /inventory_devices/{id} { allow read, write: if isSignedIn(); }
+    match /invoices/{id} { allow read, write: if isSignedIn(); }
+    match /leaveRequests/{id} { allow read, write: if isSignedIn(); }
+    match /locations/{id} { allow read, write: if isSignedIn(); }
+    match /materials/{id} { allow read, write: if isSignedIn(); }
+    match /monthly_publishes/{id} { allow read, write: if isSignedIn(); }
+    match /notifications/{id} { allow read, write: if isSignedIn(); }
+    match /openShifts/{id} { allow read, write: if isSignedIn(); }
+    match /peer_recognition/{id} { allow read, write: if isSignedIn(); }
+    match /performance_archives/{id} { allow read, write: if isSignedIn(); }
+    match /room_reports/{id} { allow read, write: if isSignedIn(); }
+    match /shiftLogs/{id} { allow read, write: if isSignedIn(); }
+    match /swapRequests/{id} { allow read, write: if isSignedIn(); }
+    match /system_sync/{id} { allow read, write: if isSignedIn(); }
+    match /usages/{id} { allow read, write: if isSignedIn(); }
   }
 }

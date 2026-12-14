@@ -4,6 +4,7 @@ import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { createBiometricAttendanceRouter } from './server/biometricAuth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,12 +19,15 @@ const HOST = '0.0.0.0';
 async function startServer() {
   const app = express();
 
+  app.set('trust proxy', 1);
   app.use(cors());
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
   });
+
+  app.use('/api/attendance', createBiometricAttendanceRouter());
 
   app.post('/api/ai/generate', async (req: Request, res: Response) => {
     try {

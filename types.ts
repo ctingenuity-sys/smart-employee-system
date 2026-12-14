@@ -59,6 +59,18 @@ export interface User {
   employeeNumber?: string; // Employee ID / الرقم الوظيفي
   biometricId?: string; // ID of the bound device/credential
   biometricRegisteredAt?: any;
+  biometricPublicKey?: string | null;
+  biometricSignCount?: number | null;
+  biometricTransports?: string[] | null;
+  biometricDeviceFingerprint?: string | null;
+  biometricHardwareSignature?: string | null;
+  biometricMeta?: {
+    deviceType?: string;
+    backedUp?: boolean;
+    userVerified?: boolean;
+    aaguid?: string;
+  } | null;
+  biometricLastVerifiedAt?: any;
   createdAt?: any;
   permissions?: string[]; // Array of allowed page IDs
   
@@ -305,6 +317,14 @@ export interface AttendanceLog {
   distanceKm?: number;
   deviceInfo?: string;
   deviceId?: string; // For biometric binding check
+  accuracy?: number;
+  deviceFingerprint?: string;
+  biometricVerified?: boolean;
+  biometricSynced?: boolean;
+  biometricDeviceType?: string;
+  biometricCounter?: number;
+  serverVerified?: boolean;
+  serverVerificationProof?: string;
   imageUrl?: string; 
   earlyMinutes?: number; // NEW: Early departure minutes
   status?: string; // Verification status (verified/pending)
@@ -332,6 +352,10 @@ export interface LocationCheckRequest {
   completedAt?: any;
   reason?: string; // For rejection
   deviceMismatch?: boolean;
+  deviceId?: string;
+  deviceFingerprint?: string;
+  biometricVerified?: boolean;
+  serverVerified?: boolean;
 }
 
 // --- NEW: Appointments ---

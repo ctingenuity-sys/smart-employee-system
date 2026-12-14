@@ -26,20 +26,46 @@ const syncOfflinePunches = async () => {
     if (!Array.isArray(existing) || existing.length === 0) return;
 
     const successfulSyncs: number[] = [];
+
+    let realTimeMs = Date.now();
+    try {
+        const resp = await fetch('/api/attendance/server-time');
+        if (resp.ok) {
+            const data = await resp.json();
+            if (typeof data.serverTimeMs === 'number') {
+                realTimeMs = data.serverTimeMs;
+            }
+        }
+    } catch {}
+
+    const isDeviceTimeManipulated = Math.abs(Date.now() - realTimeMs) / (1000 * 60) > 5;
     
     for (let i = 0; i < existing.length; i++) {
         const p = existing[i];
         try {
+            if (isDeviceTimeManipulated) {
+                successfulSyncs.push(i);
+                window.dispatchEvent(new CustomEvent('offline-sync-rejected', {
+                    detail: 'تم إلغاء بصمة أوفلاين بسبب تلاعب في وقت الجهاز'
+                }));
+                continue;
+            }
+
             const payload = { ...p };
+            const offlineId = payload._offlineTimestamp;
             delete payload._offlineTimestamp;
             
             if (payload.clientTimestampMs) {
                 payload.clientTimestamp = Timestamp.fromMillis(payload.clientTimestampMs);
+                payload.timestamp = Timestamp.fromMillis(payload.clientTimestampMs);
                 delete payload.clientTimestampMs;
+            } else {
+                payload.timestamp = serverTimestamp();
             }
             
-            payload.timestamp = serverTimestamp();
             payload.isOfflineSync = true;
+            payload.offlineId = offlineId;
+            payload.syncedAt = serverTimestamp();
 
             await addDoc(collection(db, 'attendance_logs'), payload);
             successfulSyncs.push(i);

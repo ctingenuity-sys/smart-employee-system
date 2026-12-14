@@ -23,7 +23,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
   const compliance = getDeviceComplianceStatus(device);
   const theme = getModalityTheme(device.category);
   const ppmDays = getDaysRemaining(device.maintDate);
-  const qcDays = device.enableQA ? getDaysRemaining(device.qualDate) : null;
+  const qaDays = device.enableQA ? getDaysRemaining(device.qualDate) : null;
 
   const handleCopySerial = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -34,14 +34,14 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
     }
   };
 
-  // PPM health percentage (assuming 180-day cycle for relative visual gauge)
-  const getPpmHealthPercent = () => {
-    if (ppmDays === null) return 0;
-    if (ppmDays <= 0) return 0;
-    return Math.min(100, Math.round((ppmDays / 180) * 100));
+  // Health percentage (assuming 180-day cycle for relative visual gauge)
+  const getHealthPercent = (days: number | null) => {
+    if (days === null || days <= 0) return 0;
+    return Math.min(100, Math.round((days / 180) * 100));
   };
 
-  const healthPercent = getPpmHealthPercent();
+  const ppmHealthPercent = getHealthPercent(ppmDays);
+  const qaHealthPercent = getHealthPercent(qaDays);
 
   return (
     <div
@@ -144,46 +144,100 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
           </div>
         </div>
 
-        {/* Maintenance Telemetry Bar */}
-        <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-              <i className="fas fa-tools text-blue-500 text-xs"></i>
-              {isAr ? 'الصيانة الوقائية PPM' : 'PPM Schedule'}
-            </span>
-            <span
-              className={`font-black text-[11px] ${
-                ppmDays === null
-                  ? 'text-slate-400'
+        {/* Maintenance & QA Telemetry Bars */}
+        <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          {/* PPM Status */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <i className="fas fa-tools text-blue-500 text-xs"></i>
+                {isAr ? 'الصيانة الوقائية PPM' : 'PPM Schedule'}
+              </span>
+              <span
+                className={`font-black text-[11px] ${
+                  ppmDays === null
+                    ? 'text-slate-400'
+                    : ppmDays <= 0
+                    ? 'text-rose-600 dark:text-rose-400 animate-pulse'
+                    : ppmDays <= 30
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {ppmDays === null
+                  ? (isAr ? 'غير مسجل' : 'N/A')
                   : ppmDays <= 0
-                  ? 'text-rose-600 dark:text-rose-400 animate-pulse'
-                  : ppmDays <= 30
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-emerald-600 dark:text-emerald-400'
-              }`}
-            >
-              {ppmDays === null
-                ? (isAr ? 'غير مسجل' : 'N/A')
-                : ppmDays <= 0
-                ? (isAr ? `منتهية (${Math.abs(ppmDays)}d)` : `Overdue (${Math.abs(ppmDays)}d)`)
-                : (isAr ? `باقي ${ppmDays} يوم` : `${ppmDays} days left`)}
-            </span>
+                  ? (isAr ? `منتهية (${Math.abs(ppmDays)}d)` : `Overdue (${Math.abs(ppmDays)}d)`)
+                  : (isAr ? `باقي ${ppmDays} يوم` : `${ppmDays} days left`)}
+              </span>
+            </div>
+
+            <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-500 rounded-full ${
+                  ppmDays === null
+                    ? 'w-0'
+                    : ppmDays <= 0
+                    ? 'w-full bg-rose-500'
+                    : ppmDays <= 30
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+                }`}
+                style={{ width: ppmDays !== null && ppmDays > 0 ? `${ppmHealthPercent}%` : ppmDays !== null ? '100%' : '0%' }}
+              />
+            </div>
           </div>
 
-          {/* Micro Progress Line */}
-          <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className={`h-full transition-all duration-500 rounded-full ${
-                ppmDays === null
-                  ? 'w-0'
-                  : ppmDays <= 0
-                  ? 'w-full bg-rose-500'
-                  : ppmDays <= 30
-                  ? 'bg-amber-500'
-                  : 'bg-emerald-500'
-              }`}
-              style={{ width: ppmDays !== null && ppmDays > 0 ? `${healthPercent}%` : ppmDays !== null ? '100%' : '0%' }}
-            />
+          {/* QA Status */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <i className="fas fa-certificate text-purple-500 text-xs"></i>
+                {isAr ? 'ضمان الجودة QA' : 'QA Schedule'}
+              </span>
+              {device.enableQA ? (
+                <span
+                  className={`font-black text-[11px] ${
+                    qaDays === null
+                      ? 'text-slate-400'
+                      : qaDays <= 0
+                      ? 'text-rose-600 dark:text-rose-400 animate-pulse'
+                      : qaDays <= 30
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {qaDays === null
+                    ? (isAr ? 'غير مسجل' : 'N/A')
+                    : qaDays <= 0
+                    ? (isAr ? `منتهية (${Math.abs(qaDays)}d)` : `Overdue (${Math.abs(qaDays)}d)`)
+                    : (isAr ? `باقي ${qaDays} يوم` : `${qaDays} days left`)}
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-slate-400 italic">
+                  {isAr ? 'غير مفعّل' : 'Disabled'}
+                </span>
+              )}
+            </div>
+
+            <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-500 rounded-full ${
+                  !device.enableQA || qaDays === null
+                    ? 'w-0'
+                    : qaDays <= 0
+                    ? 'w-full bg-rose-500'
+                    : qaDays <= 30
+                    ? 'bg-amber-500'
+                    : 'bg-purple-500'
+                }`}
+                style={{
+                  width: device.enableQA && qaDays !== null
+                    ? (qaDays > 0 ? `${qaHealthPercent}%` : '100%')
+                    : '0%',
+                }}
+              />
+            </div>
           </div>
 
           {/* Inspection and Compliance Date Status Badge */}
@@ -210,25 +264,42 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
 
         {/* Card Footer Actions */}
         <div className="mt-3.5 pt-2 flex items-center justify-between gap-2">
-          {/* PPM PDF link if available */}
-          {device.maintUrl ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openDocumentUrl(device.maintUrl!);
-              }}
-              className="px-2.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-bold flex items-center gap-1.5 transition-colors"
-              title={isAr ? 'عرض تقرير الصيانة' : 'View PPM report'}
-            >
-              <i className="fas fa-file-pdf text-red-500"></i>
-              <span>PDF</span>
-            </button>
-          ) : (
-            <span className="text-[10px] text-slate-300 dark:text-slate-600 italic">
-              {isAr ? 'لا يوجد تقرير' : 'No PDF'}
-            </span>
-          )}
+          {/* PPM & QA PDF links if available */}
+          <div className="flex items-center gap-1.5">
+            {device.maintUrl && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openDocumentUrl(device.maintUrl!);
+                }}
+                className="px-2 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[10px] font-bold flex items-center gap-1 transition-colors"
+                title={isAr ? 'عرض تقرير الصيانة PPM' : 'View PPM report'}
+              >
+                <i className="fas fa-file-pdf text-red-500"></i>
+                <span>PPM</span>
+              </button>
+            )}
+            {device.enableQA && device.qualUrl && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openDocumentUrl(device.qualUrl!);
+                }}
+                className="px-2 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 text-[10px] font-bold flex items-center gap-1 transition-colors"
+                title={isAr ? 'عرض شهادة ضمان الجودة QA' : 'View QA certificate'}
+              >
+                <i className="fas fa-file-pdf text-purple-500"></i>
+                <span>QA</span>
+              </button>
+            )}
+            {!device.maintUrl && !(device.enableQA && device.qualUrl) && (
+              <span className="text-[10px] text-slate-300 dark:text-slate-600 italic">
+                {isAr ? 'لا يوجد تقرير' : 'No PDF'}
+              </span>
+            )}
+          </div>
 
           {/* Inspect & QR button */}
           <button

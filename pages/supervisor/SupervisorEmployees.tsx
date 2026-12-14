@@ -954,7 +954,16 @@ const SupervisorEmployees: React.FC = () => {
     const handleResetBiometric = async (user: User) => {
         if (!confirm(`هل أنت متأكد من فك ارتباط الجهاز للموظف ${user.name}؟ سيتمكن من تسجيل الدخول من جهاز جديد.`)) return;
         try {
-            await updateDoc(doc(mainDb, 'users', user.id), { biometricId: null, biometricRegisteredAt: null });
+            await updateDoc(doc(mainDb, 'users', user.id), {
+                biometricId: null,
+                biometricRegisteredAt: null,
+                biometricPublicKey: null,
+                biometricSignCount: null,
+                biometricTransports: null,
+                biometricDeviceFingerprint: null,
+                biometricHardwareSignature: null,
+                biometricMeta: null,
+            });
             setToast({ msg: 'تم فك ارتباط الجهاز بنجاح', type: 'success' });
         } catch (e) { setToast({ msg: 'Error', type: 'error' }); }
     };
@@ -976,7 +985,13 @@ const SupervisorEmployees: React.FC = () => {
                 chunk.forEach(doc => {
                     batch.update(doc.ref, { 
                         biometricId: null, 
-                        biometricRegisteredAt: null 
+                        biometricRegisteredAt: null,
+                        biometricPublicKey: null,
+                        biometricSignCount: null,
+                        biometricTransports: null,
+                        biometricDeviceFingerprint: null,
+                        biometricHardwareSignature: null,
+                        biometricMeta: null,
                     });
                     count++;
                 });
@@ -997,7 +1012,7 @@ const SupervisorEmployees: React.FC = () => {
         }
     };
 
-    const handleUnlockAttendance = async (user: User) => {
+    const handleUnlockAttendance = async (user: User, bypassBiometric = false) => {
         try {
             // Set validity to only 45 seconds from NOW (30 seconds for user + buffer)
             const validityDuration = 45 * 1000; 
@@ -1009,9 +1024,15 @@ const SupervisorEmployees: React.FC = () => {
                 grantedBy: currentAdminName,
                 grantedAt: serverTimestamp(), // Use server timestamp for creation
                 validUntil: Timestamp.fromDate(expiryDate), 
-                type: 'single_use' // Mark as single use
+                type: 'single_use', // Mark as single use
+                bypassBiometric
             });
-            setToast({ msg: '🔓 Access Granted: 30 Seconds Window (One-Time)', type: 'success' });
+            setToast({
+                msg: bypassBiometric
+                    ? '🔓 Emergency Access Granted: 30s (Location + Biometric Bypass)'
+                    : '🔓 Access Granted: 30s Window (Location/Time Only - Biometric Still Required)',
+                type: 'success'
+            });
         } catch(e) { setToast({ msg: 'Error', type: 'error' }); }
     };
 
@@ -1045,7 +1066,10 @@ const SupervisorEmployees: React.FC = () => {
               snap = { empty: sortedDocs.length === 0, docs: sortedDocs, size: sortedDocs.length };
           }
           
-          let msg = `🔍 Report for: ${user.name}\n🆔 UID: ${user.id}\n📱 Biometric Linked: ${user.biometricId ? 'YES ✅' : 'NO ❌'}\n----------------\n`;
+          const cryptoStatus = user.biometricPublicKey
+              ? `V2 Encrypted ✅ (Counter: ${user.biometricSignCount ?? 0}${user.biometricMeta?.backedUp ? ', Synced Passkey' : ''})`
+              : (user.biometricId ? 'Legacy (Reset Required ⚠️)' : 'NO ❌');
+          let msg = `🔍 Report for: ${user.name}\n🆔 UID: ${user.id}\n📱 Biometric: ${cryptoStatus}\n----------------\n`;
           if (snap.empty) {
               msg += `⚠️ NO LOGS FOUND.\n`;
           } else {
@@ -1805,7 +1829,8 @@ const SupervisorEmployees: React.FC = () => {
                                                     <div className="flex justify-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                                                         <button onClick={() => handleSendLiveCheck(user)} className="text-red-600 hover:bg-red-50 p-1 rounded animate-pulse" title="Live Check"><i className="fas fa-map-marker-alt"></i></button>
                                                         {user.biometricId && <button onClick={() => handleResetBiometric(user)} className="text-orange-500 hover:bg-orange-50 p-1 rounded" title="فك ارتباط الجهاز (Reset Device)"><i className="fas fa-unlock-alt"></i></button>}
-                                                        <button onClick={() => handleUnlockAttendance(user)} className="text-purple-500 hover:bg-purple-50 p-1 rounded" title="Unlock Att (30s)"><i className="fas fa-history"></i></button>
+                                                        <button onClick={() => handleUnlockAttendance(user, false)} className="text-purple-500 hover:bg-purple-50 p-1 rounded" title="Unlock Location/Time (30s - Biometric Still Required)"><i className="fas fa-history"></i></button>
+                                                        <button onClick={() => { if (confirm(`هل أنت متأكد من منح استثناء طوارئ لـ ${user.name} بدون بصمة لمدة 30 ثانية؟`)) handleUnlockAttendance(user, true); }} className="text-amber-600 hover:bg-amber-50 p-1 rounded" title="Emergency Unlock (Bypass Biometric 30s)"><i className="fas fa-fingerprint"></i></button>
                                                         <button onClick={() => handleDiagnoseUser(user)} className="text-indigo-500 hover:bg-indigo-50 p-1 rounded" title="Diagnose"><i className="fas fa-stethoscope"></i></button>
                                                         <button onClick={() => openEditModal(user)} className="text-blue-500 hover:bg-blue-50 p-1 rounded"><i className="fas fa-pen"></i></button>
                                                         <button onClick={() => handleDeleteUser(user)} className="text-red-500 hover:bg-red-50 p-1 rounded"><i className="fas fa-trash"></i></button>

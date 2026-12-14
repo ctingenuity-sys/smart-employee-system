@@ -235,7 +235,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
           <div class="header-logo-title">
             <img src="/old-logo.png" onerror="this.src='/logo.png'" alt="Hospital Logo" class="hosp-logo ${isZebra ? 'mono-logo' : ''}" />
             <div class="hosp-titles">
-              <div class="hosp-main">${isAr ? 'مستشفى - بطاقة تعريف أصل طبي' : 'HOSPITAL MEDICAL ASSET TAG'}</div>
+              <div class="hosp-main">${isAr ? 'مستشفى الجدعاني - حي الصفا - بطاقة تعريف الجهاز' : 'AL JEDAANI HOSPITAL - AL SAFA - DEVICE TAG'}</div>
               <div class="hosp-sub">${isAr ? 'قسم الأشعة والتصوير الطبي' : 'Radiology & Medical Imaging'}</div>
             </div>
           </div>
@@ -265,21 +265,23 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
           </div>
         </div>
 
-        <!-- Bottom Grid: PPM & QC with QR Codes -->
+        <!-- Bottom Grid: PPM & QA with QR Codes -->
         <div class="inspection-grid">
           <!-- PPM Block -->
           <div class="inspect-box ppm-box">
             <div class="inspect-header ppm-header">
-              <span class="inspect-title">${isAr ? 'الصيانة الوقائية PPM' : 'PPM Maintenance'}</span>
+              <span class="inspect-title">${isAr ? 'الصيانة PPM' : 'PPM Maint.'}</span>
               <span class="inspect-badge ${isPpmOverdue ? 'badge-overdue' : 'badge-ok'}">
                 ${device.maintDate ? (isPpmOverdue ? (isAr ? 'منتهي' : 'Due') : (isAr ? 'سارٍ' : 'Valid')) : (isAr ? '—' : 'N/A')}
               </span>
             </div>
+            <div class="date-highlight-box ${isPpmOverdue && !isZebra ? 'date-box-danger' : ''}">
+              <span class="detail-label">${isAr ? 'انتهاء الصلاحية' : 'EXPIRY DATE'}</span>
+              <span class="detail-date ${isPpmOverdue && !isZebra ? 'text-danger' : ''}">${device.maintDate || (isAr ? 'غير مسجل' : 'Not set')}</span>
+            </div>
             <div class="inspect-body">
               <div class="inspect-details">
-                <span class="detail-label">${isAr ? 'تاريخ الانتهاء:' : 'Expiry Date:'}</span>
-                <span class="detail-date ${isPpmOverdue && !isZebra ? 'text-danger' : ''}">${device.maintDate || (isAr ? 'غير مسجل' : 'Not set')}</span>
-                <span class="scan-tip">${isAr ? 'امسح لتقرير PPM' : 'Scan for PPM Report'}</span>
+                <span class="scan-tip">${isAr ? 'امسح الباركود لعرض تقرير PPM' : 'Scan QR for PPM Report'}</span>
               </div>
               <div class="qr-wrapper">
                 <img src="${ppmQrUrl}" alt="PPM QR" class="qr-img" />
@@ -290,16 +292,18 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
           <!-- QA Block -->
           <div class="inspect-box qc-box">
             <div class="inspect-header qc-header">
-              <span class="inspect-title">${isAr ? 'ضمان الجودة QA' : 'Quality Assurance QA'}</span>
+              <span class="inspect-title">${isAr ? 'ضمان الجودة QA' : 'Quality QA'}</span>
               <span class="inspect-badge ${isQcOverdue ? 'badge-overdue' : 'badge-ok'}">
                 ${device.enableQA ? (device.qualDate ? (isQcOverdue ? (isAr ? 'منتهي' : 'Due') : (isAr ? 'سارٍ' : 'Valid')) : (isAr ? '—' : 'N/A')) : (isAr ? 'معفى' : 'Exempt')}
               </span>
             </div>
+            <div class="date-highlight-box ${isQcOverdue && !isZebra ? 'date-box-danger' : ''}">
+              <span class="detail-label">${isAr ? 'انتهاء الصلاحية' : 'EXPIRY DATE'}</span>
+              <span class="detail-date ${isQcOverdue && !isZebra ? 'text-danger' : ''}">${device.enableQA ? (device.qualDate || (isAr ? 'غير مسجل' : 'Not set')) : (isAr ? 'غير مفعل' : 'Disabled')}</span>
+            </div>
             <div class="inspect-body">
               <div class="inspect-details">
-                <span class="detail-label">${isAr ? 'تاريخ الانتهاء:' : 'Expiry Date:'}</span>
-                <span class="detail-date ${isQcOverdue && !isZebra ? 'text-danger' : ''}">${device.enableQA ? (device.qualDate || (isAr ? 'غير مسجل' : 'Not set')) : (isAr ? 'غير مفعل' : 'Disabled')}</span>
-                <span class="scan-tip">${isAr ? 'امسح لتقرير QA' : 'Scan for QA Report'}</span>
+                <span class="scan-tip">${isAr ? 'امسح الباركود لعرض تقرير QA' : 'Scan QR for QA Report'}</span>
               </div>
               <div class="qr-wrapper">
                 <img src="${qcQrUrl}" alt="QA QR" class="qr-img" />
@@ -320,6 +324,14 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
     const a4Scale = Math.min(safeW / 67, safeH / 47);
     const innerW = (safeW / a4Scale).toFixed(3);
     const innerH = (safeH / a4Scale).toFixed(3);
+    const tallRatio = printMode === 'a4' ? Math.max(1, Number(innerH) / 47) : 1;
+    const dateScale = Math.min(1.55, tallRatio);
+    const qrSizeZebra = (12.5 * Math.min(1.45, tallRatio)).toFixed(2);
+    const qrSizeColor = (12.5 * Math.min(1.45, tallRatio)).toFixed(2);
+    const dateFontZebra = (10.8 * dateScale).toFixed(2);
+    const dateFontColor = (10.5 * dateScale).toFixed(2);
+    const metaValFontZebra = (8.0 * Math.min(1.25, tallRatio)).toFixed(2);
+    const metaValFontColor = (7.4 * Math.min(1.25, tallRatio)).toFixed(2);
     let contentHtml = '';
 
     if (printMode === 'thermal') {
@@ -424,13 +436,13 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               max-height: 47mm;
               overflow: hidden;
               border-radius: 3mm;
-              padding: 1.5mm 1.8mm;
+              padding: 1.1mm 1.6mm;
               background: #ffffff;
               display: flex;
               flex-direction: column;
               justify-content: space-between;
               font-size: 7pt;
-              line-height: 1.15;
+              line-height: 1.12;
             }
 
             /* --- ZEBRA / THERMAL B&W HIGH-CONTRAST MONOCHROME RULES --- */
@@ -454,8 +466,8 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               align-items: center;
               justify-content: space-between;
               border-bottom: 1.2px solid #000000 !important;
-              padding-bottom: 0.8mm;
-              margin-bottom: 0.7mm;
+              padding-bottom: 0.5mm;
+              margin-bottom: 0.4mm;
             }
 
             .sticker-zebra-bw .mono-logo {
@@ -463,7 +475,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             }
 
             .sticker-zebra-bw .hosp-main {
-              font-size: 6.2pt !important;
+              font-size: 5.5pt !important;
               font-weight: 900 !important;
               color: #000000 !important;
               text-transform: uppercase;
@@ -527,9 +539,10 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             }
 
             .sticker-zebra-bw .meta-val {
-              font-size: 7.2pt !important;
+              font-size: ${metaValFontZebra}pt !important;
               font-weight: 900 !important;
               color: #000000 !important;
+              font-family: "SF Mono", "Courier New", Courier, monospace, Arial !important;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
@@ -548,10 +561,11 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
 
             .sticker-zebra-bw .inspect-box {
               border-radius: 1.4mm;
-              padding: 0.8mm 1mm;
+              padding: 0.7mm 0.9mm;
               display: flex;
               flex-direction: column;
               justify-content: space-between;
+              gap: 0.5mm;
               border: 1.4px solid #000000 !important;
               background: #ffffff !important;
             }
@@ -562,7 +576,6 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               justify-content: space-between;
               border-bottom: 1.2px solid #000000 !important;
               padding-bottom: 0.4mm;
-              margin-bottom: 0.5mm;
             }
 
             .sticker-zebra-bw .inspect-title {
@@ -592,33 +605,48 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               border-radius: 0.6mm !important;
             }
 
+            .sticker-zebra-bw .date-highlight-box {
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              border: 1.2px solid #000000 !important;
+              border-radius: 0.9mm;
+              padding: 0.35mm 0.5mm;
+              background: #ffffff !important;
+              width: 100%;
+            }
+
             .sticker-zebra-bw .detail-label {
-              font-size: 5.2pt !important;
-              font-weight: 800 !important;
+              font-size: 4.8pt !important;
+              font-weight: 900 !important;
               color: #000000 !important;
+              line-height: 1;
+              margin-bottom: 0.2mm;
             }
 
             .sticker-zebra-bw .detail-date {
-              font-size: 7.2pt !important;
+              font-size: ${dateFontZebra}pt !important;
               font-weight: 900 !important;
               color: #000000 !important;
               font-family: "SF Mono", "Courier New", Courier, monospace, Arial !important;
               white-space: nowrap;
+              line-height: 1.05;
+              letter-spacing: -0.2px;
             }
 
             .sticker-zebra-bw .scan-tip {
-              font-size: 5.2pt !important;
+              font-size: 5pt !important;
               font-weight: 800 !important;
               color: #000000 !important;
-              margin-top: 0.3mm;
-              line-height: 1;
+              line-height: 1.15;
             }
 
             .sticker-zebra-bw .qr-wrapper {
-              width: 15.5mm !important;
-              height: 15.5mm !important;
-              min-width: 15.5mm !important;
-              min-height: 15.5mm !important;
+              width: ${qrSizeZebra}mm !important;
+              height: ${qrSizeZebra}mm !important;
+              min-width: ${qrSizeZebra}mm !important;
+              min-height: ${qrSizeZebra}mm !important;
               background: #ffffff !important;
               padding: 0.2mm !important;
               border-radius: 0.8mm;
@@ -649,12 +677,12 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               align-items: center;
               justify-content: space-between;
               border-bottom: 0.6px solid #cbd5e1;
-              padding-bottom: 1mm;
-              margin-bottom: 0.8mm;
+              padding-bottom: 0.5mm;
+              margin-bottom: 0.4mm;
             }
 
             .sticker-color-mode .hosp-main {
-              font-size: 5.5pt;
+              font-size: 5pt;
               font-weight: 900;
               color: #0369a1;
               text-transform: uppercase;
@@ -718,9 +746,10 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             }
 
             .sticker-color-mode .meta-val {
-              font-size: 5.5pt;
-              font-weight: 800;
+              font-size: ${metaValFontColor}pt;
+              font-weight: 900;
               color: #1e293b;
+              font-family: "SF Mono", "Courier New", Courier, monospace, Arial;
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
@@ -742,10 +771,11 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
 
             .sticker-color-mode .inspect-box {
               border-radius: 1.5mm;
-              padding: 0.8mm 1mm;
+              padding: 0.7mm 0.9mm;
               display: flex;
               flex-direction: column;
               justify-content: space-between;
+              gap: 0.5mm;
               border: 0.6px solid #cbd5e1;
               background: #ffffff;
             }
@@ -765,12 +795,11 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               align-items: center;
               justify-content: space-between;
               border-bottom: 0.4px solid rgba(0,0,0,0.08);
-              padding-bottom: 0.4mm;
-              margin-bottom: 0.5mm;
+              padding-bottom: 0.35mm;
             }
 
             .sticker-color-mode .inspect-title {
-              font-size: 4.8pt;
+              font-size: 5pt;
               font-weight: 900;
               text-transform: uppercase;
             }
@@ -786,7 +815,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             .sticker-color-mode .badge-ok {
               background: #dcfce7;
               color: #15803d;
-              font-size: 4pt;
+              font-size: 4.4pt;
               font-weight: 800;
               padding: 0.2mm 0.8mm;
               border-radius: 0.6mm;
@@ -795,23 +824,49 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             .sticker-color-mode .badge-overdue {
               background: #fee2e2;
               color: #b91c1c;
-              font-size: 4pt;
+              font-size: 4.4pt;
               font-weight: 800;
               padding: 0.2mm 0.8mm;
               border-radius: 0.6mm;
             }
 
+            .sticker-color-mode .date-highlight-box {
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              background: #ffffff;
+              border: 0.7px solid #bae6fd;
+              border-radius: 1mm;
+              padding: 0.45mm 0.6mm;
+              width: 100%;
+            }
+
+            .sticker-color-mode .qc-box .date-highlight-box {
+              border-color: #e9d5ff;
+            }
+
+            .sticker-color-mode .date-box-danger {
+              background: #fef2f2 !important;
+              border-color: #fca5a5 !important;
+            }
+
             .sticker-color-mode .detail-label {
-              font-size: 4pt;
-              font-weight: 700;
+              font-size: 4.2pt;
+              font-weight: 800;
               color: #64748b;
+              line-height: 1;
+              margin-bottom: 0.2mm;
             }
 
             .sticker-color-mode .detail-date {
-              font-size: 5.4pt;
+              font-size: ${dateFontColor}pt;
               font-weight: 900;
               color: #0f172a;
+              font-family: "SF Mono", "Courier New", Courier, monospace, Arial;
               white-space: nowrap;
+              line-height: 1.05;
+              letter-spacing: -0.2px;
             }
 
             .sticker-color-mode .text-danger {
@@ -819,11 +874,10 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             }
 
             .sticker-color-mode .scan-tip {
-              font-size: 3.8pt;
+              font-size: 4.2pt;
               font-weight: 700;
               color: #0369a1;
-              margin-top: 0.4mm;
-              line-height: 1;
+              line-height: 1.15;
             }
 
             .sticker-color-mode .qc-box .scan-tip {
@@ -831,12 +885,12 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             }
 
             .sticker-color-mode .qr-wrapper {
-              width: 14.5mm;
-              height: 14.5mm;
-              min-width: 14.5mm;
-              min-height: 14.5mm;
+              width: ${qrSizeColor}mm;
+              height: ${qrSizeColor}mm;
+              min-width: ${qrSizeColor}mm;
+              min-height: ${qrSizeColor}mm;
               background: #ffffff;
-              padding: 0.4mm;
+              padding: 0.35mm;
               border-radius: 0.8mm;
               border: 0.4px solid #cbd5e1;
               display: flex;
@@ -851,9 +905,9 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             }
 
             .hosp-logo {
-              height: 4.8mm;
+              height: 4.0mm;
               width: auto;
-              max-width: 7mm;
+              max-width: 6.5mm;
               object-fit: contain;
             }
 
@@ -863,7 +917,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
             }
 
             .device-info-section {
-              margin-bottom: 0.8mm;
+              margin-bottom: 0.5mm;
             }
 
             .device-row-primary {
@@ -871,7 +925,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               align-items: baseline;
               justify-content: space-between;
               gap: 1.5mm;
-              margin-bottom: 0.8mm;
+              margin-bottom: 0.5mm;
             }
 
             .meta-item {
@@ -885,7 +939,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
               grid-template-columns: 1fr 1fr;
               gap: 1.2mm;
               flex: 1;
-              min-height: 20mm;
+              min-height: 19mm;
             }
 
             .inspect-body {
@@ -1118,10 +1172,10 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                       }`}
                     />
                     <div>
-                      <div className={`text-[10px] font-black leading-tight uppercase ${
+                      <div className={`text-[9px] font-black leading-tight uppercase ${
                         stickerTheme === 'zebra_bw' ? 'text-black' : 'text-sky-800'
                       }`}>
-                        {isAr ? 'مستشفى - بطاقة تعريف أصل طبي' : 'HOSPITAL MEDICAL ASSET TAG'}
+                        {isAr ? 'مستشفى الجدعاني - حي الصفا - بطاقة تعريف الجهاز' : 'AL JEDAANI HOSPITAL - AL SAFA - DEVICE TAG'}
                       </div>
                       <div className={`text-[8px] font-bold ${
                         stickerTheme === 'zebra_bw' ? 'text-black' : 'text-slate-500'
@@ -1154,7 +1208,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                     </span>
                   </div>
 
-                  <div className={`grid grid-cols-3 gap-1 rounded-lg p-1.5 text-[9px] ${
+                  <div className={`grid grid-cols-3 gap-1 rounded-lg p-1.5 text-[10px] ${
                     stickerTheme === 'zebra_bw'
                       ? 'bg-white border-2 border-black'
                       : 'bg-slate-50 border border-slate-200'
@@ -1169,7 +1223,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                       }`}>
                         {isAr ? 'الغرفة' : 'Room'}
                       </span>
-                      <span className={`font-black truncate block ${
+                      <span className={`font-black truncate block text-[11px] ${
                         stickerTheme === 'zebra_bw' ? 'text-black' : 'text-sky-700'
                       }`}>
                         {roomNumber || (isAr ? 'غير محدد' : 'N/A')}
@@ -1186,7 +1240,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                       }`}>
                         {isAr ? 'تاريخ التركيب' : 'Install'}
                       </span>
-                      <span className="font-black text-black truncate block">
+                      <span className="font-mono font-black text-black truncate block text-[11px]">
                         {installDate || '—'}
                       </span>
                     </div>
@@ -1197,7 +1251,7 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                       }`}>
                         {isAr ? 'عمر الجهاز' : 'Age'}
                       </span>
-                      <span className={`font-black truncate block ${
+                      <span className={`font-black truncate block text-[11px] ${
                         stickerTheme === 'zebra_bw' ? 'text-black' : 'text-teal-700'
                       }`}>
                         {deviceAge}
@@ -1206,15 +1260,15 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                   </div>
                 </div>
 
-                {/* Bottom Inspection Columns (PPM & QC with Barcodes) */}
+                {/* Bottom Inspection Columns (PPM & QA with Barcodes) */}
                 <div className="grid grid-cols-2 gap-2 flex-1 pt-0.5">
                   {/* PPM Column */}
-                  <div className={`rounded-lg p-1.5 flex flex-col justify-between ${
+                  <div className={`rounded-lg p-1.5 flex flex-col justify-between gap-1 ${
                     stickerTheme === 'zebra_bw'
                       ? 'border-2 border-black bg-white'
                       : 'border border-sky-200 bg-sky-50/70'
                   }`}>
-                    <div className={`flex items-center justify-between pb-0.5 mb-1 ${
+                    <div className={`flex items-center justify-between pb-0.5 ${
                       stickerTheme === 'zebra_bw' ? 'border-b-2 border-black' : 'border-b border-sky-200/80'
                     }`}>
                       <span className={`text-[8.5px] font-black ${
@@ -1233,29 +1287,36 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="flex flex-col text-[8px] leading-tight flex-1">
-                        <span className={`text-[7px] font-bold ${
-                          stickerTheme === 'zebra_bw' ? 'text-black' : 'text-slate-500'
-                        }`}>
-                          {isAr ? 'تاريخ الانتهاء:' : 'Expiry:'}
-                        </span>
-                        <span className={`font-black ${
-                          stickerTheme === 'zebra_bw'
-                            ? 'text-black'
-                            : (isPpmOverdue ? 'text-rose-600' : 'text-slate-900')
-                        }`}>
-                          {device.maintDate || (isAr ? 'غير مسجل' : 'N/A')}
-                        </span>
-                        <span className={`text-[6.5px] font-black mt-1 flex items-center gap-0.5 ${
-                          stickerTheme === 'zebra_bw' ? 'text-black' : 'text-sky-700'
-                        }`}>
-                          <i className="fas fa-qrcode"></i>
-                          {isAr ? 'امسح لتقرير PPM' : 'Scan PPM'}
-                        </span>
-                      </div>
+                    <div className={`rounded px-1.5 py-0.5 text-center ${
+                      stickerTheme === 'zebra_bw'
+                        ? 'border-2 border-black bg-white'
+                        : isPpmOverdue
+                        ? 'bg-rose-50 border border-rose-300'
+                        : 'bg-white border border-sky-200'
+                    }`}>
+                      <span className={`text-[6.5px] font-black block leading-none mb-0.5 ${
+                        stickerTheme === 'zebra_bw' ? 'text-black' : 'text-slate-500'
+                      }`}>
+                        {isAr ? 'انتهاء الصلاحية' : 'EXPIRY DATE'}
+                      </span>
+                      <span className={`font-mono text-[14px] font-black leading-none tracking-tight block ${
+                        stickerTheme === 'zebra_bw'
+                          ? 'text-black'
+                          : (isPpmOverdue ? 'text-rose-600' : 'text-slate-900')
+                      }`}>
+                        {device.maintDate || (isAr ? 'غير مسجل' : 'N/A')}
+                      </span>
+                    </div>
 
-                      <div className={`w-12 h-12 bg-white rounded p-0.5 flex items-center justify-center shadow-xs ${
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={`text-[7px] font-black leading-tight flex-1 ${
+                        stickerTheme === 'zebra_bw' ? 'text-black' : 'text-sky-700'
+                      }`}>
+                        <i className="fas fa-qrcode ml-0.5 mr-0.5"></i>
+                        {isAr ? 'امسح لتقرير PPM' : 'Scan PPM'}
+                      </span>
+
+                      <div className={`w-11 h-11 bg-white rounded p-0.5 flex items-center justify-center shadow-xs shrink-0 ${
                         stickerTheme === 'zebra_bw' ? 'border-2 border-black' : 'border border-slate-300'
                       }`}>
                         {isGeneratingQr ? (
@@ -1267,13 +1328,13 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                     </div>
                   </div>
 
-                  {/* QC Column */}
-                  <div className={`rounded-lg p-1.5 flex flex-col justify-between ${
+                  {/* QA Column */}
+                  <div className={`rounded-lg p-1.5 flex flex-col justify-between gap-1 ${
                     stickerTheme === 'zebra_bw'
                       ? 'border-2 border-black bg-white'
                       : 'border border-purple-200 bg-purple-50/70'
                   }`}>
-                    <div className={`flex items-center justify-between pb-0.5 mb-1 ${
+                    <div className={`flex items-center justify-between pb-0.5 ${
                       stickerTheme === 'zebra_bw' ? 'border-b-2 border-black' : 'border-b border-purple-200/80'
                     }`}>
                       <span className={`text-[8.5px] font-black ${
@@ -1294,29 +1355,36 @@ export const DeviceStickerModal: React.FC<DeviceStickerModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="flex flex-col text-[8px] leading-tight flex-1">
-                        <span className={`text-[7px] font-bold ${
-                          stickerTheme === 'zebra_bw' ? 'text-black' : 'text-slate-500'
-                        }`}>
-                          {isAr ? 'تاريخ الانتهاء:' : 'Expiry:'}
-                        </span>
-                        <span className={`font-black ${
-                          stickerTheme === 'zebra_bw'
-                            ? 'text-black'
-                            : (isQcOverdue ? 'text-rose-600' : 'text-slate-900')
-                        }`}>
-                          {device.enableQA ? (device.qualDate || (isAr ? 'غير مسجل' : 'N/A')) : (isAr ? 'غير مفعل' : 'Disabled')}
-                        </span>
-                        <span className={`text-[6.5px] font-black mt-1 flex items-center gap-0.5 ${
-                          stickerTheme === 'zebra_bw' ? 'text-black' : 'text-purple-700'
-                        }`}>
-                          <i className="fas fa-qrcode"></i>
-                          {isAr ? 'امسح لتقرير QA' : 'Scan QA'}
-                        </span>
-                      </div>
+                    <div className={`rounded px-1.5 py-0.5 text-center ${
+                      stickerTheme === 'zebra_bw'
+                        ? 'border-2 border-black bg-white'
+                        : isQcOverdue
+                        ? 'bg-rose-50 border border-rose-300'
+                        : 'bg-white border border-purple-200'
+                    }`}>
+                      <span className={`text-[6.5px] font-black block leading-none mb-0.5 ${
+                        stickerTheme === 'zebra_bw' ? 'text-black' : 'text-slate-500'
+                      }`}>
+                        {isAr ? 'انتهاء الصلاحية' : 'EXPIRY DATE'}
+                      </span>
+                      <span className={`font-mono text-[14px] font-black leading-none tracking-tight block ${
+                        stickerTheme === 'zebra_bw'
+                          ? 'text-black'
+                          : (isQcOverdue ? 'text-rose-600' : 'text-slate-900')
+                      }`}>
+                        {device.enableQA ? (device.qualDate || (isAr ? 'غير مسجل' : 'N/A')) : (isAr ? 'غير مفعل' : 'Disabled')}
+                      </span>
+                    </div>
 
-                      <div className={`w-12 h-12 bg-white rounded p-0.5 flex items-center justify-center shadow-xs ${
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={`text-[7px] font-black leading-tight flex-1 ${
+                        stickerTheme === 'zebra_bw' ? 'text-black' : 'text-purple-700'
+                      }`}>
+                        <i className="fas fa-qrcode ml-0.5 mr-0.5"></i>
+                        {isAr ? 'امسح لتقرير QA' : 'Scan QA'}
+                      </span>
+
+                      <div className={`w-11 h-11 bg-white rounded p-0.5 flex items-center justify-center shadow-xs shrink-0 ${
                         stickerTheme === 'zebra_bw' ? 'border-2 border-black' : 'border border-slate-300'
                       }`}>
                         {isGeneratingQr ? (

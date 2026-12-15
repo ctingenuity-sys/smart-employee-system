@@ -14,6 +14,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import {
     registerDeviceWithChallenge,
     verifyDeviceWithChallenge,
+    registerDevice,
     verifyDevice,
     WebAuthnAuthenticationJSON
 } from '../utils/webauthn';
@@ -809,6 +810,7 @@ const AttendancePage: React.FC = () => {
     const performServerBiometricStep = async (
         purpose: 'auth' | 'live_check'
     ): Promise<{
+        mode: 'server' | 'client_fallback';
         challengeToken?: string;
         assertion?: WebAuthnAuthenticationJSON;
         registrationSessionToken?: string;
@@ -837,6 +839,72 @@ const AttendancePage: React.FC = () => {
             },
             body: JSON.stringify({ purpose }),
         });
+
+        const authContentType = authOptRes.headers.get('content-type') || '';
+        const isMissingBackendRoute =
+            authOptRes.status === 404 ||
+            authOptRes.status === 405 ||
+            (authOptRes.ok && authContentType.includes('text/html'));
+
+        // Static hosting fallback (e.g. Firebase Hosting / static CDN without Express /api routes)
+        if (isMissingBackendRoute) {
+            console.warn(
+                `Biometric API route unavailable (${authOptRes.status}) on ${window.location.host}; using client-verified WebAuthn + Firestore fallback.`
+            );
+            const userDocRef = doc(db, 'users', user.uid);
+            const userSnap = await getDoc(userDocRef);
+            const profile = userSnap.exists() ? userSnap.data() : userProfile;
+
+            if (!profile?.biometricId) {
+                const newCredId = await registerDevice(user.uid, currentUserName);
+                const regUpdate = {
+                    biometricId: newCredId,
+                    biometricRegisteredAt: Timestamp.now(),
+                    biometricDeviceFingerprint: deviceFingerprint,
+                    biometricHardwareSignature: hardwareSignature,
+                };
+                if (userSnap.exists()) {
+                    await updateDoc(userDocRef, regUpdate);
+                } else {
+                    await setDoc(userDocRef, { id: user.uid, name: currentUserName, role: 'user', ...regUpdate }, { merge: true });
+                }
+                setUserProfile((prev: any) => ({ ...(prev || {}), ...regUpdate }));
+                return {
+                    mode: 'client_fallback',
+                    deviceFingerprint,
+                    hardwareSignature,
+                    biometricIdUsed: newCredId,
+                };
+            }
+
+            if (!String(profile.biometricId).startsWith('WA_')) {
+                throw new Error(
+                    'هذا الهاتف مسجل بالنظام القديم؛ يرجى طلب (فك ارتباط الجهاز) من المشرف مرة واحدة لتفعيل البصمة الجديدة.'
+                );
+            }
+
+            if (
+                profile.biometricHardwareSignature &&
+                profile.biometricDeviceFingerprint &&
+                hardwareSignature !== profile.biometricHardwareSignature &&
+                deviceFingerprint !== profile.biometricDeviceFingerprint
+            ) {
+                throw new Error('تم رفض التحقق: هذا الجهاز غير مطابق للجهاز المسجل.');
+            }
+
+            const isValidClient = await verifyDevice(profile.biometricId);
+            if (!isValidClient) {
+                throw new Error('فشل التحقق من البصمة.');
+            }
+
+            return {
+                mode: 'client_fallback',
+                deviceFingerprint,
+                hardwareSignature,
+                biometricIdUsed: profile.biometricId,
+            };
+        }
+
         const authOptData = await authOptRes.json().catch(() => ({}));
 
         if (!authOptRes.ok) {
@@ -885,6 +953,7 @@ const AttendancePage: React.FC = () => {
             }));
 
             return {
+                mode: 'server',
                 registrationSessionToken: regVerifyData.registrationSessionToken,
                 deviceFingerprint,
                 hardwareSignature,
@@ -896,6 +965,7 @@ const AttendancePage: React.FC = () => {
         const assertion = await verifyDeviceWithChallenge(authOptData.options);
 
         return {
+            mode: 'server',
             challengeToken: authOptData.challengeToken,
             assertion,
             deviceFingerprint,
@@ -935,6 +1005,7 @@ const AttendancePage: React.FC = () => {
             // Location/Time Override does NOT bypass biometric unless supervisor explicitly enabled bypassBiometric
             const bypassBio = hasOverride && overrideBypassBiometric;
             let biometricPayload: {
+                mode: 'server' | 'client_fallback';
                 challengeToken?: string;
                 assertion?: WebAuthnAuthenticationJSON;
                 registrationSessionToken?: string;
@@ -942,6 +1013,7 @@ const AttendancePage: React.FC = () => {
                 hardwareSignature: string;
                 biometricIdUsed?: string;
             } = {
+                mode: 'server',
                 deviceFingerprint: await getStableDeviceFingerprint(),
                 hardwareSignature: await getHardwareDeviceSignature(),
                 biometricIdUsed: bypassBio ? 'OVERRIDE_BYPASS' : 'UNKNOWN',
@@ -1045,54 +1117,111 @@ const AttendancePage: React.FC = () => {
                     } else {
                         const user = auth.currentUser;
                         if (!user) throw new Error('يرجى إعادة تسجيل الدخول.');
-                        const idToken = await user.getIdToken();
 
-                        const verifyRes = await fetch('/api/attendance/punch-verify', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                Authorization: `Bearer ${idToken}`,
-                            },
-                            body: JSON.stringify({
-                                challengeToken: biometricPayload.challengeToken,
-                                assertion: biometricPayload.assertion,
-                                registrationSessionToken: biometricPayload.registrationSessionToken,
-                                deviceFingerprint: biometricPayload.deviceFingerprint,
-                                hardwareSignature: biometricPayload.hardwareSignature,
-                                latitude,
-                                longitude,
-                                accuracy,
-                                isMocked,
-                                clientTimeMs: deviceTime,
+                        const writePunchFallbackToFirestore = async () => {
+                            if (accuracy > 200 && !hasOverride) {
+                                throw new Error(`دقة الموقع ضعيفة جداً (${Math.round(accuracy)}m). يرجى تفعيل GPS عالي الدقة والمحاولة.`);
+                            }
+                            const logPayload: any = {
+                                userId: user.uid,
+                                userName: currentUserName,
                                 type: nextType,
                                 date: localDateStr,
-                                shiftIndex: currentShiftIdx,
-                                userName: currentUserName,
+                                locationLat: latitude,
+                                locationLng: longitude,
+                                distanceKm: dist,
+                                accuracy,
                                 deviceInfo: navigator.userAgent,
-                            }),
-                        });
+                                deviceId: biometricPayload.biometricIdUsed || (bypassBio ? 'OVERRIDE_BYPASS' : 'WA_VERIFIED'),
+                                deviceFingerprint: biometricPayload.deviceFingerprint,
+                                biometricVerified: !bypassBio,
+                                serverVerified: false,
+                                status: isSuspicious ? 'flagged' : 'verified',
+                                shiftIndex: currentShiftIdx,
+                                isSuspicious,
+                                timestamp: serverTimestamp(),
+                                clientTimestamp: Timestamp.now(),
+                            };
+                            if (violationType) logPayload.violationType = violationType;
 
-                        const verifyData = await verifyRes.json().catch(() => ({}));
-                        if (!verifyRes.ok || !verifyData.verified) {
-                            if (verifyData.code === 'OUT_OF_RANGE') {
-                                setStatus('ERROR');
-                                setErrorDetails({
-                                    title: 'Out of Range',
-                                    msg: `You are ${verifyData.distanceMeters ?? (dist * 1000).toFixed(0)}m away.`,
-                                });
-                                playSound('error');
-                                releaseLock();
-                                return;
+                            await addDoc(collection(db, 'attendance_logs'), logPayload);
+
+                            if (hasOverride && activeOverrideId) {
+                                try {
+                                    await deleteDoc(doc(db, 'attendance_overrides', activeOverrideId));
+                                } catch (delErr) {
+                                    console.warn('Could not delete consumed override:', delErr);
+                                }
+                                setHasOverride(false);
+                                setTimeLeft(null);
+                                setActiveOverrideId(null);
+                                setOverrideExpiry(null);
+                                setOverrideBypassBiometric(false);
                             }
-                            throw new Error(verifyData.error || 'فشل التحقق من الحضور على الخادم.');
-                        }
+                        };
 
-                        if (verifyData.overrideConsumed || (hasOverride && activeOverrideId)) {
-                            setHasOverride(false);
-                            setTimeLeft(null);
-                            setActiveOverrideId(null);
-                            setOverrideExpiry(null);
-                            setOverrideBypassBiometric(false);
+                        if (biometricPayload.mode === 'client_fallback') {
+                            await writePunchFallbackToFirestore();
+                        } else {
+                            const idToken = await user.getIdToken();
+
+                            const verifyRes = await fetch('/api/attendance/punch-verify', {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    Authorization: `Bearer ${idToken}`,
+                                },
+                                body: JSON.stringify({
+                                    challengeToken: biometricPayload.challengeToken,
+                                    assertion: biometricPayload.assertion,
+                                    registrationSessionToken: biometricPayload.registrationSessionToken,
+                                    deviceFingerprint: biometricPayload.deviceFingerprint,
+                                    hardwareSignature: biometricPayload.hardwareSignature,
+                                    latitude,
+                                    longitude,
+                                    accuracy,
+                                    isMocked,
+                                    clientTimeMs: deviceTime,
+                                    type: nextType,
+                                    date: localDateStr,
+                                    shiftIndex: currentShiftIdx,
+                                    userName: currentUserName,
+                                    deviceInfo: navigator.userAgent,
+                                }),
+                            });
+
+                            const verifyContentType = verifyRes.headers.get('content-type') || '';
+                            const isMissingVerifyRoute =
+                                verifyRes.status === 404 ||
+                                verifyRes.status === 405 ||
+                                (verifyRes.ok && verifyContentType.includes('text/html'));
+
+                            if (isMissingVerifyRoute) {
+                                await writePunchFallbackToFirestore();
+                            } else {
+                                const verifyData = await verifyRes.json().catch(() => ({}));
+                                if (!verifyRes.ok || !verifyData.verified) {
+                                    if (verifyData.code === 'OUT_OF_RANGE') {
+                                        setStatus('ERROR');
+                                        setErrorDetails({
+                                            title: 'Out of Range',
+                                            msg: `You are ${verifyData.distanceMeters ?? (dist * 1000).toFixed(0)}m away.`,
+                                        });
+                                        playSound('error');
+                                        releaseLock();
+                                        return;
+                                    }
+                                    throw new Error(verifyData.error || `فشل التحقق من الحضور على الخادم (HTTP ${verifyRes.status}).`);
+                                }
+
+                                if (verifyData.overrideConsumed || (hasOverride && activeOverrideId)) {
+                                    setHasOverride(false);
+                                    setTimeLeft(null);
+                                    setActiveOverrideId(null);
+                                    setOverrideExpiry(null);
+                                    setOverrideBypassBiometric(false);
+                                }
+                            }
                         }
 
                         setStatus('SUCCESS');
@@ -1242,30 +1371,60 @@ const AttendancePage: React.FC = () => {
                         // @ts-ignore
                         const isMocked = pos.coords.mocked || false;
 
-                        const res = await fetch('/api/attendance/live-check-verify', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                Authorization: `Bearer ${idToken}`,
-                            },
-                            body: JSON.stringify({
-                                checkId: activeLiveCheck.id,
-                                challengeToken: biometricPayload.challengeToken,
-                                assertion: biometricPayload.assertion,
-                                registrationSessionToken: biometricPayload.registrationSessionToken,
-                                deviceFingerprint: biometricPayload.deviceFingerprint,
-                                hardwareSignature: biometricPayload.hardwareSignature,
-                                latitude: pos.coords.latitude,
-                                longitude: pos.coords.longitude,
-                                accuracy: pos.coords.accuracy,
-                                isMocked,
+                        const submitLiveCheckFallback = async () => {
+                            await updateDoc(doc(db, 'location_checks', activeLiveCheck.id), {
+                                status: 'completed',
                                 userName: currentUserName,
-                            }),
-                        });
+                                locationLat: pos.coords.latitude,
+                                locationLng: pos.coords.longitude,
+                                accuracy: pos.coords.accuracy,
+                                completedAt: serverTimestamp(),
+                                deviceId: biometricPayload.biometricIdUsed || 'WA_VERIFIED',
+                                deviceFingerprint: biometricPayload.deviceFingerprint,
+                                biometricVerified: true,
+                                serverVerified: false,
+                                isSuspicious: isMocked,
+                            });
+                        };
 
-                        const data = await res.json().catch(() => ({}));
-                        if (!res.ok || !data.verified) {
-                            throw new Error(data.error || t('att.gps.failed'));
+                        if (biometricPayload.mode === 'client_fallback') {
+                            await submitLiveCheckFallback();
+                        } else {
+                            const res = await fetch('/api/attendance/live-check-verify', {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    Authorization: `Bearer ${idToken}`,
+                                },
+                                body: JSON.stringify({
+                                    checkId: activeLiveCheck.id,
+                                    challengeToken: biometricPayload.challengeToken,
+                                    assertion: biometricPayload.assertion,
+                                    registrationSessionToken: biometricPayload.registrationSessionToken,
+                                    deviceFingerprint: biometricPayload.deviceFingerprint,
+                                    hardwareSignature: biometricPayload.hardwareSignature,
+                                    latitude: pos.coords.latitude,
+                                    longitude: pos.coords.longitude,
+                                    accuracy: pos.coords.accuracy,
+                                    isMocked,
+                                    userName: currentUserName,
+                                }),
+                            });
+
+                            const liveContentType = res.headers.get('content-type') || '';
+                            const isMissingLiveRoute =
+                                res.status === 404 ||
+                                res.status === 405 ||
+                                (res.ok && liveContentType.includes('text/html'));
+
+                            if (isMissingLiveRoute) {
+                                await submitLiveCheckFallback();
+                            } else {
+                                const data = await res.json().catch(() => ({}));
+                                if (!res.ok || !data.verified) {
+                                    throw new Error(data.error || t('att.gps.failed'));
+                                }
+                            }
                         }
 
                         setToast({ msg: t('att.gps.sentSuccess'), type: 'success' });

@@ -227,7 +227,7 @@ export const registerDevice = async (uid: string, displayName?: string): Promise
         authenticatorSelection: {
             authenticatorAttachment: 'platform',
             userVerification: 'required',
-            residentKey: 'discouraged',
+            residentKey: 'preferred',
             requireResidentKey: false,
         },
         timeout: 60000,

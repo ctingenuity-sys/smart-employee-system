@@ -711,9 +711,8 @@ const AttendancePage: React.FC = () => {
             if (specific) {
                 if (setSwapState) setIsSwapShift(checkIsSwap(specific));
                 
-                // CRITICAL: Handle "Swap Duty - Off" case
-                // If I swapped my shift OUT, I should have an entry for this date with "Off" or similar
-                if ((specific.locationId || '').includes('Off') || (specific.note || '').includes('Off')) {
+                // CRITICAL: Handle "Swap Duty - Off" & "Rotating Off" cases
+                if (specific.isRotatingOff || (specific.locationId || '').toLowerCase().includes('off') || (specific.note || '').toLowerCase().includes('off')) {
                     return []; // Return empty shifts -> OFF DUTY
                 }
 

@@ -127,6 +127,10 @@ export interface Schedule {
   isRamadan?: boolean; // NEW: Explicit flag to force Ramadan theme regardless of dates
   isException?: boolean; // NEW: Explicit flag for Exception days
   shiftType?: 'morning' | 'evening' | 'night' | 'broken' | 'straight' | 'high_broken' | 'long_duty'; // NEW: Explicit shift type indicator
+  isExtendedPool?: boolean; // Extended 10h/8h shift rotation pool
+  isRotatingOff?: boolean;  // Weekly rotating weekday OFF
+  isShortDay?: boolean;     // 8-hour short day in a 48h week
+  scheduledHours?: number;  // Expected hours for this day (e.g. 10, 8, 0)
   description?: string;
   actionDetails?: any;
 }
@@ -549,6 +553,9 @@ export interface SavedTemplate {
   scheduleNote?: string;
   ramadanScheduleNote?: string; // NEW: Specific title for Ramadan schedule
   holidayScheduleNote?: string; // NEW: Specific title for Holiday schedule
+
+  // Extended 10h + Rotating OFF Schedule
+  extendedSchedule?: ExtendedScheduleConfig;
   
   // Department Support
 }
@@ -830,3 +837,57 @@ export interface AnnualEvaluation {
   createdAt: any;
   updatedAt: any;
 }
+
+// --- EXTENDED 10-HOUR + ROTATING OFF SCHEDULE ---
+export type ExtendedTrimMode = 'trim_end' | 'trim_start';
+
+export interface ExtendedShiftGroup {
+  id: string;
+  title: string;
+  startTime: string;       // HH:MM e.g. '09:00'
+  endTime: string;         // HH:MM e.g. '19:00' or '03:00'
+  targetCount: number;     // e.g. 4, 6, 2
+  colorClass?: string;
+  trimPreference?: ExtendedTrimMode | 'inherit';
+  defaultLocation?: string;
+  groupNote?: string;
+  staffMeta?: Record<string, { location?: string; note?: string }>;
+  staffIds: string[];
+}
+
+export interface ExtendedDayAssignment {
+  shiftGroupId: string;
+  shiftTitle: string;
+  startTime: string;
+  endTime: string;
+  hours: number;           // 10 | 8 | 0 (or custom)
+  status: 'work_10' | 'work_8' | 'off';
+  trimMode?: ExtendedTrimMode;
+  location?: string;
+  note?: string;
+}
+
+export interface ExtendedScheduleStaffEntry {
+  userId: string;
+  name: string;
+  departmentId?: string;
+  initialGroupId: string;
+  defaultLocation?: string;
+  note?: string;
+  days: Record<string, ExtendedDayAssignment>;
+}
+
+export interface ExtendedScheduleConfig {
+  enabled: boolean;
+  title?: string;
+  notes?: string;
+  startDate?: string;
+  endDate?: string;
+  trimPreference: ExtendedTrimMode;
+  rotateGroupsWeekly: boolean;
+  autoRotateOffDay: boolean;
+  autoRotateShortDay: boolean;
+  groups: ExtendedShiftGroup[];
+  entries: ExtendedScheduleStaffEntry[];
+}
+

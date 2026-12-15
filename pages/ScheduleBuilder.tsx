@@ -1,10 +1,11 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '../firebase';
 // @ts-ignore
 import { collection, addDoc, getDocs, Timestamp, query, where, writeBatch, doc, deleteDoc, updateDoc, orderBy, setDoc, getDoc } from 'firebase/firestore';
-import { ModalityColumn, CommonDuty, FridayScheduleRow, HolidayScheduleRow, SavedTemplate, User, Location, VisualStaff, DoctorScheduleRow, DoctorFridayRow, ScheduleColumn, DateException, Schedule } from '../types';
+import { ModalityColumn, CommonDuty, FridayScheduleRow, HolidayScheduleRow, SavedTemplate, User, Location, VisualStaff, DoctorScheduleRow, DoctorFridayRow, ScheduleColumn, DateException, Schedule, ExtendedScheduleConfig } from '../types';
 import { isOperationalStaff } from '../utils/staffUtils';
+import { createDefaultExtendedSchedule, generateExtendedRotationSchedule, getSaudiWorkdaySlot } from '../utils/extendedScheduleGenerator';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useDepartment } from '../contexts/DepartmentContext';
@@ -16,6 +17,7 @@ import DoctorScheduleView from '../components/schedule/DoctorScheduleView';
 import DoctorFridayScheduleView from '../components/schedule/DoctorFridayScheduleView';
 import ExceptionScheduleView from '../components/schedule/ExceptionScheduleView';
 import RamadanScheduleView from '../components/schedule/RamadanScheduleView';
+import ExtendedRotationScheduleView from '../components/schedule/ExtendedRotationScheduleView';
 import StaffSidebar from '../components/schedule/StaffSidebar';
 import { QuickStaffRotationPopover } from '../components/schedule/QuickStaffRotationPopover';
 import { StaffSixMonthHistoryModal } from '../components/schedule/StaffSixMonthHistoryModal';
@@ -179,7 +181,7 @@ const ScheduleBuilder: React.FC = () => {
     const { t, dir, language } = useLanguage();
     const { selectedDepartmentId } = useDepartment();
     const navigate = useNavigate();
-    const [visualSubTab, setVisualSubTab] = useState<'general' | 'friday' | 'holiday' | 'ramadan' | 'doctor' | 'doctor_friday' | 'exceptions'>('general');
+    const [visualSubTab, setVisualSubTab] = useState<'general' | 'extended' | 'friday' | 'holiday' | 'ramadan' | 'doctor' | 'doctor_friday' | 'exceptions'>('general');
     const [isEditingVisual, setIsEditingVisual] = useState(true);
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [activeTemplateId, setActiveTemplateId] = useState<string | undefined>(undefined);
@@ -192,6 +194,7 @@ const ScheduleBuilder: React.FC = () => {
     const [commonDuties, setCommonDuties] = useState<CommonDuty[]>([
         { section: 'Night Shift', time: '11 PM - 8 AM', staff: [] }
     ]);
+    const [extendedSchedule, setExtendedSchedule] = useState<ExtendedScheduleConfig>(() => createDefaultExtendedSchedule());
     const [ramadanData, setRamadanData] = useState<ModalityColumn[]>([
         { id: '1', title: 'MRI', defaultTime: '10:00 - 16:00, 21:00 - 02:00', colorClass: 'bg-blue-100', staff: [] }
     ]);
@@ -219,6 +222,246 @@ const ScheduleBuilder: React.FC = () => {
     const [publishMonth, setPublishMonth] = useState(new Date().toISOString().slice(0, 7));
     const [globalStartDate, setGlobalStartDate] = useState(new Date().toISOString().slice(0, 10));
     const [globalEndDate, setGlobalEndDate] = useState(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10));
+
+    const getMonthBounds = (ym: string): { start: string; end: string } | null => {
+        if (!/^\d{4}-\d{2}$/.test(ym)) return null;
+        const [yStr, mStr] = ym.split('-');
+        const y = parseInt(yStr, 10);
+        const m = parseInt(mStr, 10);
+        const lastDay = new Date(y, m, 0).getDate();
+        return {
+            start: `${yStr}-${mStr}-01`,
+            end: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`,
+        };
+    };
+
+    const syncExtendedDates = (nextStart: string, nextEnd: string) => {
+        setExtendedSchedule(prev => {
+            const updated: ExtendedScheduleConfig = {
+                ...prev,
+                startDate: nextStart,
+                endDate: nextEnd,
+            };
+            const hasStaff = prev.groups.some(g => g.staffIds.length > 0);
+            if (prev.entries.length > 0 && hasStaff && nextStart && nextEnd && nextStart <= nextEnd) {
+                return generateExtendedRotationSchedule(updated, employees, nextStart, nextEnd);
+            }
+            return updated;
+        });
+    };
+
+    const handlePublishMonthChange = (nextMonth: string) => {
+        setPublishMonth(nextMonth);
+        const bounds = getMonthBounds(nextMonth);
+        if (bounds) {
+            setGlobalStartDate(bounds.start);
+            setGlobalEndDate(bounds.end);
+            syncExtendedDates(bounds.start, bounds.end);
+        }
+    };
+
+    const handleGlobalStartDateChange = (nextStart: string) => {
+        setGlobalStartDate(nextStart);
+        let nextEnd = globalEndDate;
+        if (nextStart && (!nextEnd || nextStart > nextEnd)) {
+            const bounds = getMonthBounds(nextStart.slice(0, 7));
+            nextEnd = bounds ? bounds.end : nextStart;
+            setGlobalEndDate(nextEnd);
+        }
+        syncExtendedDates(nextStart, nextEnd);
+    };
+
+    const handleGlobalEndDateChange = (nextEnd: string) => {
+        setGlobalEndDate(nextEnd);
+        syncExtendedDates(globalStartDate, nextEnd);
+    };
+
+    // Mutual exclusion maps between General Schedule (columns + common duties) and Extended 10h Schedule
+    const {
+        generalAssignedMap,
+        generalAssignedNames,
+        extendedAssignedMap,
+        extendedAssignedNames,
+        crossScheduleConflicts,
+    } = useMemo(() => {
+        const gMap = new Map<string, string>();
+        const gNames = new Map<string, string>();
+        const eMap = new Map<string, string>();
+        const eNames = new Map<string, string>();
+
+        const cleanStr = (s?: string) =>
+            (s || '').replace(/[（(].*?[）)]/g, '').trim().toLowerCase();
+
+        const registerGeneral = (staff: VisualStaff, sectionLabel: string) => {
+            const rawName = (staff.name || '').trim();
+            if (!rawName || rawName === 'New Staff') return;
+            const cName = cleanStr(rawName);
+            if (cName && !gNames.has(cName)) gNames.set(cName, sectionLabel);
+
+            let resolvedId = staff.userId;
+            if (!resolvedId && cName) {
+                const matched = employees.find(
+                    u => (u.name || '').trim().toLowerCase() === cName
+                );
+                if (matched) resolvedId = matched.id;
+            }
+            if (resolvedId && !gMap.has(resolvedId)) {
+                gMap.set(resolvedId, sectionLabel);
+            }
+        };
+
+        generalData.forEach(col => {
+            col.staff.forEach(st => registerGeneral(st, col.title || 'General'));
+        });
+        commonDuties.forEach(duty => {
+            duty.staff.forEach(st => registerGeneral(st, duty.section || 'Common Duty'));
+        });
+
+        extendedSchedule.groups.forEach(grp => {
+            grp.staffIds.forEach(uid => {
+                if (!eMap.has(uid)) eMap.set(uid, grp.title);
+                const u = employees.find(x => x.id === uid);
+                const cName = cleanStr(u?.name);
+                if (cName && !eNames.has(cName)) eNames.set(cName, grp.title);
+            });
+        });
+
+        const conflicts: {
+            userId: string;
+            name: string;
+            generalSection: string;
+            extendedGroup: string;
+        }[] = [];
+
+        eMap.forEach((extendedGroup, uid) => {
+            const u = employees.find(x => x.id === uid);
+            const cName = cleanStr(u?.name);
+            const generalSection =
+                gMap.get(uid) || (cName ? gNames.get(cName) : undefined);
+            if (generalSection) {
+                conflicts.push({
+                    userId: uid,
+                    name: u?.name || uid,
+                    generalSection,
+                    extendedGroup,
+                });
+            }
+        });
+
+        return {
+            generalAssignedMap: gMap,
+            generalAssignedNames: gNames,
+            extendedAssignedMap: eMap,
+            extendedAssignedNames: eNames,
+            crossScheduleConflicts: conflicts,
+        };
+    }, [generalData, commonDuties, extendedSchedule.groups, employees]);
+
+    const removeUserFromGeneralSchedule = (userId: string) => {
+        const u = employees.find(x => x.id === userId);
+        const cleanTargetName = (u?.name || '').replace(/[（(].*?[）)]/g, '').trim().toLowerCase();
+        const matchesUser = (s: VisualStaff) => {
+            if (s.userId && s.userId === userId) return true;
+            const sClean = (s.name || '').replace(/[（(].*?[）)]/g, '').trim().toLowerCase();
+            return Boolean(cleanTargetName && sClean === cleanTargetName);
+        };
+        setGeneralData(prev =>
+            prev.map(col => ({ ...col, staff: col.staff.filter(s => !matchesUser(s)) }))
+        );
+        setCommonDuties(prev =>
+            prev.map(duty => ({ ...duty, staff: duty.staff.filter(s => !matchesUser(s)) }))
+        );
+    };
+
+    const removeUserFromExtendedSchedule = (userId: string) => {
+        setExtendedSchedule(prev => {
+            const nextGroups = prev.groups.map(g => {
+                const nextMeta = { ...(g.staffMeta || {}) };
+                delete nextMeta[userId];
+                return {
+                    ...g,
+                    staffIds: g.staffIds.filter(id => id !== userId),
+                    staffMeta: nextMeta,
+                };
+            });
+            const nextEntries = prev.entries.filter(e => e.userId !== userId);
+            const nextCfg: ExtendedScheduleConfig = {
+                ...prev,
+                groups: nextGroups,
+                entries: nextEntries,
+            };
+            const effStart = nextCfg.startDate || globalStartDate;
+            const effEnd = nextCfg.endDate || globalEndDate;
+            if (nextEntries.length > 0 && effStart && effEnd && effStart <= effEnd) {
+                return generateExtendedRotationSchedule(nextCfg, employees, globalStartDate, globalEndDate);
+            }
+            return nextCfg;
+        });
+    };
+
+    const handleMoveFromGeneralToExtended = (userId: string, targetGroupId: string) => {
+        const u = employees.find(x => x.id === userId);
+        removeUserFromGeneralSchedule(userId);
+        setExtendedSchedule(prev => {
+            const nextGroups = prev.groups.map(g => {
+                const cleaned = g.staffIds.filter(id => id !== userId);
+                if (g.id === targetGroupId) {
+                    return { ...g, staffIds: [...cleaned, userId] };
+                }
+                return { ...g, staffIds: cleaned };
+            });
+            const nextCfg: ExtendedScheduleConfig = {
+                ...prev,
+                enabled: true,
+                groups: nextGroups,
+            };
+            const effStart = nextCfg.startDate || globalStartDate;
+            const effEnd = nextCfg.endDate || globalEndDate;
+            if (prev.entries.length > 0 && effStart && effEnd && effStart <= effEnd) {
+                return generateExtendedRotationSchedule(nextCfg, employees, globalStartDate, globalEndDate);
+            }
+            return nextCfg;
+        });
+        setToast({
+            msg: language === 'ar'
+                ? `تم نقل «${u?.name || userId}» من الجدول العام إلى الورديات الممتدة`
+                : `Moved "${u?.name || userId}" from General Duty to Extended Shifts`,
+            type: 'success',
+        });
+    };
+
+    const handleMoveFromExtendedToGeneral = (
+        userId: string,
+        target: { type: 'column'; colIndex: number } | { type: 'duty'; dutyIndex: number }
+    ) => {
+        const u = employees.find(x => x.id === userId);
+        if (!u) return;
+        removeUserFromExtendedSchedule(userId);
+        const newVisual: VisualStaff = {
+            name: u.name || u.email,
+            userId: u.id,
+            gender: u.gender,
+        };
+        if (target.type === 'column') {
+            setGeneralData(prev =>
+                prev.map((col, idx) =>
+                    idx === target.colIndex ? { ...col, staff: [...col.staff, newVisual] } : col
+                )
+            );
+        } else {
+            setCommonDuties(prev =>
+                prev.map((duty, idx) =>
+                    idx === target.dutyIndex ? { ...duty, staff: [...duty.staff, newVisual] } : duty
+                )
+            );
+        }
+        setToast({
+            msg: language === 'ar'
+                ? `تم نقل «${u.name || userId}» من الورديات الممتدة إلى الجدول العام`
+                : `Moved "${u.name || userId}" from Extended Shifts to General Duty`,
+            type: 'success',
+        });
+    };
     const [mergeMode, setMergeMode] = useState(false); 
     const [scheduleNote, setScheduleNote] = useState(''); 
     const [doctorScheduleNote, setDoctorScheduleNote] = useState('');
@@ -359,6 +602,26 @@ const ScheduleBuilder: React.FC = () => {
         setIsSaveModalOpen(true);
     };
 
+    // Strip undefined fields recursively so Firestore setDoc/addDoc/updateDoc never fail
+    const stripUndefinedDeep = (val: any): any => {
+        if (val === undefined) return undefined;
+        if (val === null || typeof val !== 'object') return val;
+        if (val instanceof Timestamp || val instanceof Date || typeof val?.toDate === 'function') {
+            return val;
+        }
+        if (Array.isArray(val)) {
+            return val.map(stripUndefinedDeep).filter(item => item !== undefined);
+        }
+        const out: Record<string, any> = {};
+        Object.keys(val).forEach(k => {
+            const cleaned = stripUndefinedDeep(val[k]);
+            if (cleaned !== undefined) {
+                out[k] = cleaned;
+            }
+        });
+        return out;
+    };
+
     const confirmSaveTemplate = async (isNew: boolean = false) => {
         if (!newTemplateName) return;
         setIsSaveModalOpen(false);
@@ -387,16 +650,19 @@ const ScheduleBuilder: React.FC = () => {
                 scheduleNote,
                 ramadanScheduleNote,
                 holidayScheduleNote,
+                extendedSchedule,
                 departmentId: selectedDepartmentId
             };
 
+            const cleanTemplate = stripUndefinedDeep(templateData);
+
             if (activeTemplateId && !isNew) {
-                await updateDoc(doc(db, 'schedule_templates', activeTemplateId), { ...templateData, updatedAt: Timestamp.now() });
-                setSavedTemplates(prev => prev.map(t => t.id === activeTemplateId ? { ...t, ...templateData } : t));
+                await updateDoc(doc(db, 'schedule_templates', activeTemplateId), { ...cleanTemplate, updatedAt: Timestamp.now() });
+                setSavedTemplates(prev => prev.map(t => t.id === activeTemplateId ? { ...t, ...cleanTemplate } : t));
                 setToast({ msg: t('update'), type: 'success' });
             } else {
-                const docRef = await addDoc(collection(db, 'schedule_templates'), { ...templateData, updatedAt: Timestamp.now(), createdAt: Timestamp.now() });
-                const newTpl = { id: docRef.id, ...templateData, updatedAt: Timestamp.now(), createdAt: Timestamp.now() };
+                const docRef = await addDoc(collection(db, 'schedule_templates'), { ...cleanTemplate, updatedAt: Timestamp.now(), createdAt: Timestamp.now() });
+                const newTpl = { id: docRef.id, ...cleanTemplate, updatedAt: Timestamp.now(), createdAt: Timestamp.now() };
                 setSavedTemplates([...savedTemplates, newTpl]);
                 setActiveTemplateId(docRef.id);
                 setActiveTemplateName(newTemplateName);
@@ -450,6 +716,15 @@ const ScheduleBuilder: React.FC = () => {
         setScheduleNote(tpl.scheduleNote || '');
         setRamadanScheduleNote(tpl.ramadanScheduleNote || ''); 
         setHolidayScheduleNote(tpl.holidayScheduleNote || '');
+        if (tpl.extendedSchedule) {
+            const loadedExt: ExtendedScheduleConfig = JSON.parse(JSON.stringify(tpl.extendedSchedule));
+            if (loadedExt.title && loadedExt.title.includes('الورديات الممتدة') && (loadedExt.title.includes('أوف دوّار') || loadedExt.title.includes('الأوف الدوّار') || loadedExt.title.includes('أوف دوار'))) {
+                loadedExt.title = 'جدول الورديات الممتدة';
+            }
+            setExtendedSchedule(loadedExt);
+        } else {
+            setExtendedSchedule(createDefaultExtendedSchedule(tpl.globalStartDate || '', tpl.globalEndDate || ''));
+        }
     };
 
     const handleLoadTemplate = (tpl: SavedTemplate) => {
@@ -587,6 +862,15 @@ const ScheduleBuilder: React.FC = () => {
     const handlePublishSchedule = () => {
         if (!publishMonth) return setToast({ msg: 'Select Month Group', type: 'error' });
         if (!globalStartDate || !globalEndDate) return setToast({ msg: 'Define Range', type: 'error' });
+        if (extendedSchedule.enabled && crossScheduleConflicts.length > 0) {
+            const names = crossScheduleConflicts.map(c => c.name).join(language === 'ar' ? '، ' : ', ');
+            return setToast({
+                msg: language === 'ar'
+                    ? `لا يمكن النشر: الموظفون (${names}) موجودون في الجدول العام والورديات الممتدة معاً. يرجى إزالتهم من أحد الجدولين أولاً.`
+                    : `Cannot publish: (${names}) are assigned in both General Duty and Extended Shifts. Please remove them from one schedule first.`,
+                type: 'error',
+            });
+        }
         
         let confirmMsg = `Publish schedule from ${globalStartDate} to ${globalEndDate}?`;
         if (mergeMode) {
@@ -609,6 +893,26 @@ const ScheduleBuilder: React.FC = () => {
     const executePublish = async () => {
         setLoading(true);
         try {
+            // Auto-sync extended schedule entries if enabled and staff exist in groups
+            let effectiveExtendedSchedule = extendedSchedule;
+            const assignedExtendedIds = extendedSchedule.groups.flatMap(g => g.staffIds);
+            const hasUnbuiltExtendedStaff =
+                extendedSchedule.enabled &&
+                assignedExtendedIds.length > 0 &&
+                (extendedSchedule.entries.length === 0 ||
+                    assignedExtendedIds.some(
+                        uid => !extendedSchedule.entries.some(e => e.userId === uid)
+                    ));
+            if (hasUnbuiltExtendedStaff) {
+                effectiveExtendedSchedule = generateExtendedRotationSchedule(
+                    extendedSchedule,
+                    employees,
+                    globalStartDate,
+                    globalEndDate
+                );
+                setExtendedSchedule(effectiveExtendedSchedule);
+            }
+
             // *** 1. Save Visual Snapshot for Employee View (Exact Replica) ***
             // This acts as "Updating the old file" if publishMonth is the same.
             const visualSnapshot: any = {
@@ -634,11 +938,15 @@ const ScheduleBuilder: React.FC = () => {
                 scheduleNote,
                 ramadanScheduleNote, 
                 holidayScheduleNote,
+                extendedSchedule: effectiveExtendedSchedule,
                 publishedAt: Timestamp.now(),
                 departmentId: selectedDepartmentId
             };
 
-            await setDoc(doc(db, 'monthly_publishes', `${selectedDepartmentId}_${publishMonth}`), visualSnapshot);
+            await setDoc(
+                doc(db, 'monthly_publishes', `${selectedDepartmentId}_${publishMonth}`),
+                stripUndefinedDeep(visualSnapshot)
+            );
             
             // *** 2. Standard Individual Ticket Generation (For My Schedule & Logic) ***
             if (!mergeMode) {
@@ -752,10 +1060,11 @@ const ScheduleBuilder: React.FC = () => {
                         }
                         
                         // Use set with specific ID if available, else standard add/set with auto-id
+                        const cleanPayload = stripUndefinedDeep(payload);
                         if (docId) {
-                            batch.set(doc(db, 'schedules', docId), payload);
+                            batch.set(doc(db, 'schedules', docId), cleanPayload);
                         } else {
-                            batch.set(doc(scheduleRef), payload);
+                            batch.set(doc(scheduleRef), cleanPayload);
                         }
                         await checkBatch();
                     }
@@ -768,6 +1077,68 @@ const ScheduleBuilder: React.FC = () => {
             }
             for (const duty of commonDuties) {
                 await saveStaff(duty.staff, 'common_duty', duty.section, duty.time, undefined, 'user', undefined, undefined, undefined, false, scheduleNote);
+            }
+
+            // 1B. Extended 10h / 8h + Weekly Rotating OFF Schedule (Sat-Thu per-day docs; Friday stays separate)
+            if (effectiveExtendedSchedule.enabled && effectiveExtendedSchedule.entries.length > 0) {
+                for (const entry of effectiveExtendedSchedule.entries) {
+                    const resolved = resolveStaff({ userId: entry.userId, name: entry.name });
+                    if (!resolved) continue;
+
+                    const dayEntries = Object.entries(entry.days || {});
+                    for (const [dateStr, assign] of dayEntries) {
+                        // Never overwrite Friday: Friday has its own dedicated tab & overtime rules
+                        if (getSaudiWorkdaySlot(dateStr) === -1) continue;
+
+                        const docId = `${resolved.id}_${dateStr}_Extended`;
+                        const monthKey = dateStr.slice(0, 7);
+                        const isOffDay = assign.status === 'off';
+                        const activeGroup = effectiveExtendedSchedule.groups.find(g => g.id === assign.shiftGroupId);
+                        const workLocation = (
+                            assign.location ||
+                            entry.defaultLocation ||
+                            activeGroup?.defaultLocation ||
+                            assign.shiftTitle
+                        ).trim();
+                        const customNote = (assign.note || entry.note || activeGroup?.groupNote || '').trim();
+
+                        const payload: any = {
+                            userId: resolved.id,
+                            staffName: resolved.name,
+                            locationId: isOffDay ? 'Rotating Off' : workLocation,
+                            month: monthKey,
+                            sourcePublishId: publishMonth,
+                            departmentId: selectedDepartmentId,
+                            userType: 'user',
+                            date: dateStr,
+                            validFrom: dateStr,
+                            validTo: dateStr,
+                            shifts: isOffDay ? [] : [{ start: assign.startTime, end: assign.endTime }],
+                            isExtendedPool: true,
+                            isRotatingOff: isOffDay,
+                            isShortDay: assign.status === 'work_8',
+                            scheduledHours: assign.hours,
+                            shiftType: assign.hours >= 10 ? 'long_duty' : 'straight',
+                            note: isOffDay
+                                ? (customNote && customNote !== 'أوف أسبوعي دوّار' ? `OFF - Weekly Rotation - ${customNote}` : 'OFF - Weekly Rotation')
+                                : [assign.shiftTitle, `${assign.hours}h`, customNote].filter(Boolean).join(' - '),
+                            periodName: (() => {
+                                const rawTitle = (extendedSchedule.title || '').trim();
+                                if (!rawTitle) return scheduleNote || 'جدول الورديات الممتدة';
+                                if (rawTitle.includes('الورديات الممتدة') && (rawTitle.includes('أوف دوّار') || rawTitle.includes('الأوف الدوّار') || rawTitle.includes('أوف دوار'))) {
+                                    return 'جدول الورديات الممتدة';
+                                }
+                                return rawTitle;
+                            })(),
+                            isRamadan: false,
+                            isException: false,
+                            createdAt: Timestamp.now(),
+                        };
+
+                        batch.set(doc(db, 'schedules', docId), stripUndefinedDeep(payload));
+                        await checkBatch();
+                    }
+                }
             }
 
             // 2. RAMADAN
@@ -966,7 +1337,15 @@ const ScheduleBuilder: React.FC = () => {
         <div className="flex h-screen overflow-hidden bg-slate-50 print:bg-white print:h-auto print:overflow-visible" dir={dir}>
             {toast && <Toast message={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
             
-            {isSidebarOpen && <StaffSidebar users={employees} onOpenStaffHistory={handleOpenStaffHistory} />}
+            {isSidebarOpen && (
+                <StaffSidebar
+                    users={employees}
+                    onOpenStaffHistory={handleOpenStaffHistory}
+                    generalAssignedMap={generalAssignedMap}
+                    extendedAssignedMap={extendedAssignedMap}
+                    activeScheduleTab={visualSubTab}
+                />
+            )}
 
             <div className="flex-1 flex flex-col h-full overflow-hidden print:h-auto print:overflow-visible relative">
                 {/* Modern Schedule Builder Top Bar */}
@@ -1076,7 +1455,7 @@ const ScheduleBuilder: React.FC = () => {
                                      <input 
                                         type="month" 
                                         value={publishMonth} 
-                                        onChange={e => setPublishMonth(e.target.value)} 
+                                        onChange={e => handlePublishMonthChange(e.target.value)} 
                                         className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 w-40 focus:ring-2 focus:ring-indigo-100 outline-none"
                                         title="Group ID"
                                     />
@@ -1098,7 +1477,7 @@ const ScheduleBuilder: React.FC = () => {
                                     <input 
                                         type="date" 
                                         value={globalStartDate} 
-                                        onChange={e => setGlobalStartDate(e.target.value)} 
+                                        onChange={e => handleGlobalStartDateChange(e.target.value)} 
                                         className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-100" 
                                     />
                                 </div>
@@ -1110,7 +1489,7 @@ const ScheduleBuilder: React.FC = () => {
                                     <input 
                                         type="date" 
                                         value={globalEndDate} 
-                                        onChange={e => setGlobalEndDate(e.target.value)} 
+                                        onChange={e => handleGlobalEndDateChange(e.target.value)} 
                                         className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-100" 
                                     />
                                 </div>
@@ -1136,13 +1515,14 @@ const ScheduleBuilder: React.FC = () => {
                     {/* Schedule Builder Sub-Tabs */}
                     <div className="flex gap-2 mb-4 overflow-x-auto pb-2 print:hidden scrollbar-thin">
                         {[
-                            { id: 'general', label: 'الجدول العام (General Duty)', icon: 'fa-calendar-week' },
-                            { id: 'friday', label: 'ورديات الجمعة (Friday)', icon: 'fa-mosque' },
-                            { id: 'holiday', label: 'ورديات العيد (Holiday)', icon: 'fa-star' },
-                            { id: 'ramadan', label: 'جدول رمضان (Ramadan)', icon: 'fa-moon', isSpecial: true }, 
-                            { id: 'exceptions', label: 'استثناءات الأيام (Exceptions)', icon: 'fa-exclamation-circle' },
-                            { id: 'doctor', label: 'الأطباء أسبوعي (Doctors)', icon: 'fa-user-md' },
-                            { id: 'doctor_friday', label: 'جمعات الأطباء (Dr. Friday)', icon: 'fa-stethoscope' }
+                            { id: 'general', label: language === 'ar' ? 'الجدول العام (General Duty)' : 'General Duty', icon: 'fa-calendar-week' },
+                            { id: 'extended', label: language === 'ar' ? 'جدول الورديات الممتدة (10h)' : 'Extended Shifts Schedule (10h)', icon: 'fa-sync-alt', isExtended: true },
+                            { id: 'friday', label: language === 'ar' ? 'ورديات الجمعة (Friday)' : 'Friday Shifts', icon: 'fa-mosque' },
+                            { id: 'holiday', label: language === 'ar' ? 'ورديات العيد (Holiday)' : 'Holiday Shifts', icon: 'fa-star' },
+                            { id: 'ramadan', label: language === 'ar' ? 'جدول رمضان (Ramadan)' : 'Ramadan Schedule', icon: 'fa-moon', isSpecial: true }, 
+                            { id: 'exceptions', label: language === 'ar' ? 'استثناءات الأيام (Exceptions)' : 'Day Exceptions', icon: 'fa-exclamation-circle' },
+                            { id: 'doctor', label: language === 'ar' ? 'الأطباء أسبوعي (Doctors)' : 'Doctors Weekly', icon: 'fa-user-md' },
+                            { id: 'doctor_friday', label: language === 'ar' ? 'جمعات الأطباء (Dr. Friday)' : 'Doctors Friday', icon: 'fa-stethoscope' }
                         ].map(tab => (
                             <button
                                 key={tab.id}
@@ -1151,16 +1531,57 @@ const ScheduleBuilder: React.FC = () => {
                                     (visualSubTab as string) === tab.id 
                                         ? 'bg-slate-900 text-white shadow-md shadow-slate-900/10 scale-[1.02]' 
                                         : 'bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-100/70 hover:text-slate-800'
-                                } ${tab.isSpecial ? 'border-amber-300 text-amber-900' : ''}`}
+                                } ${tab.isSpecial ? 'border-amber-300 text-amber-900' : ''} ${(tab as any).isExtended && visualSubTab !== tab.id ? 'border-indigo-300 text-indigo-800' : ''}`}
                             >
-                                <i className={`fas ${tab.icon} ${tab.isSpecial ? 'text-amber-500' : (visualSubTab === tab.id ? 'text-indigo-400' : 'text-slate-400')}`}></i>
+                                <i className={`fas ${tab.icon} ${tab.isSpecial ? 'text-amber-500' : (tab as any).isExtended && visualSubTab !== tab.id ? 'text-indigo-500' : (visualSubTab === tab.id ? 'text-indigo-400' : 'text-slate-400')}`}></i>
                                 <span>{tab.label}</span>
                             </button>
                         ))}
                     </div>
 
+                    {/* Cross-Schedule Overlap Banner (only shown if legacy template/data had overlap) */}
+                    {crossScheduleConflicts.length > 0 && (
+                        <div className="bg-rose-50 border border-rose-300 rounded-2xl p-3.5 mb-4 print:hidden space-y-2" dir={dir}>
+                            <div className="flex items-center gap-2 text-xs font-black text-rose-900">
+                                <i className="fas fa-exclamation-triangle text-rose-600"></i>
+                                <span>
+                                    {language === 'ar'
+                                        ? `تنبيه تعارض: يوجد ${crossScheduleConflicts.length} موظف مكرر بين الجدول العام وجدول الورديات الممتدة (لا يمكن أن يكون الموظف في الجدولين معاً):`
+                                        : `Overlap Warning: ${crossScheduleConflicts.length} staff member(s) are assigned to both General Duty and Extended Shifts:`}
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {crossScheduleConflicts.map(c => (
+                                    <div
+                                        key={c.userId}
+                                        className="bg-white border border-rose-200 rounded-xl px-2.5 py-1.5 text-[11px] flex items-center gap-2 shadow-2xs"
+                                    >
+                                        <span className="font-black text-slate-800">{c.name}</span>
+                                        <span className="text-[10px] text-slate-500">
+                                            ({c.generalSection} ↔ {c.extendedGroup})
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeUserFromExtendedSchedule(c.userId)}
+                                            className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-black text-[10px]"
+                                        >
+                                            {language === 'ar' ? 'إبقاء في العام' : 'Keep in General'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeUserFromGeneralSchedule(c.userId)}
+                                            className="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-[10px]"
+                                        >
+                                            {language === 'ar' ? 'إبقاء في الممتدة' : 'Keep in Extended'}
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 p-5 min-h-[500px] print:shadow-none print:border-none print:p-0">
-                        {isEditingVisual && visualSubTab !== 'general' && visualSubTab !== 'exceptions' && visualSubTab !== 'ramadan' && (
+                        {isEditingVisual && visualSubTab !== 'general' && visualSubTab !== 'extended' && visualSubTab !== 'exceptions' && visualSubTab !== 'ramadan' && (
                             <div className="mb-4 p-3 bg-slate-50 rounded-xl border border-dashed border-slate-300 flex items-center justify-between print:hidden">
                                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">Column Manager</span>
                                 <button 
@@ -1176,9 +1597,12 @@ const ScheduleBuilder: React.FC = () => {
                             <GeneralScheduleView 
                                 data={generalData} commonDuties={commonDuties} isEditing={isEditingVisual}
                                 publishMonth={publishMonth} globalStartDate={globalStartDate} globalEndDate={globalEndDate}
-                                setGlobalStartDate={setGlobalStartDate} setGlobalEndDate={setGlobalEndDate}
+                                setGlobalStartDate={handleGlobalStartDateChange} setGlobalEndDate={handleGlobalEndDateChange}
                                 scheduleNote={scheduleNote} setScheduleNote={setScheduleNote}
                                 onOpenStaffHistory={handleOpenStaffHistory}
+                                extendedAssignedMap={extendedAssignedMap}
+                                extendedAssignedNames={extendedAssignedNames}
+                                onMoveFromExtendedToGeneral={handleMoveFromExtendedToGeneral}
                                 onUpdateColumn={(i, d) => { const n = [...generalData]; n[i] = d; setGeneralData(n); }}
                                 onUpdateDuty={(i, d) => { const n = [...commonDuties]; n[i] = d; setCommonDuties(n); }}
                                 onAddColumn={() => setGeneralData([...generalData, { id: Date.now().toString(), title: 'New', defaultTime: '', colorClass: 'bg-blue-100 text-blue-900', staff: [] }])}
@@ -1187,6 +1611,24 @@ const ScheduleBuilder: React.FC = () => {
                                 onAddDuty={() => setCommonDuties([...commonDuties, { section: 'New Duty', time: '', staff: [] }])}
                                 onRemoveDuty={(i) => setCommonDuties(commonDuties.filter((_, idx) => idx !== i))}
                                 locations={allLocations} allUsers={employees} searchTerm={searchTerm}
+                            />
+                        )}
+
+                        {visualSubTab === 'extended' && (
+                            <ExtendedRotationScheduleView
+                                config={extendedSchedule}
+                                onChange={setExtendedSchedule}
+                                isEditing={isEditingVisual}
+                                allUsers={employees}
+                                globalStartDate={globalStartDate}
+                                globalEndDate={globalEndDate}
+                                publishMonth={publishMonth}
+                                searchTerm={searchTerm}
+                                generalColumns={generalData}
+                                locations={allLocations}
+                                generalAssignedMap={generalAssignedMap}
+                                onMoveFromGeneralToExtended={handleMoveFromGeneralToExtended}
+                                onOpenStaffHistory={handleOpenStaffHistory}
                             />
                         )}
                         

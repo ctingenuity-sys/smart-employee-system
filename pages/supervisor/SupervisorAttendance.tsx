@@ -860,10 +860,18 @@ const SupervisorAttendance: React.FC = () => {
                     }
                 }
 
-                // Overtime Calculation
+                // Overtime Calculation (respect scheduled shift duration e.g. 10h extended shifts)
                 let dailyOvertime = 0;
-                if (workMinutes > otThresholdMins) {
-                    dailyOvertime = workMinutes - otThresholdMins;
+                const scheduledTotalMins = myShifts.reduce((acc, s) => {
+                    const st = timeToMinutes(s.start);
+                    const en = timeToMinutes(s.end);
+                    let dur = en - st;
+                    if (dur <= 0) dur += 1440;
+                    return acc + dur;
+                }, 0);
+                const effectiveOtThresholdMins = Math.max(otThresholdMins, scheduledTotalMins);
+                if (workMinutes > effectiveOtThresholdMins) {
+                    dailyOvertime = workMinutes - effectiveOtThresholdMins;
                     
                     // --- NEW RULE: Round up OT if minutes part >= 40 ---
                     const remainder = dailyOvertime % 60;

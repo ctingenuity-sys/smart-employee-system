@@ -1,0 +1,1738 @@
+import React, { useMemo, useState } from 'react';
+import {
+    ExtendedScheduleConfig,
+    ExtendedShiftGroup,
+    ExtendedDayAssignment,
+    ExtendedTrimMode,
+    ModalityColumn,
+    User,
+} from '../../types';
+import {
+    DEFAULT_EXTENDED_GROUPS,
+    computeShiftDurationHours,
+    enumerateDateRange,
+    formatCompactShift,
+    generateExtendedRotationSchedule,
+    getSaudiWorkdaySlot,
+    trimShiftToShortDay,
+} from '../../utils/extendedScheduleGenerator';
+import { PrintHeader, PrintFooter } from '../PrintLayout';
+import { useLanguage } from '../../contexts/LanguageContext';
+
+interface ExtendedRotationScheduleViewProps {
+    config: ExtendedScheduleConfig;
+    onChange: (next: ExtendedScheduleConfig) => void;
+    isEditing: boolean;
+    allUsers: User[];
+    globalStartDate: string;
+    globalEndDate: string;
+    publishMonth: string;
+    searchTerm?: string;
+    generalColumns?: ModalityColumn[];
+    locations?: { id: string; name: string }[];
+    generalAssignedMap?: Map<string, string>;
+    onMoveFromGeneralToExtended?: (userId: string, targetGroupId: string) => void;
+    onOpenStaffHistory?: (staffNameOrUser: string | any) => void;
+}
+
+const DAY_AR = ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
+const DAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const localizeExtendedText = (text: string | undefined, isAr: boolean): string => {
+    if (!text) return '';
+    const trimmed = text.trim();
+    if (isAr) {
+        if (
+            trimmed === 'جدول الورديات الممتدة (10 ساعات + أوف دوّار)' ||
+            trimmed === 'جدول الورديات الممتدة والأوف الدوّار' ||
+            trimmed === 'Extended Shifts Schedule (10h + Rotating OFF)' ||
+            trimmed === 'Extended Shifts & Rotating OFF Schedule' ||
+            trimmed === 'Extended Shifts Schedule'
+        ) {
+            return 'جدول الورديات الممتدة';
+        }
+        if (trimmed === 'Extended Shifts Schedule (10h)') {
+            return 'جدول الورديات الممتدة (10 ساعات)';
+        }
+        return text;
+    }
+    const map: Record<string, string> = {
+        'جدول الورديات الممتدة': 'Extended Shifts Schedule',
+        'جدول الورديات الممتدة (10 ساعات)': 'Extended Shifts Schedule (10h)',
+        'جدول الورديات الممتدة (10 ساعات + أوف دوّار)': 'Extended Shifts Schedule',
+        'جدول الورديات الممتدة والأوف الدوّار': 'Extended Shifts Schedule',
+        'الصباح الممتد (9ص - 7م)': 'Extended Morning (9AM - 7PM)',
+        'المساء والليل (5م - 3ص)': 'Evening & Night (5PM - 3AM)',
+        'الفجر والضحى (2ص - 12ظ)': 'Dawn & Midday (2AM - 12PM)',
+        'أوف أسبوعي دوّار': 'Weekly Rotating OFF',
+        'أوف أسبوعي': 'Weekly OFF',
+    };
+    if (map[trimmed]) return map[trimmed];
+    const reduced = trimmed.match(/^يوم مخفض\s*\((\d+(?:\.\d+)?)س\)$/);
+    if (reduced) return `Reduced Day (${reduced[1]}h)`;
+    const newGroup = trimmed.match(/^فترة جديدة\s*(\d+)$/);
+    if (newGroup) return `New Shift Group ${newGroup[1]}`;
+    return text;
+};
+
+const COMMON_MODALITY_SUGGESTIONS = [
+    'CT Scan',
+    'MRI',
+    'Portable',
+    'X-Ray',
+    'ER',
+    'Ultrasound',
+    'Fluoroscopy',
+    'Cath Lab',
+    'Mammography',
+];
+
+const GROUP_COLOR_MAP: Record<
+    string,
+    { headerBg: string; border: string; badge: string; cell10: string; cell8: string }
+> = {
+    sky: {
+        headerBg: 'bg-sky-50 border-sky-200 text-sky-900',
+        border: 'border-sky-300',
+        badge: 'bg-sky-600 text-white',
+        cell10: 'bg-sky-50 text-sky-900 border-sky-200',
+        cell8: 'bg-cyan-100 text-cyan-950 border-cyan-400',
+    },
+    indigo: {
+        headerBg: 'bg-indigo-50 border-indigo-200 text-indigo-900',
+        border: 'border-indigo-300',
+        badge: 'bg-indigo-600 text-white',
+        cell10: 'bg-indigo-50 text-indigo-900 border-indigo-200',
+        cell8: 'bg-violet-100 text-violet-950 border-violet-400',
+    },
+    amber: {
+        headerBg: 'bg-amber-50 border-amber-200 text-amber-900',
+        border: 'border-amber-300',
+        badge: 'bg-amber-600 text-white',
+        cell10: 'bg-amber-50 text-amber-900 border-amber-200',
+        cell8: 'bg-orange-100 text-orange-950 border-orange-400',
+    },
+    emerald: {
+        headerBg: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+        border: 'border-emerald-300',
+        badge: 'bg-emerald-600 text-white',
+        cell10: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+        cell8: 'bg-teal-100 text-teal-950 border-teal-400',
+    },
+};
+
+const COLOR_KEYS = ['sky', 'indigo', 'amber', 'emerald'];
+
+const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> = ({
+    config,
+    onChange,
+    isEditing,
+    allUsers,
+    globalStartDate,
+    globalEndDate,
+    publishMonth,
+    searchTerm = '',
+    generalColumns = [],
+    locations = [],
+    generalAssignedMap,
+    onMoveFromGeneralToExtended,
+    onOpenStaffHistory,
+}) => {
+    const { language, dir } = useLanguage();
+    const isAr = language === 'ar' || dir === 'rtl';
+    const dayLabels = isAr ? DAY_AR : DAY_EN;
+
+    const [selectedCell, setSelectedCell] = useState<{ userId: string; dateStr: string } | null>(null);
+    const [staffSearch, setStaffSearch] = useState<Record<string, string>>({});
+    const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
+    const [autoSyncOnEdit, setAutoSyncOnEdit] = useState<boolean>(true);
+    const [hasPendingChanges, setHasPendingChanges] = useState<boolean>(false);
+    const [generationFeedback, setGenerationFeedback] = useState<string | null>(null);
+    const [dateRangeError, setDateRangeError] = useState<string | null>(null);
+    const [blockedGeneralAlert, setBlockedGeneralAlert] = useState<{
+        userId: string;
+        userName: string;
+        sectionTitle: string;
+        targetGroupId: string;
+    } | null>(null);
+
+    const effectiveStart = config.startDate || globalStartDate;
+    const effectiveEnd = config.endDate || globalEndDate;
+
+    const allDates = useMemo(() => enumerateDateRange(effectiveStart, effectiveEnd), [effectiveStart, effectiveEnd]);
+
+    const locationSuggestions = useMemo(() => {
+        const set = new Set<string>();
+        generalColumns.forEach(c => {
+            if (c.title && c.title.trim()) set.add(c.title.trim());
+        });
+        locations.forEach(l => {
+            if (l.name && l.name.trim()) set.add(l.name.trim());
+        });
+        COMMON_MODALITY_SUGGESTIONS.forEach(s => set.add(s));
+        return Array.from(set);
+    }, [generalColumns, locations]);
+
+    const assignedElsewhere = useMemo(() => {
+        const map = new Map<string, string>();
+        config.groups.forEach(g => {
+            g.staffIds.forEach(uid => map.set(uid, g.id));
+        });
+        return map;
+    }, [config.groups]);
+
+    const totalTargetStaff = useMemo(
+        () => config.groups.reduce((acc, g) => acc + (Number(g.targetCount) || 0), 0),
+        [config.groups]
+    );
+
+    const totalAssignedStaff = useMemo(
+        () => config.groups.reduce((acc, g) => acc + g.staffIds.length, 0),
+        [config.groups]
+    );
+
+    const handleRegenerate = (overrideConfig?: ExtendedScheduleConfig, keepSelectedCell = false) => {
+        const base = overrideConfig || config;
+        const startCheck = base.startDate || globalStartDate;
+        const endCheck = base.endDate || globalEndDate;
+        if (!startCheck || !endCheck || startCheck > endCheck) {
+            setDateRangeError(
+                isAr
+                    ? 'يرجى تحديد تاريخ بداية ونهاية صحيحين لتوليد الجدول.'
+                    : 'Please specify a valid start and end date to generate the schedule.'
+            );
+            if (overrideConfig) {
+                onChange(overrideConfig);
+            }
+            return;
+        }
+        setDateRangeError(null);
+        const next = generateExtendedRotationSchedule(base, allUsers, globalStartDate, globalEndDate);
+        onChange(next);
+        setHasPendingChanges(false);
+        setGenerationFeedback(
+            next.entries.length > 0
+                ? isAr
+                    ? `تم توليد وتحديث الجدول بنجاح لـ ${next.entries.length} موظف`
+                    : `Schedule successfully generated & updated for ${next.entries.length} staff`
+                : isAr
+                    ? 'تم تحديث إعدادات الجدول'
+                    : 'Schedule settings updated'
+        );
+        if (!keepSelectedCell) {
+            setSelectedCell(null);
+        }
+    };
+
+    const applyConfigEdit = (
+        nextConfig: ExtendedScheduleConfig,
+        options?: { structural?: boolean }
+    ) => {
+        const isStructural = options?.structural ?? false;
+        const hasExistingSchedule = nextConfig.entries.length > 0;
+        const assignedCount = nextConfig.groups.reduce((acc, g) => acc + g.staffIds.length, 0);
+
+        if (isStructural && autoSyncOnEdit && (hasExistingSchedule || assignedCount > 0)) {
+            const startCheck = nextConfig.startDate || globalStartDate;
+            const endCheck = nextConfig.endDate || globalEndDate;
+            if (startCheck && endCheck && startCheck <= endCheck && hasExistingSchedule) {
+                setDateRangeError(null);
+                const regenerated = generateExtendedRotationSchedule(
+                    nextConfig,
+                    allUsers,
+                    globalStartDate,
+                    globalEndDate
+                );
+                onChange(regenerated);
+                setHasPendingChanges(false);
+                setGenerationFeedback(
+                    regenerated.entries.length > 0
+                        ? isAr
+                            ? `تم تحديث الجدول تلقائياً لـ ${regenerated.entries.length} موظف`
+                            : `Schedule auto-updated for ${regenerated.entries.length} staff`
+                        : null
+                );
+                return;
+            }
+        }
+
+        if (isStructural && hasExistingSchedule) {
+            setHasPendingChanges(true);
+        }
+        onChange(nextConfig);
+    };
+
+    const handleUpdateGroup = (groupId: string, patch: Partial<ExtendedShiftGroup>) => {
+        const nextGroups = config.groups.map(g => (g.id === groupId ? { ...g, ...patch } : g));
+        const affectsSchedule =
+            'startTime' in patch ||
+            'endTime' in patch ||
+            'trimPreference' in patch ||
+            'defaultLocation' in patch ||
+            'groupNote' in patch ||
+            'title' in patch ||
+            'targetCount' in patch;
+        applyConfigEdit({ ...config, groups: nextGroups }, { structural: affectsSchedule });
+    };
+
+    const handleUpdateStaffMeta = (
+        groupId: string,
+        userId: string,
+        field: 'location' | 'note',
+        value: string
+    ) => {
+        const nextGroups = config.groups.map(g => {
+            if (g.id !== groupId) return g;
+            const currentMeta = g.staffMeta?.[userId] || {};
+            return {
+                ...g,
+                staffMeta: {
+                    ...(g.staffMeta || {}),
+                    [userId]: {
+                        ...currentMeta,
+                        [field]: value,
+                    },
+                },
+            };
+        });
+
+        // Immediately mirror update into generated entries so supervisor doesn't have to regenerate to keep edits
+        const nextEntries = config.entries.map(entry => {
+            if (entry.userId !== userId) return entry;
+            const updatedEntry = {
+                ...entry,
+                ...(field === 'location' ? { defaultLocation: value } : { note: value }),
+            };
+            const nextDays: Record<string, ExtendedDayAssignment> = {};
+            Object.entries(entry.days || {}).forEach(([dStr, assign]) => {
+                if (assign.status === 'off') {
+                    nextDays[dStr] = assign;
+                } else {
+                    const updated: ExtendedDayAssignment = { ...assign };
+                    if (field === 'location') {
+                        if (value.trim()) updated.location = value.trim();
+                        else delete updated.location;
+                    } else {
+                        const nextNote = value.trim() || (assign.status === 'work_8' ? (isAr ? `يوم مخفض (${assign.hours}س)` : `Reduced Day (${assign.hours}h)`) : '');
+                        if (nextNote) updated.note = nextNote;
+                        else delete updated.note;
+                    }
+                    nextDays[dStr] = updated;
+                }
+            });
+            return { ...updatedEntry, days: nextDays };
+        });
+
+        onChange({ ...config, groups: nextGroups, entries: nextEntries });
+    };
+
+    const handleAddStaffToGroup = (groupId: string, userId: string) => {
+        if (!userId) return;
+        const generalSection = generalAssignedMap?.get(userId);
+        if (generalSection) {
+            const u = allUsers.find(x => x.id === userId);
+            setBlockedGeneralAlert({
+                userId,
+                userName: u?.name || userId,
+                sectionTitle: generalSection,
+                targetGroupId: groupId,
+            });
+            return;
+        }
+        setBlockedGeneralAlert(null);
+
+        let preservedMeta: { location?: string; note?: string } | undefined;
+        config.groups.forEach(g => {
+            if (g.staffMeta?.[userId]) {
+                preservedMeta = g.staffMeta[userId];
+            }
+        });
+
+        const nextGroups = config.groups.map(g => {
+            const cleaned = g.staffIds.filter(id => id !== userId);
+            const nextMeta = { ...(g.staffMeta || {}) };
+            if (g.id === groupId) {
+                if (preservedMeta) nextMeta[userId] = preservedMeta;
+                return { ...g, staffIds: [...cleaned, userId], staffMeta: nextMeta };
+            }
+            delete nextMeta[userId];
+            return { ...g, staffIds: cleaned, staffMeta: nextMeta };
+        });
+        applyConfigEdit({ ...config, enabled: true, groups: nextGroups }, { structural: true });
+    };
+
+    const handleGroupDragOver = (e: React.DragEvent, groupId: string) => {
+        if (!isEditing) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (dragOverGroupId !== groupId) {
+            setDragOverGroupId(groupId);
+        }
+    };
+
+    const handleGroupDragLeave = (e: React.DragEvent, groupId: string) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            if (dragOverGroupId === groupId) {
+                setDragOverGroupId(null);
+            }
+        }
+    };
+
+    const handleGroupDrop = (e: React.DragEvent, targetGroupId: string) => {
+        if (!isEditing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDragOverGroupId(null);
+
+        let droppedUserId = '';
+
+        // 1. From StaffSidebar (application/react-dnd-staff)
+        const rawStaff = e.dataTransfer.getData('application/react-dnd-staff');
+        if (rawStaff) {
+            try {
+                const parsed = JSON.parse(rawStaff);
+                if (parsed?.id) {
+                    droppedUserId = parsed.id;
+                } else if (parsed?.name) {
+                    const found = allUsers.find(
+                        u => (u.name || '').trim().toLowerCase() === String(parsed.name).trim().toLowerCase()
+                    );
+                    if (found) droppedUserId = found.id;
+                }
+            } catch {}
+        }
+
+        // 2. Plain text fallback
+        if (!droppedUserId) {
+            const plain = e.dataTransfer.getData('text/plain');
+            if (plain) {
+                const found = allUsers.find(
+                    u => (u.name || '').trim().toLowerCase() === plain.trim().toLowerCase()
+                );
+                if (found) droppedUserId = found.id;
+            }
+        }
+
+        if (droppedUserId) {
+            handleAddStaffToGroup(targetGroupId, droppedUserId);
+        }
+    };
+
+    const handleRemoveStaffFromGroup = (groupId: string, userId: string) => {
+        const nextGroups = config.groups.map(g => {
+            if (g.id !== groupId) return g;
+            const nextMeta = { ...(g.staffMeta || {}) };
+            delete nextMeta[userId];
+            return {
+                ...g,
+                staffIds: g.staffIds.filter(id => id !== userId),
+                staffMeta: nextMeta,
+            };
+        });
+        const nextEntries = config.entries.filter(e => e.userId !== userId);
+        applyConfigEdit(
+            { ...config, groups: nextGroups, entries: nextEntries },
+            { structural: true }
+        );
+    };
+
+    const handleAddGroup = () => {
+        const idx = config.groups.length;
+        const newGrp: ExtendedShiftGroup = {
+            id: `ext_${Date.now()}`,
+            title: isAr ? `فترة جديدة ${idx + 1}` : `New Shift Group ${idx + 1}`,
+            startTime: '09:00',
+            endTime: '19:00',
+            targetCount: 2,
+            colorClass: COLOR_KEYS[idx % COLOR_KEYS.length],
+            trimPreference: 'inherit',
+            defaultLocation: '',
+            groupNote: '',
+            staffMeta: {},
+            staffIds: [],
+        };
+        onChange({ ...config, enabled: true, groups: [...config.groups, newGrp] });
+    };
+
+    const handleRemoveGroup = (groupId: string) => {
+        if (config.groups.length <= 1) return;
+        applyConfigEdit(
+            {
+                ...config,
+                groups: config.groups.filter(g => g.id !== groupId),
+            },
+            { structural: true }
+        );
+    };
+
+    const handleResetPreset = () => {
+        const currentPool = config.groups.flatMap(g => g.staffIds);
+        const allMeta: Record<string, { location?: string; note?: string }> = {};
+        config.groups.forEach(g => {
+            Object.entries(g.staffMeta || {}).forEach(([uid, m]) => {
+                allMeta[uid] = m;
+            });
+        });
+
+        let cursor = 0;
+        const presetGroups = DEFAULT_EXTENDED_GROUPS.map(g => {
+            const slice = currentPool.slice(cursor, cursor + g.targetCount);
+            cursor += slice.length;
+            const sliceMeta: Record<string, { location?: string; note?: string }> = {};
+            slice.forEach(uid => {
+                if (allMeta[uid]) sliceMeta[uid] = allMeta[uid];
+            });
+            return { ...g, staffIds: slice, staffMeta: sliceMeta };
+        });
+        const nextCfg: ExtendedScheduleConfig = {
+            ...config,
+            enabled: true,
+            groups: presetGroups,
+        };
+        handleRegenerate(nextCfg);
+    };
+
+    const handleCellMutation = (
+        userId: string,
+        dateStr: string,
+        status: 'work_10' | 'work_8' | 'off',
+        trimModeOverride?: ExtendedTrimMode,
+        shiftGroupIdOverride?: string,
+        locationOverride?: string,
+        noteOverride?: string
+    ) => {
+        const nextEntries = config.entries.map(entry => {
+            if (entry.userId !== userId) return entry;
+            const existing = entry.days[dateStr];
+            const grpId = shiftGroupIdOverride || existing?.shiftGroupId || entry.initialGroupId;
+            const grp = config.groups.find(g => g.id === grpId) || config.groups[0];
+            if (!grp) return entry;
+
+            const resolvedLocation =
+                locationOverride !== undefined
+                    ? locationOverride
+                    : existing?.location ?? entry.defaultLocation ?? grp.defaultLocation;
+
+            const resolvedNote =
+                noteOverride !== undefined ? noteOverride : existing?.note;
+
+            let nextDay: ExtendedDayAssignment;
+            if (status === 'off') {
+                nextDay = {
+                    shiftGroupId: grp.id,
+                    shiftTitle: grp.title,
+                    startTime: '',
+                    endTime: '',
+                    hours: 0,
+                    status: 'off',
+                    note: noteOverride !== undefined ? noteOverride : (isAr ? 'أوف أسبوعي' : 'Weekly OFF'),
+                };
+            } else if (status === 'work_8') {
+                const effTrim: ExtendedTrimMode =
+                    trimModeOverride ||
+                    (grp.trimPreference && grp.trimPreference !== 'inherit'
+                        ? grp.trimPreference
+                        : config.trimPreference);
+                const trimmed = trimShiftToShortDay(grp.startTime, grp.endTime, effTrim);
+                const cleanLoc = resolvedLocation?.trim();
+                nextDay = {
+                    shiftGroupId: grp.id,
+                    shiftTitle: grp.title,
+                    startTime: trimmed.startTime,
+                    endTime: trimmed.endTime,
+                    hours: trimmed.hours,
+                    status: 'work_8',
+                    trimMode: effTrim,
+                    ...(cleanLoc ? { location: cleanLoc } : {}),
+                    note: resolvedNote?.trim() || (isAr ? `يوم مخفض (${trimmed.hours}س)` : `Reduced Day (${trimmed.hours}h)`),
+                };
+            } else {
+                const fullHours = computeShiftDurationHours(grp.startTime, grp.endTime);
+                const cleanLoc = resolvedLocation?.trim();
+                const cleanNote = resolvedNote?.trim() || entry.note;
+                nextDay = {
+                    shiftGroupId: grp.id,
+                    shiftTitle: grp.title,
+                    startTime: grp.startTime,
+                    endTime: grp.endTime,
+                    hours: fullHours,
+                    status: 'work_10',
+                    ...(cleanLoc ? { location: cleanLoc } : {}),
+                    ...(cleanNote ? { note: cleanNote } : {}),
+                };
+            }
+
+            return {
+                ...entry,
+                days: {
+                    ...entry.days,
+                    [dateStr]: nextDay,
+                },
+            };
+        });
+
+        onChange({ ...config, enabled: true, entries: nextEntries });
+    };
+
+    const filteredEntries = useMemo(() => {
+        const term = searchTerm.trim().toLowerCase();
+        if (!term) return config.entries;
+        return config.entries.filter(
+            e =>
+                e.name.toLowerCase().includes(term) ||
+                (e.defaultLocation || '').toLowerCase().includes(term) ||
+                (e.note || '').toLowerCase().includes(term)
+        );
+    }, [config.entries, searchTerm]);
+
+    // Calculate daily group coverage for footer
+    const dailyStats = useMemo(() => {
+        const stats: Record<
+            string,
+            { working: number; off: number; byGroup: Record<string, number> }
+        > = {};
+        allDates.forEach(d => {
+            const byGroup: Record<string, number> = {};
+            config.groups.forEach(g => (byGroup[g.id] = 0));
+            let working = 0;
+            let off = 0;
+            config.entries.forEach(e => {
+                const assign = e.days[d];
+                if (!assign) return;
+                if (assign.status === 'off') {
+                    off++;
+                } else {
+                    working++;
+                    byGroup[assign.shiftGroupId] = (byGroup[assign.shiftGroupId] || 0) + 1;
+                }
+            });
+            stats[d] = { working, off, byGroup };
+        });
+        return stats;
+    }, [allDates, config.entries, config.groups]);
+
+    const getGroupColor = (groupId: string) => {
+        const grp = config.groups.find(g => g.id === groupId);
+        return GROUP_COLOR_MAP[grp?.colorClass || 'sky'] || GROUP_COLOR_MAP.sky;
+    };
+
+    const selectedEntry = selectedCell
+        ? config.entries.find(e => e.userId === selectedCell.userId)
+        : undefined;
+    const selectedDayAssign =
+        selectedEntry && selectedCell ? selectedEntry.days[selectedCell.dateStr] : undefined;
+
+    return (
+        <div className="space-y-6" dir={dir}>
+            {/* Shared Datalist for Location / Modality Suggestions */}
+            <datalist id="extended-locations-list">
+                {locationSuggestions.map(loc => (
+                    <option key={loc} value={loc} />
+                ))}
+            </datalist>
+
+            {/* Print Header when viewing or printing */}
+            <div className="hidden print:block">
+                <PrintHeader
+                    title={localizeExtendedText(config.title, isAr) || (isAr ? 'جدول الورديات الممتدة' : 'Extended Shifts Schedule')}
+                    subtitle={
+                        isAr
+                            ? `الفترة من ${effectiveStart} إلى ${effectiveEnd} — جدول الجمعة منفصل`
+                            : `Period: ${effectiveStart} to ${effectiveEnd} — Friday roster managed separately`
+                    }
+                    month={publishMonth}
+                />
+            </div>
+
+            {/* EDITOR CONTROLS (Hidden on Print & Read-Only Mode) */}
+            {isEditing && (
+                <div className="space-y-5 print:hidden">
+                    {/* Top Enable & Rules Card */}
+                    <div className="bg-gradient-to-br from-slate-50 to-indigo-50/40 border border-slate-200 rounded-2xl p-4 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                                    <i className="fas fa-sync-alt"></i>
+                                </div>
+                                <div>
+                                    <h3 className="text-sm font-black text-slate-800">
+                                        {isAr
+                                            ? 'جدول الورديات الممتدة (10 ساعات / 48 ساعة أسبوعياً)'
+                                            : 'Extended Shifts Schedule (10h / 48h Weekly)'}
+                                    </h3>
+                                    <p className="text-[11px] font-semibold text-slate-500">
+                                        {isAr
+                                            ? 'يعمل بالتوازي مع الجدول العام (4 أيام × 10س + 1 يوم × 8س + 1 أوف دوّار من السبت للخميس، مع أماكن العمل والملاحظات)'
+                                            : 'Runs alongside General Duty (4×10h + 1×8h + 1 Rotating OFF Sat–Thu, with assigned unit & notes)'}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <label className="flex items-center gap-2 bg-white border border-slate-200 px-3 py-2 rounded-xl cursor-pointer select-none shadow-2xs">
+                                    <input
+                                        type="checkbox"
+                                        checked={config.enabled}
+                                        onChange={e => onChange({ ...config, enabled: e.target.checked })}
+                                        className="w-4 h-4 text-indigo-600 rounded"
+                                    />
+                                    <span className="text-xs font-black text-slate-700">
+                                        {isAr ? 'تفعيل هذا الجدول عند النشر' : 'Enable on Publish'}
+                                    </span>
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={handleResetPreset}
+                                    className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5"
+                                    title={isAr ? 'إعادة ضبط القالب الافتراضي (4 صباح / 6 مساء / 2 فجر)' : 'Reset to default preset (4 Morning / 6 Evening / 2 Dawn)'}
+                                >
+                                    <i className="fas fa-magic text-indigo-500"></i>
+                                    {isAr ? 'قالب 4 / 6 / 2' : '4 / 6 / 2 Preset'}
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Rule Controls */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200/70">
+                            <div>
+                                <label className="block text-[11px] font-black text-slate-500 mb-1">
+                                    {isAr ? 'عنوان الجدول' : 'Schedule Title'}
+                                </label>
+                                <input
+                                    type="text"
+                                    value={localizeExtendedText(config.title, isAr)}
+                                    onChange={e => onChange({ ...config, title: e.target.value })}
+                                    placeholder={isAr ? 'جدول الورديات الممتدة' : 'Extended Shifts Schedule'}
+                                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-[11px] font-black text-slate-500 mb-1">
+                                    {isAr ? 'تقليص الساعتين (يوم الـ 8 ساعات)' : '2-Hour Trim (8h Short Day)'}
+                                </label>
+                                <select
+                                    value={config.trimPreference}
+                                    onChange={e =>
+                                        applyConfigEdit(
+                                            {
+                                                ...config,
+                                                trimPreference: e.target.value as ExtendedTrimMode,
+                                            },
+                                            { structural: true }
+                                        )
+                                    }
+                                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200"
+                                >
+                                    <option value="trim_end">
+                                        {isAr ? 'تقليص من نهاية الشفت (مثال: 9ص-5م / 5م-1ص)' : 'Trim Shift End (e.g. 9a-5p / 5p-1a)'}
+                                    </option>
+                                    <option value="trim_start">
+                                        {isAr ? 'تقليص من بداية الشفت (مثال: 11ص-7م / 7م-3ص)' : 'Trim Shift Start (e.g. 11a-7p / 7p-3a)'}
+                                    </option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-[11px] font-black text-slate-500 mb-1">
+                                    {isAr ? 'نظام المجموعات خلال الشهر' : 'Monthly Group Pattern'}
+                                </label>
+                                <select
+                                    value={config.rotateGroupsWeekly ? 'rotate' : 'fixed'}
+                                    onChange={e =>
+                                        applyConfigEdit(
+                                            {
+                                                ...config,
+                                                rotateGroupsWeekly: e.target.value === 'rotate',
+                                            },
+                                            { structural: true }
+                                        )
+                                    }
+                                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-black text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200"
+                                >
+                                    <option value="fixed">
+                                        {isAr ? 'ثابت في نفس الدوام طوال الشهر (افتراضي)' : 'Fixed Shift All Month (Default)'}
+                                    </option>
+                                    <option value="rotate">
+                                        {isAr ? 'تدوير المجموعات أسبوعياً (خيار احتياطي)' : 'Rotate Shift Groups Weekly (Backup)'}
+                                    </option>
+                                </select>
+                            </div>
+
+                            <div className="flex flex-col justify-end gap-1.5">
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={config.autoRotateOffDay}
+                                        onChange={e =>
+                                            applyConfigEdit(
+                                                { ...config, autoRotateOffDay: e.target.checked },
+                                                { structural: true }
+                                            )
+                                        }
+                                        className="w-3.5 h-3.5 text-indigo-600 rounded"
+                                    />
+                                    {isAr ? 'روتيشن أوتوماتيكي ليوم الأوف' : 'Auto-rotate weekly OFF day'}
+                                </label>
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={config.autoRotateShortDay}
+                                        onChange={e =>
+                                            applyConfigEdit(
+                                                { ...config, autoRotateShortDay: e.target.checked },
+                                                { structural: true }
+                                            )
+                                        }
+                                        className="w-3.5 h-3.5 text-indigo-600 rounded"
+                                    />
+                                    {isAr ? 'تدوير يوم الـ 8 ساعات تلقائياً' : 'Auto-rotate 8h short day'}
+                                </label>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/70">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="text-[11px] font-black text-slate-500">
+                                    {isAr ? 'نطاق التوليد:' : 'Date Range:'}
+                                </span>
+                                <input
+                                    type="date"
+                                    value={effectiveStart}
+                                    onChange={e => {
+                                        const newStart = e.target.value;
+                                        let nextEnd = effectiveEnd;
+                                        if (newStart && (!nextEnd || newStart > nextEnd)) {
+                                            const [yStr, mStr] = newStart.split('-');
+                                            const lastDay = new Date(parseInt(yStr, 10), parseInt(mStr, 10), 0).getDate();
+                                            nextEnd = `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
+                                        }
+                                        setDateRangeError(null);
+                                        applyConfigEdit(
+                                            { ...config, startDate: newStart, endDate: nextEnd },
+                                            { structural: true }
+                                        );
+                                    }}
+                                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700"
+                                />
+                                <span className="text-slate-400">{isAr ? '←' : '→'}</span>
+                                <input
+                                    type="date"
+                                    value={effectiveEnd}
+                                    onChange={e => {
+                                        const newEnd = e.target.value;
+                                        if (effectiveStart && newEnd && effectiveStart > newEnd) {
+                                            setDateRangeError(
+                                                isAr
+                                                    ? 'تاريخ النهاية يجب أن يكون مساوياً أو بعد تاريخ البداية.'
+                                                    : 'End date must be on or after the start date.'
+                                            );
+                                        } else {
+                                            setDateRangeError(null);
+                                        }
+                                        applyConfigEdit(
+                                            { ...config, startDate: effectiveStart, endDate: newEnd },
+                                            { structural: true }
+                                        );
+                                    }}
+                                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700"
+                                />
+                                {(effectiveStart !== globalStartDate || effectiveEnd !== globalEndDate) &&
+                                    globalStartDate &&
+                                    globalEndDate && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setDateRangeError(null);
+                                                const syncedCfg: ExtendedScheduleConfig = {
+                                                    ...config,
+                                                    startDate: globalStartDate,
+                                                    endDate: globalEndDate,
+                                                };
+                                                if (totalAssignedStaff > 0) {
+                                                    handleRegenerate(syncedCfg);
+                                                } else {
+                                                    onChange(syncedCfg);
+                                                }
+                                            }}
+                                            className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg text-[11px] font-black"
+                                            title={
+                                                isAr
+                                                    ? `توحيد النطاق مع تاريخ الشهر المحدد بالأعلى (${globalStartDate} إلى ${globalEndDate})`
+                                                    : `Sync range with header dates (${globalStartDate} to ${globalEndDate})`
+                                            }
+                                        >
+                                            <i className="fas fa-calendar-check me-1"></i>
+                                            {isAr ? 'توحيد مع تاريخ الشهر' : 'Sync Month Dates'}
+                                        </button>
+                                    )}
+                                <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-black text-slate-600 tabular-nums">
+                                    {isAr
+                                        ? `المعيّنون: ${totalAssignedStaff} / ${totalTargetStaff} موظف`
+                                        : `Assigned: ${totalAssignedStaff} / ${totalTargetStaff} staff`}
+                                </span>
+                                <label
+                                    className="flex items-center gap-1.5 bg-white border border-slate-200 px-2.5 py-1 rounded-lg cursor-pointer select-none"
+                                    title={
+                                        isAr
+                                            ? 'عند تفعيله يتم تحديث الجدول تلقائياً بمجرد إضافة أو تعديل الأسماء أو الأوقات'
+                                            : 'Automatically regenerate schedule when staff or shift rules change'
+                                    }
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={autoSyncOnEdit}
+                                        onChange={e => setAutoSyncOnEdit(e.target.checked)}
+                                        className="w-3.5 h-3.5 text-indigo-600 rounded"
+                                    />
+                                    <span className="text-[11px] font-bold text-slate-700">
+                                        {isAr ? 'تحديث تلقائي مع كل تعديل' : 'Auto-sync on edit'}
+                                    </span>
+                                </label>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={handleAddGroup}
+                                    className="bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5"
+                                >
+                                    <i className="fas fa-plus"></i>
+                                    {isAr ? 'إضافة فترة' : 'Add Shift Group'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => handleRegenerate()}
+                                    disabled={totalAssignedStaff === 0}
+                                    className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 shadow-sm transition-all"
+                                >
+                                    <i className="fas fa-sync-alt"></i>
+                                    {config.entries.length > 0
+                                        ? isAr ? 'إعادة توليد الجدول' : 'Regenerate Schedule'
+                                        : isAr ? 'توليد الجدول الأوتوماتيكي' : 'Generate Schedule'}
+                                </button>
+                            </div>
+                        </div>
+
+                        {(dateRangeError || generationFeedback) && (
+                            <div
+                                className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 ${
+                                    dateRangeError
+                                        ? 'bg-rose-50 border border-rose-200 text-rose-700'
+                                        : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                                }`}
+                            >
+                                <span className="flex items-center gap-2">
+                                    <i
+                                        className={`fas ${
+                                            dateRangeError ? 'fa-exclamation-triangle' : 'fa-check-circle'
+                                        }`}
+                                    ></i>
+                                    {dateRangeError || generationFeedback}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setDateRangeError(null);
+                                        setGenerationFeedback(null);
+                                    }}
+                                    className="text-xs opacity-60 hover:opacity-100"
+                                >
+                                    <i className="fas fa-times"></i>
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Blocked General Schedule Conflict Alert */}
+                    {blockedGeneralAlert && (
+                        <div className="bg-rose-50 border border-rose-300 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-xs font-black text-rose-900">
+                                <i className="fas fa-ban text-rose-600"></i>
+                                <span>
+                                    {isAr
+                                        ? `لا يمكن إضافة «${blockedGeneralAlert.userName}» هنا لأنه مضاف حالياً في الجدول العام (${blockedGeneralAlert.sectionTitle}).`
+                                        : `Cannot add "${blockedGeneralAlert.userName}" here because they are currently assigned in General Duty (${blockedGeneralAlert.sectionTitle}).`}
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                {onMoveFromGeneralToExtended && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            onMoveFromGeneralToExtended(
+                                                blockedGeneralAlert.userId,
+                                                blockedGeneralAlert.targetGroupId
+                                            );
+                                            setBlockedGeneralAlert(null);
+                                        }}
+                                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5"
+                                    >
+                                        <i className="fas fa-exchange-alt"></i>
+                                        {isAr ? 'نقل من الجدول العام إلى هذه الفترة' : 'Move from General Duty'}
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setBlockedGeneralAlert(null)}
+                                    className="text-rose-500 hover:text-rose-700 text-xs font-bold px-2"
+                                >
+                                    {isAr ? 'إغلاق' : 'Close'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Groups Configuration Cards */}
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                        {config.groups.map(grp => {
+                            const theme = GROUP_COLOR_MAP[grp.colorClass || 'sky'] || GROUP_COLOR_MAP.sky;
+                            const duration = computeShiftDurationHours(grp.startTime, grp.endTime);
+                            const q = (staffSearch[grp.id] || '').trim().toLowerCase();
+                            const availableUsers = allUsers.filter(u => {
+                                const assignedGrp = assignedElsewhere.get(u.id);
+                                if (assignedGrp) return false;
+                                if (generalAssignedMap?.has(u.id)) return false;
+                                if (!q) return true;
+                                return (u.name || '').toLowerCase().includes(q);
+                            });
+
+                            const isDropTarget = dragOverGroupId === grp.id;
+
+                            return (
+                                <div
+                                    key={grp.id}
+                                    onDragOver={e => handleGroupDragOver(e, grp.id)}
+                                    onDragLeave={e => handleGroupDragLeave(e, grp.id)}
+                                    onDrop={e => handleGroupDrop(e, grp.id)}
+                                    className={`bg-white border rounded-2xl overflow-hidden shadow-2xs transition-all ${theme.border} ${
+                                        isDropTarget ? 'ring-2 ring-indigo-500 bg-indigo-50/40 scale-[1.01] shadow-md' : ''
+                                    }`}
+                                >
+                                    <div className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${theme.headerBg}`}>
+                                        <input
+                                            type="text"
+                                            value={grp.title}
+                                            onChange={e => handleUpdateGroup(grp.id, { title: e.target.value })}
+                                            className="bg-white/70 border border-black/10 rounded-lg px-2 py-1 text-xs font-black flex-1 outline-none"
+                                        />
+                                        <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0 tabular-nums ${theme.badge}`}>
+                                            {grp.staffIds.length} / {grp.targetCount}
+                                        </span>
+                                        {config.groups.length > 1 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRemoveGroup(grp.id)}
+                                                className="text-rose-500 hover:text-rose-700 p-1"
+                                                title={isAr ? 'حذف الفترة' : 'Remove Shift Group'}
+                                            >
+                                                <i className="fas fa-times text-xs"></i>
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div className="p-3.5 space-y-3">
+                                        <div className="grid grid-cols-3 gap-2">
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                                                    {isAr ? 'من' : 'From'}
+                                                </label>
+                                                <input
+                                                    type="time"
+                                                    value={grp.startTime}
+                                                    onChange={e => handleUpdateGroup(grp.id, { startTime: e.target.value })}
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold tabular-nums"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                                                    {isAr ? 'إلى' : 'To'}
+                                                </label>
+                                                <input
+                                                    type="time"
+                                                    value={grp.endTime}
+                                                    onChange={e => handleUpdateGroup(grp.id, { endTime: e.target.value })}
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold tabular-nums"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5 tabular-nums">
+                                                    {isAr ? `العدد (${duration}س)` : `Target (${duration}h)`}
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    max={50}
+                                                    value={grp.targetCount}
+                                                    onChange={e =>
+                                                        handleUpdateGroup(grp.id, {
+                                                            targetCount: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                                        })
+                                                    }
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-black text-center tabular-nums"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        {/* Group Default Location, Group Note & Trim Preference */}
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                                                    {isAr ? 'مكان العمل الافتراضي' : 'Default Unit / Location'}
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    list="extended-locations-list"
+                                                    value={grp.defaultLocation || ''}
+                                                    onChange={e =>
+                                                        handleUpdateGroup(grp.id, { defaultLocation: e.target.value })
+                                                    }
+                                                    placeholder={isAr ? 'مثل: CT Scan / Portable' : 'e.g. CT Scan / Portable'}
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700 outline-none focus:border-indigo-400"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                                                    {isAr ? 'تقليص الساعتين' : '2h Trim Rule'}
+                                                </label>
+                                                <select
+                                                    value={grp.trimPreference || 'inherit'}
+                                                    onChange={e =>
+                                                        handleUpdateGroup(grp.id, {
+                                                            trimPreference: e.target.value as any,
+                                                        })
+                                                    }
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700"
+                                                >
+                                                    <option value="inherit">{isAr ? 'اتباع الإعداد العام' : 'Follow Global Rule'}</option>
+                                                    <option value="trim_end">{isAr ? 'من نهاية الشفت' : 'Trim End'}</option>
+                                                    <option value="trim_start">{isAr ? 'من بداية الشفت' : 'Trim Start'}</option>
+                                                </select>
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                                                {isAr ? 'ملاحظة عامة للفترة (اختياري)' : 'Group Note (Optional)'}
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={grp.groupNote || ''}
+                                                onChange={e => handleUpdateGroup(grp.id, { groupNote: e.target.value })}
+                                                placeholder={isAr ? 'مثال: تغطية قسم الطوارئ / البورتابل' : 'e.g. ER & Portable coverage'}
+                                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-indigo-400"
+                                            />
+                                        </div>
+
+                                        {/* Assigned Staff List with Per-Employee Location & Note + Drag-and-Drop */}
+                                        <div className="space-y-1.5">
+                                            <div className="text-[10px] font-black text-slate-500 flex items-center justify-between">
+                                                <span>
+                                                    {isAr
+                                                        ? 'موظفو الفترة (اسحب من القائمة الجانبية أو أضف):'
+                                                        : 'Group Staff (drag from sidebar or add):'}
+                                                </span>
+                                                {dragOverGroupId === grp.id && (
+                                                    <span className="text-indigo-600 animate-pulse">
+                                                        {isAr ? 'أفلت هنا للإضافة' : 'Drop to add'}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div
+                                                className={`space-y-1.5 min-h-[56px] p-2 rounded-xl border-2 border-dashed transition-colors max-h-[260px] overflow-y-auto ${
+                                                    dragOverGroupId === grp.id
+                                                        ? 'bg-indigo-50/70 border-indigo-400'
+                                                        : 'bg-slate-50 border-slate-200/80'
+                                                }`}
+                                            >
+                                                {grp.staffIds.length === 0 && (
+                                                    <div className="text-[11px] text-slate-400 py-2 text-center flex items-center justify-center gap-1.5">
+                                                        <i className="fas fa-hand-point-right text-indigo-400"></i>
+                                                        <span>
+                                                            {isAr
+                                                                ? 'اسحب الموظف من العمود الجانبي وأفلته هنا'
+                                                                : 'Drag staff from the sidebar and drop here'}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                {grp.staffIds.map(uid => {
+                                                    const u = allUsers.find(x => x.id === uid);
+                                                    const label = u?.name || uid;
+                                                    const meta = grp.staffMeta?.[uid] || {};
+                                                    return (
+                                                        <div
+                                                            key={uid}
+                                                            draggable={isEditing}
+                                                            onDragStart={e => {
+                                                                e.stopPropagation();
+                                                                e.dataTransfer.setData(
+                                                                    'application/react-dnd-staff',
+                                                                    JSON.stringify({ id: uid, name: label, gender: u?.gender })
+                                                                );
+                                                                e.dataTransfer.setData('text/plain', label);
+                                                                e.dataTransfer.effectAllowed = 'copyMove';
+                                                            }}
+                                                            className="bg-white border border-slate-200 px-2 py-1.5 rounded-lg shadow-2xs space-y-1.5 cursor-grab active:cursor-grabbing hover:border-indigo-300"
+                                                        >
+                                                            <div className="flex items-center justify-between gap-1.5">
+                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                    <i className="fas fa-grip-vertical text-slate-300 text-[10px] shrink-0"></i>
+                                                                    {onOpenStaffHistory && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => onOpenStaffHistory(u || label)}
+                                                                            className="text-indigo-500 hover:text-indigo-700 shrink-0"
+                                                                            title={isAr ? 'سجل الروتيشن' : 'Rotation History'}
+                                                                        >
+                                                                            <i className="fas fa-history text-[10px]"></i>
+                                                                        </button>
+                                                                    )}
+                                                                    <span className="text-[11px] font-black text-slate-800 truncate">
+                                                                        {label}
+                                                                    </span>
+                                                                </div>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleRemoveStaffFromGroup(grp.id, uid)}
+                                                                    className="text-rose-400 hover:text-rose-600 shrink-0"
+                                                                    title={isAr ? 'إزالة الموظف' : 'Remove Staff'}
+                                                                >
+                                                                    <i className="fas fa-times text-[10px]"></i>
+                                                                </button>
+                                                            </div>
+                                                            <div className="grid grid-cols-2 gap-1.5">
+                                                                <input
+                                                                    type="text"
+                                                                    list="extended-locations-list"
+                                                                    value={meta.location || ''}
+                                                                    onChange={e =>
+                                                                        handleUpdateStaffMeta(
+                                                                            grp.id,
+                                                                            uid,
+                                                                            'location',
+                                                                            e.target.value
+                                                                        )
+                                                                    }
+                                                                    placeholder={grp.defaultLocation || (isAr ? 'مكان العمل (CT / Portable)' : 'Unit (CT / Portable)')}
+                                                                    className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1 text-[10px] font-bold text-indigo-800 outline-none focus:border-indigo-400"
+                                                                />
+                                                                <input
+                                                                    type="text"
+                                                                    value={meta.note || ''}
+                                                                    onChange={e =>
+                                                                        handleUpdateStaffMeta(
+                                                                            grp.id,
+                                                                            uid,
+                                                                            'note',
+                                                                            e.target.value
+                                                                        )
+                                                                    }
+                                                                    placeholder={isAr ? 'ملاحظة...' : 'Note...'}
+                                                                    className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1 text-[10px] text-slate-700 outline-none focus:border-indigo-400"
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+
+                                        {/* Quick Add Staff Selector */}
+                                        <div className="flex gap-1.5">
+                                            <input
+                                                type="text"
+                                                value={staffSearch[grp.id] || ''}
+                                                onChange={e =>
+                                                    setStaffSearch(prev => ({ ...prev, [grp.id]: e.target.value }))
+                                                }
+                                                placeholder={isAr ? 'بحث لإضافة موظف...' : 'Search staff...'}
+                                                className="w-28 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] outline-none"
+                                            />
+                                            <select
+                                                value=""
+                                                onChange={e => handleAddStaffToGroup(grp.id, e.target.value)}
+                                                className="flex-1 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-indigo-900 outline-none"
+                                            >
+                                                <option value="">
+                                                    {isAr
+                                                        ? `+ إضافة موظف لهذه الفترة (${availableUsers.length})`
+                                                        : `+ Add staff to group (${availableUsers.length})`}
+                                                </option>
+                                                {availableUsers.map(u => (
+                                                    <option key={u.id} value={u.id}>
+                                                        {u.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
+            {/* INLINE CELL EDITOR POPOVER */}
+            {isEditing && selectedCell && selectedEntry && (
+                <div className="bg-amber-50/90 border border-amber-300 rounded-2xl p-3.5 space-y-2.5 print:hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-black text-amber-950">
+                            {isAr ? 'تعديل يوم' : 'Edit Date'}{' '}
+                            <span className="font-mono mx-1 tabular-nums">{selectedCell.dateStr}</span>{' '}
+                            {isAr ? 'للموظف:' : 'for:'}{' '}
+                            <span className="text-indigo-700">{selectedEntry.name}</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setSelectedCell(null)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white border border-slate-300 text-slate-600"
+                        >
+                            {isAr ? 'إغلاق' : 'Close'}
+                        </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                            type="button"
+                            onClick={() => handleCellMutation(selectedCell.userId, selectedCell.dateStr, 'work_10')}
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-indigo-600 text-white hover:bg-indigo-700"
+                        >
+                            {isAr ? 'دوام كامل (10س)' : 'Full Shift (10h)'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() =>
+                                handleCellMutation(selectedCell.userId, selectedCell.dateStr, 'work_8', 'trim_end')
+                            }
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-cyan-600 text-white hover:bg-cyan-700"
+                        >
+                            {isAr ? 'يوم 8س (تقليص النهاية)' : '8h Day (Trim End)'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() =>
+                                handleCellMutation(selectedCell.userId, selectedCell.dateStr, 'work_8', 'trim_start')
+                            }
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-teal-600 text-white hover:bg-teal-700"
+                        >
+                            {isAr ? 'يوم 8س (تقليص البداية)' : '8h Day (Trim Start)'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleCellMutation(selectedCell.userId, selectedCell.dateStr, 'off')}
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-rose-600 text-white hover:bg-rose-700"
+                        >
+                            {isAr ? 'يوم أوف (OFF)' : 'Day OFF'}
+                        </button>
+                        <select
+                            value={selectedDayAssign?.shiftGroupId || selectedEntry.initialGroupId}
+                            onChange={e =>
+                                handleCellMutation(
+                                    selectedCell.userId,
+                                    selectedCell.dateStr,
+                                    selectedDayAssign?.status === 'off' ? 'work_10' : (selectedDayAssign?.status || 'work_10'),
+                                    selectedDayAssign?.trimMode,
+                                    e.target.value
+                                )
+                            }
+                            className="px-2 py-1.5 rounded-lg text-[11px] font-bold bg-white border border-amber-300 text-slate-800"
+                        >
+                            {config.groups.map(g => (
+                                <option key={g.id} value={g.id}>
+                                    {isAr ? 'تبديل الفترة:' : 'Switch Shift:'} {localizeExtendedText(g.title, isAr)}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-amber-200/80">
+                        <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-black text-amber-900 shrink-0">
+                                {isAr ? 'مكان اليوم:' : 'Day Unit:'}
+                            </span>
+                            <input
+                                type="text"
+                                list="extended-locations-list"
+                                value={selectedDayAssign?.location || ''}
+                                onChange={e =>
+                                    handleCellMutation(
+                                        selectedCell.userId,
+                                        selectedCell.dateStr,
+                                        selectedDayAssign?.status === 'off' ? 'work_10' : (selectedDayAssign?.status || 'work_10'),
+                                        selectedDayAssign?.trimMode,
+                                        undefined,
+                                        e.target.value
+                                    )
+                                }
+                                placeholder={isAr ? 'مثل: Portable / CT Scan' : 'e.g. Portable / CT Scan'}
+                                className="flex-1 bg-white border border-amber-300 rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-800 outline-none"
+                            />
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-black text-amber-900 shrink-0">
+                                {isAr ? 'ملاحظة اليوم:' : 'Day Note:'}
+                            </span>
+                            <input
+                                type="text"
+                                value={selectedDayAssign?.note || ''}
+                                onChange={e =>
+                                    handleCellMutation(
+                                        selectedCell.userId,
+                                        selectedCell.dateStr,
+                                        selectedDayAssign?.status || 'work_10',
+                                        selectedDayAssign?.trimMode,
+                                        undefined,
+                                        undefined,
+                                        e.target.value
+                                    )
+                                }
+                                placeholder={isAr ? 'ملاحظة خاصة بهذا اليوم...' : 'Special note for this day...'}
+                                className="flex-1 bg-white border border-amber-300 rounded-lg px-2.5 py-1 text-[11px] text-slate-800 outline-none"
+                            />
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* MATRIX SCHEDULE TABLE */}
+            {isEditing && hasPendingChanges && totalAssignedStaff > 0 && (
+                <div className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 print:hidden">
+                    <div className="flex items-center gap-2 text-xs font-black text-amber-900">
+                        <i className="fas fa-exclamation-circle text-amber-600"></i>
+                        <span>
+                            {isAr
+                                ? 'تم إجراء تعديلات على الأسماء أو الإعدادات لم تُطبَّق بعد على جدول الأيام'
+                                : 'Recent staff or rule edits have not yet been applied to the schedule matrix'}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => handleRegenerate()}
+                        className="bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-2xs"
+                    >
+                        <i className="fas fa-sync-alt"></i>
+                        {isAr ? 'إعادة توليد الجدول بالتعديلات الآن' : 'Regenerate Matrix Now'}
+                    </button>
+                </div>
+            )}
+
+            {filteredEntries.length === 0 ? (
+                <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-300 text-slate-500 space-y-3">
+                    <i className="fas fa-calendar-plus text-3xl text-indigo-400"></i>
+                    <p className="font-black text-sm text-slate-700">
+                        {config.entries.length === 0
+                            ? isAr
+                                ? 'اختر الموظفين ومكان العمل في الفترات بالأعلى ثم اضغط توليد الجدول'
+                                : 'Assign staff and units in the shift groups above, then click Generate Schedule'
+                            : isAr
+                                ? 'لا توجد نتائج مطابقة للبحث'
+                                : 'No matching staff found'}
+                    </p>
+                    {isEditing && config.entries.length === 0 && totalAssignedStaff > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => handleRegenerate()}
+                            className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-xs font-black shadow-sm"
+                        >
+                            <i className="fas fa-bolt"></i>
+                            {isAr
+                                ? `توليد الجدول الآن (${totalAssignedStaff} موظف)`
+                                : `Generate Schedule Now (${totalAssignedStaff} staff)`}
+                        </button>
+                    )}
+                </div>
+            ) : (
+                <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                    {/* Legend */}
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="font-black text-slate-800">
+                                {localizeExtendedText(config.title, isAr) || (isAr ? 'جدول الورديات الممتدة' : 'Extended Shifts Schedule')}
+                            </span>
+                            {isEditing && totalAssignedStaff > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => handleRegenerate()}
+                                    className="print:hidden inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1 rounded-lg text-[11px] font-black shadow-2xs transition-all"
+                                    title={isAr ? 'إعادة حساب وتوليد الجدول بناءً على الأسماء والإعدادات الحالية' : 'Recalculate and regenerate matrix with current staff & settings'}
+                                >
+                                    <i className="fas fa-sync-alt"></i>
+                                    {isAr ? 'إعادة توليد الجدول' : 'Regenerate Schedule'}
+                                </button>
+                            )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 font-bold">
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="w-3 h-3 rounded bg-sky-100 border border-sky-300"></span>
+                                {isAr ? 'دوام 10 ساعات' : '10h Shift'}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="w-3 h-3 rounded bg-cyan-200 border border-cyan-500"></span>
+                                {isAr ? 'يوم 8 ساعات (48س/أسبوع)' : '8h Day (48h/wk)'}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="w-3 h-3 rounded bg-rose-100 border border-rose-300"></span>
+                                {isAr ? 'أوف دوّار (OFF)' : 'Rotating OFF'}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-slate-500">
+                                <span className="w-3 h-3 rounded bg-slate-200 border border-slate-300"></span>
+                                {isAr ? 'الجمعة (جدول منفصل)' : 'Friday (Separate)'}
+                            </span>
+                        </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-[10px] border-collapse">
+                            <thead>
+                                <tr className="bg-slate-900 text-white">
+                                    <th className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-slate-900 px-3 py-2 text-start font-black min-w-[130px] border-s border-slate-700`}>
+                                        {isAr ? 'الموظف' : 'Employee'}
+                                    </th>
+                                    <th className="px-2 py-2 text-center font-black min-w-[95px] border-s border-slate-700">
+                                        {isAr ? 'مكان العمل / ملاحظة' : 'Unit / Note'}
+                                    </th>
+                                    <th className="px-2 py-2 text-center font-black min-w-[70px] border-s border-slate-700">
+                                        {isAr ? 'الإجمالي' : 'Totals'}
+                                    </th>
+                                    {allDates.map(dStr => {
+                                        const dt = new Date(`${dStr}T12:00:00`);
+                                        const dow = dt.getDay();
+                                        const isFri = dow === 5;
+                                        return (
+                                            <th
+                                                key={dStr}
+                                                className={`px-1 py-1.5 text-center border-s border-slate-700 min-w-[52px] ${
+                                                    isFri ? 'bg-slate-700 text-amber-300' : ''
+                                                }`}
+                                            >
+                                                <div className="font-black leading-tight">{dayLabels[dow]}</div>
+                                                <div className="font-mono text-[9px] opacity-80 tabular-nums">
+                                                    {dStr.slice(8, 10)}/{dStr.slice(5, 7)}
+                                                </div>
+                                            </th>
+                                        );
+                                    })}
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                                {filteredEntries.map(entry => {
+                                    let totalHours = 0;
+                                    let offCount = 0;
+                                    let shortCount = 0;
+                                    let workDays = 0;
+
+                                    Object.values(entry.days).forEach(day => {
+                                        if (day.status === 'off') offCount++;
+                                        else {
+                                            workDays++;
+                                            totalHours += day.hours || 0;
+                                            if (day.status === 'work_8') shortCount++;
+                                        }
+                                    });
+
+                                    const initGrp = config.groups.find(g => g.id === entry.initialGroupId);
+                                    const initTheme = getGroupColor(entry.initialGroupId);
+                                    const displayLocation =
+                                        entry.defaultLocation || initGrp?.defaultLocation || '';
+                                    const displayNote = entry.note || initGrp?.groupNote || '';
+
+                                    return (
+                                        <tr key={entry.userId} className="hover:bg-slate-50/70">
+                                            <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-white px-2.5 py-1.5 border-s border-slate-200 font-black text-slate-800`}>
+                                                <div className="flex items-center justify-between gap-1">
+                                                    <span className="truncate max-w-[115px]" title={entry.name}>
+                                                        {entry.name}
+                                                    </span>
+                                                    {initGrp && (
+                                                        <span className={`w-2 h-2 rounded-full shrink-0 ${initTheme.badge}`}></span>
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td className="px-2 py-1 text-center border-s border-slate-200 bg-slate-50/40">
+                                                {displayLocation ? (
+                                                    <div className="font-black text-indigo-800 text-[10px] leading-tight">
+                                                        {displayLocation}
+                                                    </div>
+                                                ) : (
+                                                    <div className="text-[9px] text-slate-300">—</div>
+                                                )}
+                                                {displayNote && (
+                                                    <div
+                                                        className="text-[8px] font-semibold text-slate-500 truncate max-w-[95px] mx-auto mt-0.5"
+                                                        title={localizeExtendedText(displayNote, isAr)}
+                                                    >
+                                                        {localizeExtendedText(displayNote, isAr)}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="px-1.5 py-1 text-center border-s border-slate-200 bg-slate-50/70 font-bold text-slate-700 whitespace-nowrap tabular-nums">
+                                                <div className="font-black text-indigo-700">
+                                                    {totalHours}{isAr ? 'س' : 'h'}
+                                                </div>
+                                                <div className="text-[9px] text-slate-500">
+                                                    {workDays}{isAr ? 'د' : 'd'} / {offCount}{isAr ? 'أوف' : 'OFF'}
+                                                    {shortCount > 0 ? ` / ${shortCount}×8${isAr ? 'س' : 'h'}` : ''}
+                                                </div>
+                                            </td>
+                                            {allDates.map(dStr => {
+                                                const isFri = getSaudiWorkdaySlot(dStr) === -1;
+                                                if (isFri) {
+                                                    return (
+                                                        <td
+                                                            key={dStr}
+                                                            className="bg-slate-100/90 text-slate-400 text-center border-s border-slate-200 text-[9px] font-bold"
+                                                            title={isAr ? 'الجمعة لها جدول منفصل' : 'Friday has a separate roster'}
+                                                        >
+                                                            {isAr ? 'جمعة' : 'Fri'}
+                                                        </td>
+                                                    );
+                                                }
+
+                                                const assign = entry.days[dStr];
+                                                if (!assign) {
+                                                    return (
+                                                        <td
+                                                            key={dStr}
+                                                            className="text-center border-s border-slate-200 text-slate-300"
+                                                        >
+                                                            —
+                                                        </td>
+                                                    );
+                                                }
+
+                                                const isSel =
+                                                    selectedCell?.userId === entry.userId &&
+                                                    selectedCell?.dateStr === dStr;
+                                                const theme = getGroupColor(assign.shiftGroupId);
+
+                                                if (assign.status === 'off') {
+                                                    return (
+                                                        <td
+                                                            key={dStr}
+                                                            onClick={() =>
+                                                                isEditing &&
+                                                                setSelectedCell({ userId: entry.userId, dateStr: dStr })
+                                                            }
+                                                            title={localizeExtendedText(assign.note, isAr) || 'OFF'}
+                                                            className={`text-center border-s border-slate-200 bg-rose-50 text-rose-700 font-black ${
+                                                                isEditing ? 'cursor-pointer hover:bg-rose-100' : ''
+                                                            } ${isSel ? 'ring-2 ring-inset ring-amber-500' : ''}`}
+                                                        >
+                                                            OFF
+                                                        </td>
+                                                    );
+                                                }
+
+                                                const cellColor =
+                                                    assign.status === 'work_8' ? theme.cell8 : theme.cell10;
+                                                const cellLoc = assign.location || displayLocation;
+                                                const hrUnit = isAr ? 'س' : 'h';
+
+                                                return (
+                                                    <td
+                                                        key={dStr}
+                                                        onClick={() =>
+                                                            isEditing &&
+                                                            setSelectedCell({ userId: entry.userId, dateStr: dStr })
+                                                        }
+                                                        title={`${localizeExtendedText(assign.shiftTitle, isAr)}${cellLoc ? ` (${cellLoc})` : ''}: ${assign.startTime} - ${assign.endTime} (${assign.hours}h)${assign.note ? ` — ${localizeExtendedText(assign.note, isAr)}` : ''}`}
+                                                        className={`text-center border-s border-slate-200 px-0.5 py-1 ${cellColor} ${
+                                                            isEditing ? 'cursor-pointer hover:brightness-95' : ''
+                                                        } ${isSel ? 'ring-2 ring-inset ring-amber-500' : ''}`}
+                                                    >
+                                                        <div className="font-mono text-[9px] font-black leading-tight tracking-tighter tabular-nums">
+                                                            {formatCompactShift(assign.startTime, assign.endTime)}
+                                                        </div>
+                                                        <div className="text-[8px] font-extrabold opacity-85 leading-none mt-0.5 truncate max-w-[50px] mx-auto">
+                                                            {cellLoc ? `${assign.hours}${hrUnit}·${cellLoc}` : `${assign.hours}${hrUnit}`}
+                                                        </div>
+                                                    </td>
+                                                );
+                                            })}
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                            {/* Daily Coverage Summary Footer */}
+                            <tfoot>
+                                <tr className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-700">
+                                    <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-slate-100 px-3 py-2 border-s border-slate-300`}>
+                                        {isAr ? 'التغطية اليومية' : 'Daily Coverage'}
+                                    </td>
+                                    <td className="px-2 py-2 text-center border-s border-slate-300 text-[9px] text-slate-500">
+                                        —
+                                    </td>
+                                    <td className="px-2 py-2 text-center border-s border-slate-300 text-[9px] text-slate-500">
+                                        {isAr ? 'حضور / أوف' : 'On / OFF'}
+                                    </td>
+                                    {allDates.map(dStr => {
+                                        const isFri = getSaudiWorkdaySlot(dStr) === -1;
+                                        if (isFri) {
+                                            return (
+                                                <td
+                                                    key={dStr}
+                                                    className="bg-slate-200 text-center border-s border-slate-300 text-[9px] text-slate-500"
+                                                >
+                                                    —
+                                                </td>
+                                            );
+                                        }
+                                        const st = dailyStats[dStr];
+                                        return (
+                                            <td
+                                                key={dStr}
+                                                className="text-center border-s border-slate-300 py-1 px-0.5 tabular-nums"
+                                                title={config.groups
+                                                    .map(g => `${localizeExtendedText(g.title, isAr)}: ${st?.byGroup[g.id] || 0}`)
+                                                    .join(' | ')}
+                                            >
+                                                <div className="text-[10px] text-emerald-700 leading-tight">
+                                                    {st?.working ?? 0}
+                                                </div>
+                                                <div className="text-[8px] text-rose-600 leading-none">
+                                                    -{st?.off ?? 0} {isAr ? 'أوف' : 'OFF'}
+                                                </div>
+                                            </td>
+                                        );
+                                    })}
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+            )}
+
+            {/* SCHEDULE-WIDE NOTES BLOCK */}
+            {(isEditing || (config.notes && config.notes.trim() !== '')) && (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4">
+                    <label className="block text-xs font-black text-slate-700 mb-1.5 flex items-center gap-2">
+                        <i className="fas fa-sticky-note text-amber-500"></i>
+                        {isAr ? 'ملاحظات وتعليمات الجدول:' : 'Schedule Notes & Instructions:'}
+                    </label>
+                    {isEditing ? (
+                        <textarea
+                            rows={2}
+                            value={config.notes || ''}
+                            onChange={e => onChange({ ...config, notes: e.target.value })}
+                            placeholder={
+                                isAr
+                                    ? 'أضف أي ملاحظات عامة للموظفين (مثل: تعليمات استلام الأجهزة، تغطية البورتابل والطوارئ...)'
+                                    : 'Add general notes for staff (e.g. equipment handover, portable & ER coverage...)'
+                            }
+                            className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-200"
+                        />
+                    ) : (
+                        <p className="text-xs font-semibold text-slate-700 whitespace-pre-line">
+                            {config.notes}
+                        </p>
+                    )}
+                </div>
+            )}
+
+            <div className="hidden print:block mt-4">
+                <PrintFooter />
+            </div>
+        </div>
+    );
+};
+
+export default ExtendedRotationScheduleView;

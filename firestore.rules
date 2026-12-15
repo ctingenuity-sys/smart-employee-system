@@ -5,12 +5,23 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function callerRole() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    function callerData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
     function isManagerial() {
-      return isSignedIn() && (callerRole() in ['admin', 'supervisor', 'manager']);
+      return isSignedIn() && (
+        callerData().get('role', '') in ['admin', 'supervisor', 'manager'] ||
+        callerData().get('isAdmin', false) == true ||
+        callerData().get('isSupervisor', false) == true ||
+        callerData().get('isManager', false) == true
+      );
+    }
+
+    function counterVal(data) {
+      return (data.get('biometricSignCount', 0) is int || data.get('biometricSignCount', 0) is float)
+        ? data.biometricSignCount
+        : 0;
     }
 
     function isOwner(userId) {
@@ -28,12 +39,12 @@ service cloud.firestore {
       allow update: if isManagerial() || (
         isOwner(userId) &&
         // Never allow self-escalation of role
-        request.resource.data.get('role', resource.data.role) == resource.data.role &&
+        request.resource.data.get('role', resource.data.get('role', 'user')) == resource.data.get('role', 'user') &&
         (
           // Case A: Initial biometric registration (only when no biometricId is bound yet)
           (
             resource.data.get('biometricId', null) == null &&
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'permissions', 'departmentId'])
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'permissions', 'departmentId', 'isAdmin', 'isSupervisor', 'isManager'])
           )
           ||
           // Case B: Subsequent updates — credential ID, public key, and hardware bindings are immutable;
@@ -48,9 +59,12 @@ service cloud.firestore {
               'biometricRegisteredAt',
               'role',
               'permissions',
-              'departmentId'
+              'departmentId',
+              'isAdmin',
+              'isSupervisor',
+              'isManager'
             ]) &&
-            request.resource.data.get('biometricSignCount', 0) >= resource.data.get('biometricSignCount', 0)
+            counterVal(request.resource.data) >= counterVal(resource.data)
           )
         )
       );

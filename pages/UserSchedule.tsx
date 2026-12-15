@@ -19,6 +19,7 @@ import DoctorScheduleView from '../components/schedule/DoctorScheduleView';
 import DoctorFridayScheduleView from '../components/schedule/DoctorFridayScheduleView';
 import ExceptionScheduleView from '../components/schedule/ExceptionScheduleView';
 import RamadanScheduleView from '../components/schedule/RamadanScheduleView';
+import ExtendedRotationScheduleView from '../components/schedule/ExtendedRotationScheduleView';
 
 // --- CONSTANTS & HELPERS ---
 const RAMADAN_RANGES = [
@@ -204,7 +205,7 @@ const calculateShiftDuration = (start: string, end: string, isRtl?: boolean) => 
         const [sh, sm] = start.split(':').map(Number);
         const [eh, em] = end.split(':').map(Number);
         if (isNaN(sh) || isNaN(eh)) return '';
-        let diffMinutes = (eh * 60 + (sm || 0)) - (sh * 60 + (sm || 0));
+        let diffMinutes = (eh * 60 + (em || 0)) - (sh * 60 + (sm || 0));
         if (diffMinutes <= 0) diffMinutes += 24 * 60;
         const hrs = Math.floor(diffMinutes / 60);
         const mins = diffMinutes % 60;
@@ -415,16 +416,17 @@ const getScheduleBilingualInfo = (sch: Schedule, status: any, isRtl: boolean) =>
     }
     if (sch.periodName) {
         const isPeriodRamadan = /ramadan|رمضان/i.test(sch.periodName);
+        const normalizedPeriodName = translateKnownScheduleText(sch.periodName, isRtl);
         return {
             primary: isPeriodRamadan 
                 ? (isRtl ? 'جدول شهر رمضان المبارك' : 'RAMADAN SCHEDULE')
-                : sch.periodName,
+                : normalizedPeriodName,
             secondary: isRtl ? 'جدول دوام رسمي معتمد' : 'OFFICIAL CERTIFIED ROSTER',
             badge: isRtl ? 'جدول معتمد' : 'DUTY ROSTER',
             classBadge: isRtl ? 'تكليف معتمد' : 'CONFIRMED ROSTER',
             shiftTitle: isPeriodRamadan 
                 ? (isRtl ? 'جدول شهر رمضان المبارك' : 'Ramadan Schedule')
-                : sch.periodName,
+                : normalizedPeriodName,
             isRamadan: isPeriodRamadan
         };
     }
@@ -477,7 +479,62 @@ const getScheduleBilingualInfo = (sch: Schedule, status: any, isRtl: boolean) =>
     };
 };
 
-const PersonalNotepad: React.FC = () => {
+const getLocalIsoDate = (date: Date = new Date()): string => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+};
+
+const addDaysToIso = (iso: string, days: number): string => {
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(y, (m || 1) - 1, (d || 1) + days);
+    return getLocalIsoDate(dt);
+};
+
+const translateKnownScheduleText = (text: string | undefined, isAr: boolean): string => {
+    if (!text) return '';
+    const trimmed = text.trim();
+    const isLegacyExtendedTitle =
+        (trimmed.includes('الورديات الممتدة') && (trimmed.includes('أوف دوّار') || trimmed.includes('الأوف الدوّار') || trimmed.includes('أوف دوار'))) ||
+        (trimmed.includes('Extended Shifts') && trimmed.includes('Rotating OFF')) ||
+        trimmed === 'Extended 10h Rotation';
+
+    if (isAr) {
+        if (
+            isLegacyExtendedTitle ||
+            trimmed === 'Extended Shifts Schedule'
+        ) {
+            return 'جدول الورديات الممتدة';
+        }
+        if (trimmed === 'Extended Shifts Schedule (10h)') {
+            return 'جدول الورديات الممتدة (10 ساعات)';
+        }
+        return text;
+    }
+    if (isLegacyExtendedTitle) {
+        return 'Extended Shifts Schedule';
+    }
+    const directMap: Record<string, string> = {
+        'أوف أسبوعي دوّار': 'Weekly Rotating OFF',
+        'أوف أسبوعي': 'Weekly OFF',
+        'يوم راحة أسبوعي (روتيشن)': 'Weekly Rotating OFF Day',
+        'يوم راحة أسبوعي (أوف دوّار)': 'Weekly Rotating OFF Day',
+        'جدول الورديات الممتدة': 'Extended Shifts Schedule',
+        'جدول الورديات الممتدة (10 ساعات)': 'Extended Shifts Schedule (10h)',
+        'الصباح الممتد (9ص - 7م)': 'Extended Morning (9AM - 7PM)',
+        'المساء والليل (5م - 3ص)': 'Evening & Night (5PM - 3AM)',
+        'الفجر والضحى (2ص - 12ظ)': 'Dawn & Midday (2AM - 12PM)',
+    };
+    if (directMap[trimmed]) return directMap[trimmed];
+    const reducedMatch = trimmed.match(/^يوم مخفض\s*\((\d+(?:\.\d+)?)س\)$/);
+    if (reducedMatch) {
+        return `Reduced Day (${reducedMatch[1]}h)`;
+    }
+    return text;
+};
+
+const PersonalNotepad: React.FC<{ isAr: boolean }> = ({ isAr }) => {
     const [note, setNote] = useState('');
     useEffect(() => {
         const saved = localStorage.getItem('usr_personal_note');
@@ -489,15 +546,16 @@ const PersonalNotepad: React.FC = () => {
         localStorage.setItem('usr_personal_note', val);
     };
     return (
-        <div className="bg-yellow-50 rounded-2xl p-4 shadow-inner border border-yellow-200 relative group h-full transition-all animate-fade-in-down mb-6 print:hidden">
+        <div className="bg-amber-50/70 rounded-2xl p-4 border border-amber-200 relative group h-full transition-all animate-fade-in-down mb-5 print:hidden">
             <div className="flex justify-between items-center mb-2">
-                <h4 className="font-bold text-yellow-800 text-sm flex items-center gap-2">
-                    <i className="fas fa-sticky-note"></i> Personal Notes
+                <h4 className="font-bold text-amber-900 text-sm flex items-center gap-2">
+                    <i className="fas fa-sticky-note text-amber-600"></i>
+                    <span>{isAr ? 'ملاحظات شخصية' : 'Personal Notes'}</span>
                 </h4>
             </div>
             <textarea 
-                className="w-full bg-transparent border-none resize-none text-sm text-slate-700 focus:ring-0 min-h-[100px] font-medium leading-relaxed placeholder-yellow-300/50"
-                placeholder="Write reminders here... (Auto-saved locally)"
+                className="w-full bg-transparent border-none resize-none text-sm text-slate-700 focus:ring-0 min-h-[90px] font-medium leading-relaxed placeholder-amber-400/80 outline-none"
+                placeholder={isAr ? 'اكتب تذكيراتك هنا... (يتم الحفظ تلقائياً على جهازك)' : 'Write reminders here... (Auto-saved locally)'}
                 value={note}
                 onChange={handleChange}
             />
@@ -515,9 +573,13 @@ const Barcode: React.FC = () => (
 
 const UserSchedule: React.FC = () => {
     const { t, dir } = useLanguage();
+    const isAr = dir === 'rtl';
     const { selectedDepartmentId } = useDepartment();
     const navigate = useNavigate();
     const currentUserId = auth.currentUser?.uid;
+    const todayIso = getLocalIsoDate();
+    const currentMonthIso = todayIso.slice(0, 7);
+
     const [schedules, setSchedules] = useState<Schedule[]>(() => {
         const cached = localStorage.getItem('usr_cached_schedules');
         return cached ? JSON.parse(cached) : [];
@@ -527,13 +589,17 @@ const UserSchedule: React.FC = () => {
         return cached ? JSON.parse(cached) : [];
     });
     const [loading, setLoading] = useState(true);
-    const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
+    const [selectedMonth, setSelectedMonth] = useState(currentMonthIso);
     const [isNoteOpen, setIsNoteOpen] = useState(false);
     const [punchedDates, setPunchedDates] = useState<Set<string>>(new Set());
     const [refreshTrigger, setRefreshTrigger] = useState(0);
     
-    // --- View Mode State (Cards vs Full Table) ---
+    // --- View Mode State (My Schedule vs Full Table) ---
     const [viewMode, setViewMode] = useState<'cards' | 'full'>('cards');
+    const [scheduleFilter, setScheduleFilter] = useState<'upcoming' | 'week' | 'all' | 'off'>('upcoming');
+    const [cardsLayout, setCardsLayout] = useState<'compact' | 'detailed'>('compact');
+    const [layoutTouchedByUser, setLayoutTouchedByUser] = useState(false);
+    const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
     
     // --- Saved Template for Full View ---
     const [publishedData, setPublishedData] = useState<SavedTemplate | null>(() => {
@@ -552,6 +618,21 @@ const UserSchedule: React.FC = () => {
     useEffect(() => {
         localStorage.setItem('usr_cached_published_data', JSON.stringify(publishedData));
     }, [publishedData]);
+
+    const hasDatedSchedules = useMemo(() => schedules.some(s => Boolean(s.date)), [schedules]);
+    const isViewingCurrentMonth = selectedMonth === currentMonthIso;
+
+    // Auto-select most helpful filter & layout when month or data loads
+    useEffect(() => {
+        if (!isViewingCurrentMonth || !hasDatedSchedules) {
+            setScheduleFilter('all');
+        } else {
+            setScheduleFilter('upcoming');
+        }
+        if (!layoutTouchedByUser) {
+            setCardsLayout(hasDatedSchedules ? 'compact' : 'detailed');
+        }
+    }, [selectedMonth, isViewingCurrentMonth, hasDatedSchedules, layoutTouchedByUser]);
 
     useEffect(() => {
         setLoading(true);
@@ -758,6 +839,9 @@ const UserSchedule: React.FC = () => {
             return sch.note || (dir === 'rtl' ? 'إجراء إداري مقيد' : 'ADMIN ACTION');
         }
         
+        if (sch.isRotatingOff || (sch.locationId || '').toLowerCase().includes('rotating off')) {
+            return isAr ? 'يوم راحة أسبوعي (أوف دوّار)' : 'Weekly Rotating OFF';
+        }
         let display = '';
         if (sch.locationId === 'Holiday Shift') {
              const parts = (sch.note || '').split(' - ');
@@ -767,14 +851,14 @@ const UserSchedule: React.FC = () => {
                      display += ` - ${parts[2]}`;
                  }
              } else {
-                 display = 'HOLIDAY SHIFT';
+                 display = isAr ? 'نوبتجية عطلة' : 'HOLIDAY SHIFT';
              }
         } 
         else if (sch.locationId && sch.locationId.startsWith('Swap Duty')) {
             const parts = sch.locationId.split(' - ');
             const realLoc = parts[1] || 'Swap';
             const loc = locations.find(l => l.id === realLoc);
-            display = `Swap: ${loc ? loc.name : realLoc}`;
+            display = `${isAr ? 'تبديل' : 'Swap'}: ${loc ? loc.name : realLoc}`;
         }
         else if (sch.locationId === 'common_duty' && sch.note) {
             display = sch.note.split(' - ')[0]; 
@@ -784,7 +868,7 @@ const UserSchedule: React.FC = () => {
             display = l ? l.name : sch.locationId;
         }
         return display;
-    }, [locations, dir]);
+    }, [locations, dir, isAr]);
 
     // Enhanced Status Logic with Absence Detection AND Manual Flag
     const getTicketStatus = (sch: Schedule) => {
@@ -973,6 +1057,17 @@ const UserSchedule: React.FC = () => {
                 isAction: true,
                 isViolation: true,
                 severity: 'medium'
+            };
+        }
+
+        if (sch.isRotatingOff || (sch.locationId || '').toLowerCase().includes('rotating off')) {
+            return {
+                label: 'ROTATING OFF',
+                subLabel: 'يوم راحة أسبوعي (روتيشن)',
+                classBadge: 'WEEKLY OFF',
+                theme: 'teal',
+                icon: 'fa-couch',
+                watermarkIcon: 'fa-bed',
             };
         }
 
@@ -1238,14 +1333,19 @@ const UserSchedule: React.FC = () => {
             return (
                 <div className="text-center py-20 text-slate-400">
                     <i className="fas fa-file-excel text-4xl mb-4 opacity-50"></i>
-                    <p className="font-bold">No Published Schedule found for {selectedMonth}</p>
-                    <p className="text-xs mt-2">The supervisor hasn't published the official schedule yet.</p>
+                    <p className="font-bold">
+                        {isAr ? `لا يوجد جدول منشور لشهر ${selectedMonth}` : `No Published Schedule found for ${selectedMonth}`}
+                    </p>
+                    <p className="text-xs mt-2">
+                        {isAr ? 'لم يقم المشرف بنشر الجدول الرسمي لهذا الشهر بعد.' : "The supervisor hasn't published the official schedule yet."}
+                    </p>
                 </div>
             );
         }
 
-        // Check if Ramadan data exists
+        // Check if Ramadan or Extended Rotation data exists
         const hasRamadan = publishedData.ramadanData && publishedData.ramadanData.some((c: any) => c.staff.length > 0);
+        const hasExtended = publishedData.extendedSchedule?.enabled && Array.isArray(publishedData.extendedSchedule?.entries) && publishedData.extendedSchedule.entries.length > 0;
 
         return (
             <div className="space-y-12">
@@ -1265,6 +1365,30 @@ const UserSchedule: React.FC = () => {
                         locations={[]} allUsers={[]} searchTerm=""
                     />
                 </div>
+
+                {/* 1B. EXTENDED 10H ROTATION MATRIX (If exists) */}
+                {hasExtended && publishedData.extendedSchedule && (
+                    <div className="break-after-page space-y-3">
+                        <div className="bg-indigo-900 text-white px-5 py-3 rounded-2xl flex items-center justify-between print:rounded-none print:bg-slate-900" dir={dir}>
+                            <div className="flex items-center gap-2.5">
+                                <i className="fas fa-sync-alt text-indigo-300"></i>
+                                <span className="font-black text-base">
+                                    {translateKnownScheduleText(publishedData.extendedSchedule.title, isAr) || (isAr ? 'جدول الورديات الممتدة' : 'Extended Shifts Schedule')}
+                                </span>
+                            </div>
+                            <span className="text-xs font-bold opacity-80">{isAr ? 'السبت - الخميس' : 'Sat - Thu'}</span>
+                        </div>
+                        <ExtendedRotationScheduleView
+                            config={publishedData.extendedSchedule}
+                            onChange={() => {}}
+                            isEditing={false}
+                            allUsers={[]}
+                            globalStartDate={publishedData.globalStartDate || ''}
+                            globalEndDate={publishedData.globalEndDate || ''}
+                            publishMonth={publishedData.targetMonth || selectedMonth}
+                        />
+                    </div>
+                )}
 
                 {/* 2. RAMADAN (If exists) */}
                 {hasRamadan && (
@@ -1359,117 +1483,679 @@ const UserSchedule: React.FC = () => {
         );
     }
 
+    const shiftMonth = (delta: number) => {
+        const [yStr, mStr] = selectedMonth.split('-');
+        const y = parseInt(yStr, 10) || new Date().getFullYear();
+        const m = parseInt(mStr, 10) || (new Date().getMonth() + 1);
+        const dt = new Date(y, m - 1 + delta, 1);
+        const nextY = dt.getFullYear();
+        const nextM = String(dt.getMonth() + 1).padStart(2, '0');
+        setSelectedMonth(`${nextY}-${nextM}`);
+    };
+
+    const resolveScheduleDisplayMeta = (sch: Schedule) => {
+        const status = getTicketStatus(sch);
+        const isRotatingOffTicket = Boolean(
+            sch.isRotatingOff || (sch.locationId || '').toLowerCase().includes('rotating off')
+        );
+        let displayShifts = sch.shifts;
+        if (isRotatingOffTicket) {
+            displayShifts = [];
+        } else {
+            if (!displayShifts || displayShifts.length === 0 || (displayShifts.length === 1 && displayShifts[0].start === '08:00' && displayShifts[0].end === '16:00' && sch.note && sch.note.match(/\d/))) {
+                const extracted = parseMultiShifts(sch.note || '');
+                if (extracted.length > 0) displayShifts = extracted;
+            }
+            if (!displayShifts || displayShifts.length === 0) displayShifts = [{ start: '08:00', end: '16:00' }];
+        }
+
+        let customNote = '';
+        if (sch.note && !SHIFT_DESCRIPTIONS[sch.note] && sch.locationId !== 'LEAVE_ACTION') {
+            const parts = sch.note.split(' - ');
+            if (sch.locationId === 'Holiday Shift') {
+                if (parts.length > 2) customNote = parts.slice(2).join(' - ');
+            } else if (parts.length > 1) {
+                customNote = parts.slice(1).join(' - ');
+            } else if (sch.note !== sch.locationId) {
+                customNote = sch.note;
+            }
+        }
+        const translatedNote = translateKnownScheduleText(customNote, isAr);
+        const titleInfo = getScheduleBilingualInfo(sch, status, isAr);
+
+        return { status, isRotatingOffTicket, displayShifts, translatedNote, titleInfo };
+    };
+
+    const todayTickets = useMemo(() => {
+        if (!isViewingCurrentMonth) return [];
+        return schedules.filter(sch => {
+            if (sch.date) return sch.date === todayIso;
+            const vFrom = sch.validFrom || (sch.month ? `${sch.month}-01` : '0000-00-00');
+            const vTo = sch.validTo || '9999-99-99';
+            return vFrom <= todayIso && todayIso <= vTo;
+        });
+    }, [schedules, isViewingCurrentMonth, todayIso]);
+
+    const nextUpcomingShift = useMemo(() => {
+        if (!isViewingCurrentMonth) return null;
+        return schedules.find(
+            sch =>
+                sch.date &&
+                sch.date > todayIso &&
+                !sch.isRotatingOff &&
+                !(sch.locationId || '').toLowerCase().includes('rotating off') &&
+                sch.locationId !== 'LEAVE_ACTION'
+        ) || null;
+    }, [schedules, isViewingCurrentMonth, todayIso]);
+
+    const weekWindowEnd = useMemo(() => addDaysToIso(todayIso, 6), [todayIso]);
+    const weekWindowStart = useMemo(() => addDaysToIso(todayIso, -1), [todayIso]);
+
+    const filterCounts = useMemo(() => {
+        let upcoming = 0;
+        let week = 0;
+        let off = 0;
+        schedules.forEach(sch => {
+            const isOffOrLeave = Boolean(
+                sch.isRotatingOff ||
+                (sch.locationId || '').toLowerCase().includes('rotating off') ||
+                sch.locationId === 'LEAVE_ACTION'
+            );
+            if (isOffOrLeave) off++;
+            if (!sch.date || sch.date >= todayIso) upcoming++;
+            if (!sch.date || (sch.date >= weekWindowStart && sch.date <= weekWindowEnd)) week++;
+        });
+        return { upcoming, week, all: schedules.length, off };
+    }, [schedules, todayIso, weekWindowStart, weekWindowEnd]);
+
+    const visibleSchedules = useMemo(() => {
+        if (scheduleFilter === 'all') return schedules;
+        if (scheduleFilter === 'upcoming') {
+            return schedules.filter(sch => !sch.date || sch.date >= todayIso);
+        }
+        if (scheduleFilter === 'week') {
+            return schedules.filter(
+                sch => !sch.date || (sch.date >= weekWindowStart && sch.date <= weekWindowEnd)
+            );
+        }
+        if (scheduleFilter === 'off') {
+            return schedules.filter(
+                sch =>
+                    Boolean(sch.isRotatingOff) ||
+                    (sch.locationId || '').toLowerCase().includes('rotating off') ||
+                    sch.locationId === 'LEAVE_ACTION'
+            );
+        }
+        return schedules;
+    }, [schedules, scheduleFilter, todayIso, weekWindowStart, weekWindowEnd]);
+
     if (loading) return <Loading />;
 
     return (
         <div className="max-w-5xl mx-auto px-4 pb-20 pt-6 animate-fade-in print:max-w-none print:p-0 print:m-0" dir={dir}>
             
             {/* Header - Hidden on Print */}
-            <div className="flex flex-col md:flex-row justify-between items-center mb-8 print:hidden">
-                <div className="flex items-center gap-4">
-                    <button onClick={() => navigate('/user')} className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-300 transition-colors">
+            <div className="flex flex-col md:flex-row justify-between items-center gap-3 mb-6 print:hidden">
+                <div className="flex items-center gap-3 w-full md:w-auto">
+                    <button
+                        onClick={() => navigate('/user')}
+                        className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-300 transition-colors shrink-0"
+                        title={isAr ? 'رجوع' : 'Back'}
+                    >
                         <i className="fas fa-arrow-left rtl:rotate-180"></i>
                     </button>
                     <h1 className="text-2xl font-black text-slate-800 tracking-tight">{t('user.tab.schedule')}</h1>
                 </div>
                 
-                <div className="flex items-center gap-3 mt-4 md:mt-0 bg-white p-2 rounded-xl shadow-sm border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between md:justify-end gap-2.5 w-full md:w-auto bg-white p-2 rounded-xl shadow-xs border border-slate-200">
                     {/* View Switcher */}
                     <div className="flex bg-slate-100 p-1 rounded-lg">
                         <button 
                             onClick={() => setViewMode('cards')}
-                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${viewMode === 'cards' ? 'bg-white shadow text-blue-600' : 'text-slate-500'}`}
+                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${viewMode === 'cards' ? 'bg-white shadow-xs text-blue-600' : 'text-slate-500 hover:text-slate-800'}`}
                         >
-                            <i className="fas fa-th-large mr-1"></i> My Tickets
+                            <i className="fas fa-calendar-day"></i>
+                            <span>{isAr ? 'جدولي' : 'My Schedule'}</span>
                         </button>
                         <button 
                             onClick={() => setViewMode('full')}
-                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${viewMode === 'full' ? 'bg-white shadow text-purple-600' : 'text-slate-500'}`}
+                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${viewMode === 'full' ? 'bg-white shadow-xs text-purple-600' : 'text-slate-500 hover:text-slate-800'}`}
                         >
-                            <i className="fas fa-table mr-1"></i> Full Schedule
+                            <i className="fas fa-table"></i>
+                            <span>{isAr ? 'الجدول الكامل' : 'Full Schedule'}</span>
                         </button>
                     </div>
 
-                    <div className="h-6 w-px bg-slate-200 mx-1"></div>
+                    <div className="h-6 w-px bg-slate-200 hidden sm:block"></div>
 
                     {/* Month Controls */}
-                    <button onClick={() => {
-                        const d = new Date(selectedMonth); d.setMonth(d.getMonth() - 1); setSelectedMonth(d.toISOString().slice(0, 7));
-                    }} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500">
-                        <i className="fas fa-chevron-right rtl:rotate-180"></i>
-                    </button>
-                    <input type="month" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} className="bg-transparent border-none font-bold text-slate-700 text-sm focus:ring-0 cursor-pointer" />
-                    <button onClick={() => {
-                        const d = new Date(selectedMonth); d.setMonth(d.getMonth() + 1); setSelectedMonth(d.toISOString().slice(0, 7));
-                    }} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500">
-                        <i className="fas fa-chevron-left rtl:rotate-180"></i>
-                    </button>
+                    <div className="flex items-center gap-1">
+                        <button
+                            onClick={() => shiftMonth(-1)}
+                            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500"
+                            title={isAr ? 'الشهر السابق' : 'Previous month'}
+                        >
+                            <i className="fas fa-chevron-left rtl:rotate-180"></i>
+                        </button>
+                        <input
+                            type="month"
+                            value={selectedMonth}
+                            onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                            className="bg-transparent border-none font-bold text-slate-700 text-sm focus:ring-0 cursor-pointer font-mono tabular-nums"
+                        />
+                        <button
+                            onClick={() => shiftMonth(1)}
+                            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-500"
+                            title={isAr ? 'الشهر التالي' : 'Next month'}
+                        >
+                            <i className="fas fa-chevron-right rtl:rotate-180"></i>
+                        </button>
+                    </div>
                     
-                    <div className="h-6 w-px bg-slate-200 mx-1"></div>
+                    <div className="h-6 w-px bg-slate-200 hidden sm:block"></div>
 
                     <button 
                         onClick={() => setRefreshTrigger(prev => prev + 1)} 
                         className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-indigo-100 text-indigo-600 transition-colors"
-                        title="تحديث البيانات"
+                        title={isAr ? 'تحديث البيانات' : 'Refresh schedule'}
                     >
                         <i className={`fas fa-sync-alt ${loading ? 'animate-spin' : ''}`}></i>
                     </button>
 
                     {/* Print Button (Only in Full View) */}
                     {viewMode === 'full' && (
-                        <button onClick={() => window.print()} className="ml-2 bg-slate-800 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-2 hover:bg-slate-700">
-                            <i className="fas fa-print"></i> Print
+                        <button onClick={() => window.print()} className="bg-slate-800 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 hover:bg-slate-700 whitespace-nowrap shrink-0">
+                            <i className="fas fa-print"></i>
+                            <span>{isAr ? 'طباعة' : 'Print'}</span>
                         </button>
                     )}
                 </div>
             </div>
             
-            {viewMode === 'cards' && isNoteOpen && <PersonalNotepad />}
-            {viewMode === 'cards' && (
-                <div className="flex justify-end mb-4 print:hidden">
-                     <button onClick={() => setIsNoteOpen(!isNoteOpen)} className={`text-xs font-bold px-3 py-1.5 rounded-lg border transition-all flex items-center gap-2 ${isNoteOpen ? 'bg-yellow-100 text-yellow-800 border-yellow-200' : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-yellow-50'}`}>
-                        <i className="fas fa-sticky-note"></i> {isNoteOpen ? 'Hide Notes' : 'Personal Notes'}
-                    </button>
-                </div>
-            )}
+            {viewMode === 'cards' && isNoteOpen && <PersonalNotepad isAr={isAr} />}
 
             {/* --- VIEW MODE: FULL SCHEDULE (PRINTABLE) --- */}
             {viewMode === 'full' ? (
                 <RenderFullVisualSchedule />
             ) : (
-                /* --- VIEW MODE: CARDS (MY TICKETS) --- */
+                /* --- VIEW MODE: MY SCHEDULE --- */
                 schedules.length === 0 ? (
-                    <div className="text-center py-20 bg-white rounded-3xl shadow-sm border border-dashed border-slate-200">
+                    <div className="text-center py-20 bg-white rounded-3xl shadow-xs border border-dashed border-slate-200">
                         <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-300">
                             <i className="fas fa-calendar-times text-3xl"></i>
                         </div>
                         <p className="text-slate-500 font-bold">{t('user.hero.noShift')}</p>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 gap-8">
-                    {schedules.map((sch) => {
-                        const status = getTicketStatus(sch);
-                        const gradientClass = getGradient(status.theme || 'blue', status.grayscale || false, status.isRamadan, status.isEid, status.isNational, status.isAbsent);
-                        
-                        let detailedDesc = sch.note && SHIFT_DESCRIPTIONS[sch.note] ? SHIFT_DESCRIPTIONS[sch.note] : '';
-                        let customNote = '';
-                        if (sch.note && !SHIFT_DESCRIPTIONS[sch.note] && sch.locationId !== 'LEAVE_ACTION') {
-                            const parts = sch.note.split(' - ');
-                            if (sch.locationId === 'Holiday Shift') {
-                                if (parts.length > 2) customNote = parts.slice(2).join(' - ');
-                            } else {
-                                if (parts.length > 1) { customNote = parts.slice(1).join(' - '); } else if (sch.note !== sch.locationId) { customNote = sch.note; }
-                            }
-                        }
-                        
-                        let displayShifts = sch.shifts;
-                        if (!displayShifts || displayShifts.length === 0 || (displayShifts.length === 1 && displayShifts[0].start === '08:00' && displayShifts[0].end === '16:00' && sch.note && sch.note.match(/\d/))) {
-                            const extracted = parseMultiShifts(sch.note || "");
-                            if (extracted.length > 0) displayShifts = extracted;
-                        }
-                        if (!displayShifts || displayShifts.length === 0) displayShifts = [{ start: '08:00', end: '16:00' }];
+                    <div className="space-y-5">
+                        {/* 1. TODAY'S SPOTLIGHT (Pinned at Top - Zero Scroll) */}
+                        {isViewingCurrentMonth && (
+                            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                                {/* Top Strip */}
+                                <div className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2.5">
+                                        <span className="w-7 h-7 rounded-lg bg-amber-400/20 text-amber-300 flex items-center justify-center text-xs">
+                                            <i className="fas fa-sun"></i>
+                                        </span>
+                                        <div>
+                                            <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block leading-none">
+                                                {isAr ? 'دوام اليوم' : "Today's Duty"}
+                                            </span>
+                                            <h2 className="text-sm font-black text-white mt-0.5 tabular-nums">
+                                                {new Date(`${todayIso}T12:00:00`).toLocaleDateString(isAr ? 'ar-EG' : 'en-US', {
+                                                    weekday: 'long',
+                                                    day: 'numeric',
+                                                    month: 'long',
+                                                    year: 'numeric',
+                                                })}
+                                            </h2>
+                                        </div>
+                                    </div>
 
-                        const titleInfo = getScheduleBilingualInfo(sch, status, dir === 'rtl');
+                                    {punchedDates.has(todayIso) && (
+                                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                                            <i className="fas fa-check-circle"></i>
+                                            <span>{isAr ? 'تم تسجيل الحضور' : 'Attendance Punched'}</span>
+                                        </span>
+                                    )}
+                                </div>
+
+                                {/* Spotlight Body */}
+                                <div className="p-5">
+                                    {todayTickets.length > 0 ? (
+                                        <div className="divide-y divide-slate-100 space-y-3">
+                                            {todayTickets.map((sch, idx) => {
+                                                const meta = resolveScheduleDisplayMeta(sch);
+                                                const locName = getLocationName(sch);
+                                                return (
+                                                    <div key={sch.id} className={idx > 0 ? 'pt-3' : ''}>
+                                                        {meta.isRotatingOffTicket ? (
+                                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                                                <div className="flex items-center gap-3">
+                                                                    <div className="w-11 h-11 rounded-xl bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0">
+                                                                        <i className="fas fa-couch text-lg"></i>
+                                                                    </div>
+                                                                    <div>
+                                                                        <div className="text-lg font-black text-teal-900">
+                                                                            {isAr ? 'اليوم راحة أسبوعية (أوف دوّار)' : 'Weekly Rotating OFF Today'}
+                                                                        </div>
+                                                                        <p className="text-xs font-semibold text-slate-500">
+                                                                            {isAr ? 'لا يوجد دوام مطلوب اليوم — استمتع بيوم إجازتك' : 'No shift attendance required today'}
+                                                                        </p>
+                                                                    </div>
+                                                                </div>
+                                                                {nextUpcomingShift && (
+                                                                    <div className="text-xs font-bold text-slate-600 font-mono tabular-nums">
+                                                                        {isAr ? 'الوردية القادمة: ' : 'Next shift: '}
+                                                                        {nextUpcomingShift.date}
+                                                                        {nextUpcomingShift.shifts?.[0] ? ` · ${formatTime12(nextUpcomingShift.shifts[0].start)}` : ''}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ) : sch.locationId === 'LEAVE_ACTION' ? (
+                                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                                                <div className="flex items-center gap-3">
+                                                                    <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0">
+                                                                        <i className={`fas ${meta.status.icon || 'fa-file-alt'} text-lg`}></i>
+                                                                    </div>
+                                                                    <div>
+                                                                        <div className="text-base font-black text-slate-900">{locName}</div>
+                                                                        {(sch.description || sch.actionDetails?.description) && (
+                                                                            <p className="text-xs text-slate-600 mt-0.5">
+                                                                                {sch.description || sch.actionDetails?.description}
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                                <span className="text-xs font-black text-rose-700">
+                                                                    {isAr ? meta.status.subLabel : meta.status.label}
+                                                                </span>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                                                <div className="min-w-0">
+                                                                    <div className="text-xs font-bold text-indigo-600 mb-0.5">
+                                                                        {meta.titleInfo.primary}
+                                                                    </div>
+                                                                    <div className="text-2xl font-black text-slate-900 tracking-tight truncate">
+                                                                        {locName}
+                                                                    </div>
+                                                                    {meta.translatedNote && (
+                                                                        <p className="text-xs font-semibold text-slate-500 mt-1 flex items-center gap-1.5">
+                                                                            <i className="fas fa-info-circle text-indigo-400"></i>
+                                                                            <span>{meta.translatedNote}</span>
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+
+                                                                <div className="flex flex-wrap items-center gap-4 shrink-0">
+                                                                    {meta.displayShifts.map((s, sIdx) => {
+                                                                        const dur = calculateShiftDuration(s.start, s.end, isAr);
+                                                                        return (
+                                                                            <div key={sIdx} className="flex items-center gap-4 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
+                                                                                <div>
+                                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                                                                                        {isAr ? 'الحضور' : 'In'}
+                                                                                    </span>
+                                                                                    <span className="text-base font-black text-emerald-700 font-mono tabular-nums">
+                                                                                        {formatTime12(s.start)}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <i className={`fas fa-arrow-${isAr ? 'left' : 'right'} text-slate-300 text-xs`}></i>
+                                                                                <div>
+                                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                                                                                        {isAr ? 'الانصراف' : 'Out'}
+                                                                                    </span>
+                                                                                    <span className="text-base font-black text-rose-700 font-mono tabular-nums">
+                                                                                        {formatTime12(s.end)}
+                                                                                    </span>
+                                                                                </div>
+                                                                                {dur && (
+                                                                                    <div className="border-s border-slate-200 ps-3 text-xs font-black text-slate-600 tabular-nums">
+                                                                                        {dur}
+                                                                                    </div>
+                                                                                )}
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                            <div className="flex items-center gap-3">
+                                                <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center shrink-0">
+                                                    <i className="fas fa-calendar-check"></i>
+                                                </div>
+                                                <div>
+                                                    <p className="text-sm font-black text-slate-800">
+                                                        {isAr ? 'لا توجد وردية مجدولة اليوم في هذه القائمة' : 'No shift scheduled for today in this roster'}
+                                                    </p>
+                                                    <p className="text-xs text-slate-500">
+                                                        {isAr ? 'إذا كان اليوم جمعة فراجع جدول الجمعة، أو تحقق من الجدول الكامل.' : 'If today is Friday, check Friday duty or view the full roster.'}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            {nextUpcomingShift && (
+                                                <div className="text-xs font-bold text-indigo-700 font-mono tabular-nums">
+                                                    {isAr ? 'القادم: ' : 'Next: '}
+                                                    {nextUpcomingShift.date}
+                                                    {nextUpcomingShift.shifts?.[0] ? ` · ${formatTime12(nextUpcomingShift.shifts[0].start)}` : ''}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* 2. FILTER BAR + COMPACT/DETAILED SWITCHER + PERSONAL NOTES */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+                            {/* Date Filter Tabs */}
+                            <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+                                {isViewingCurrentMonth && hasDatedSchedules && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            onClick={() => setScheduleFilter('upcoming')}
+                                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
+                                                scheduleFilter === 'upcoming'
+                                                    ? 'bg-slate-900 text-white'
+                                                    : 'text-slate-600 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            {isAr ? `اليوم والقادم (${filterCounts.upcoming})` : `Today & Upcoming (${filterCounts.upcoming})`}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setScheduleFilter('week')}
+                                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
+                                                scheduleFilter === 'week'
+                                                    ? 'bg-slate-900 text-white'
+                                                    : 'text-slate-600 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            {isAr ? `هذا الأسبوع (${filterCounts.week})` : `This Week (${filterCounts.week})`}
+                                        </button>
+                                    </>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setScheduleFilter('all')}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
+                                        scheduleFilter === 'all'
+                                            ? 'bg-slate-900 text-white'
+                                            : 'text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    {isAr ? `كل الشهر (${filterCounts.all})` : `Full Month (${filterCounts.all})`}
+                                </button>
+                                {filterCounts.off > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setScheduleFilter('off')}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
+                                            scheduleFilter === 'off'
+                                                ? 'bg-teal-700 text-white'
+                                                : 'text-slate-600 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        {isAr ? `أيام الراحة والإجازات (${filterCounts.off})` : `OFF & Leaves (${filterCounts.off})`}
+                                    </button>
+                                )}
+                            </div>
+
+                            {/* Right Tools: Layout Switch + Personal Notes */}
+                            <div className="flex items-center gap-2">
+                                <div className="flex bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+                                    <button
+                                        type="button"
+                                        onClick={() => { setCardsLayout('compact'); setLayoutTouchedByUser(true); }}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                                            cardsLayout === 'compact'
+                                                ? 'bg-indigo-50 text-indigo-700'
+                                                : 'text-slate-500 hover:text-slate-800'
+                                        }`}
+                                    >
+                                        <i className="fas fa-list-ul"></i>
+                                        <span>{isAr ? 'قائمة يومية' : 'Timeline'}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setCardsLayout('detailed'); setLayoutTouchedByUser(true); }}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                                            cardsLayout === 'detailed'
+                                                ? 'bg-indigo-50 text-indigo-700'
+                                                : 'text-slate-500 hover:text-slate-800'
+                                        }`}
+                                    >
+                                        <i className="fas fa-ticket-alt"></i>
+                                        <span>{isAr ? 'بطاقات' : 'Cards'}</span>
+                                    </button>
+                                </div>
+
+                                <button
+                                    onClick={() => setIsNoteOpen(!isNoteOpen)}
+                                    className={`text-xs font-bold px-3 py-1.5 rounded-xl border transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                                        isNoteOpen
+                                            ? 'bg-amber-100 text-amber-900 border-amber-200'
+                                            : 'bg-white text-slate-600 border-slate-200 hover:bg-amber-50'
+                                    }`}
+                                >
+                                    <i className="fas fa-sticky-note"></i>
+                                    <span>{isNoteOpen ? (isAr ? 'إخفاء الملاحظات' : 'Hide Notes') : (isAr ? 'ملاحظات' : 'Notes')}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 3. SCHEDULE CONTENT (EMPTY FILTER / COMPACT TIMELINE / DETAILED CARDS) */}
+                        {visibleSchedules.length === 0 ? (
+                            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
+                                <p className="text-sm font-bold text-slate-600">
+                                    {isAr ? 'لا توجد أيام مطابقة لهذا الفلتر.' : 'No shifts match the selected filter.'}
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => setScheduleFilter('all')}
+                                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                                >
+                                    {isAr ? 'عرض جميع أيام الشهر' : 'Show Full Month'}
+                                </button>
+                            </div>
+                        ) : cardsLayout === 'compact' ? (
+                            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden divide-y divide-slate-100">
+                                {visibleSchedules.map((sch) => {
+                                    const meta = resolveScheduleDisplayMeta(sch);
+                                    const locName = getLocationName(sch);
+                                    const dObj = sch.date ? parseDateString(sch.date) : null;
+                                    const isTodayRow = Boolean(sch.date && sch.date === todayIso);
+                                    const isPastRow = Boolean(sch.date && sch.date < todayIso);
+                                    const isPunched = Boolean(sch.date && punchedDates.has(sch.date));
+                                    const isExpanded = expandedRowId === sch.id;
+
+                                    return (
+                                        <div
+                                            key={sch.id}
+                                            className={`transition-colors ${
+                                                isTodayRow
+                                                    ? 'bg-amber-50/60'
+                                                    : meta.isRotatingOffTicket
+                                                        ? 'bg-teal-50/30'
+                                                        : 'hover:bg-slate-50/70'
+                                            }`}
+                                        >
+                                            <button
+                                                type="button"
+                                                onClick={() => setExpandedRowId(isExpanded ? null : sch.id)}
+                                                className="w-full text-start px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
+                                            >
+                                                {/* Date + Location */}
+                                                <div className="flex items-center gap-3.5 min-w-0">
+                                                    {sch.date && dObj ? (
+                                                        <div className={`w-12 h-12 rounded-xl flex flex-col items-center justify-center shrink-0 border tabular-nums ${
+                                                            isTodayRow
+                                                                ? 'bg-slate-900 text-white border-slate-900'
+                                                                : meta.isRotatingOffTicket
+                                                                    ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                                                    : isPastRow
+                                                                        ? 'bg-slate-100 text-slate-500 border-slate-200'
+                                                                        : 'bg-white text-slate-800 border-slate-200'
+                                                        }`}>
+                                                            <span className="text-base font-black leading-none">{dObj.getDate()}</span>
+                                                            <span className="text-[10px] font-bold opacity-80 mt-0.5">
+                                                                {dObj.toLocaleString(isAr ? 'ar-EG' : 'en-US', { weekday: 'short' })}
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
+                                                            <i className={`fas ${meta.status.icon || 'fa-calendar-alt'}`}></i>
+                                                        </div>
+                                                    )}
+
+                                                    <div className="min-w-0">
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <span className={`font-black text-sm truncate ${
+                                                                meta.isRotatingOffTicket ? 'text-teal-900' : 'text-slate-900'
+                                                            }`}>
+                                                                {locName}
+                                                            </span>
+                                                            {isTodayRow && (
+                                                                <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider">
+                                                                    • {isAr ? 'اليوم' : 'Today'}
+                                                                </span>
+                                                            )}
+                                                            {isPastRow && !meta.isRotatingOffTicket && sch.locationId !== 'LEAVE_ACTION' && (
+                                                                <span className={`text-[10px] font-bold ${isPunched ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                                                    {isPunched
+                                                                        ? (isAr ? '✓ حضور مسجل' : '✓ Punched')
+                                                                        : (isAr ? '• غير مسجل' : '• Unrecorded')}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-xs text-slate-500 truncate mt-0.5">
+                                                            {sch.date ? (
+                                                                <>
+                                                                    <span>{meta.translatedNote || meta.titleInfo.shiftTitle}</span>
+                                                                    {sch.isShortDay && (
+                                                                        <span className="text-cyan-700 font-bold ms-2">
+                                                                            ({isAr ? 'يوم 8 ساعات' : '8h Short Day'})
+                                                                        </span>
+                                                                    )}
+                                                                </>
+                                                            ) : (
+                                                                <span className="font-mono tabular-nums">
+                                                                    {formatDateLocalized(sch.validFrom || (sch.month ? `${sch.month}-01` : ''), isAr)}
+                                                                    {' → '}
+                                                                    {formatDateLocalized(sch.validTo, isAr)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* Times / OFF Status + Chevron */}
+                                                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                                    {meta.isRotatingOffTicket ? (
+                                                        <span className="text-xs font-black text-teal-700 flex items-center gap-1.5">
+                                                            <i className="fas fa-couch"></i>
+                                                            <span>{isAr ? 'راحة أسبوعية (OFF)' : 'Rotating OFF'}</span>
+                                                        </span>
+                                                    ) : sch.locationId === 'LEAVE_ACTION' ? (
+                                                        <span className="text-xs font-black text-rose-700">
+                                                            {isAr ? meta.status.subLabel : meta.status.label}
+                                                        </span>
+                                                    ) : (
+                                                        <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
+                                                            {meta.displayShifts.map((s, sIdx) => {
+                                                                const dur = calculateShiftDuration(s.start, s.end, isAr);
+                                                                return (
+                                                                    <div key={sIdx} className="flex items-center gap-2">
+                                                                        <span className="font-black text-slate-800">
+                                                                            {formatTime12(s.start)} – {formatTime12(s.end)}
+                                                                        </span>
+                                                                        {dur && (
+                                                                            <span className="text-slate-500 font-sans font-bold">
+                                                                                ({dur})
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                    <i className={`fas fa-chevron-${isExpanded ? 'up' : 'down'} text-slate-300 text-xs`}></i>
+                                                </div>
+                                            </button>
+
+                                            {isExpanded && (
+                                                <div className="px-4 pb-3.5 pt-1 border-t border-slate-100 bg-slate-50/70 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                                                    <div className="space-y-0.5">
+                                                        {sch.date && (
+                                                            <div className="font-mono tabular-nums text-[11px] text-slate-500">
+                                                                {isAr ? 'التاريخ:' : 'Date:'} {sch.date}
+                                                            </div>
+                                                        )}
+                                                        {(meta.translatedNote || sch.description || sch.actionDetails?.description) && (
+                                                            <div className="font-semibold text-slate-700">
+                                                                {meta.translatedNote || sch.description || sch.actionDetails?.description}
+                                                            </div>
+                                                        )}
+                                                        {!meta.translatedNote && !sch.description && !sch.actionDetails?.description && (
+                                                            <div className="text-slate-500">
+                                                                {meta.titleInfo.secondary}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setCardsLayout('detailed'); setLayoutTouchedByUser(true); }}
+                                                        className="text-indigo-600 hover:text-indigo-800 font-bold text-[11px]"
+                                                    >
+                                                        {isAr ? 'فتح عرض البطاقات التفصيلي ←' : 'Switch to Detailed Cards →'}
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 gap-8">
+                            {visibleSchedules.map((sch) => {
+                                const status = getTicketStatus(sch);
+                                const gradientClass = getGradient(status.theme || 'blue', status.grayscale || false, status.isRamadan, status.isEid, status.isNational, status.isAbsent);
+                                
+                                let detailedDesc = sch.note && SHIFT_DESCRIPTIONS[sch.note] ? SHIFT_DESCRIPTIONS[sch.note] : '';
+                                let customNote = '';
+                                if (sch.note && !SHIFT_DESCRIPTIONS[sch.note] && sch.locationId !== 'LEAVE_ACTION') {
+                                    const parts = sch.note.split(' - ');
+                                    if (sch.locationId === 'Holiday Shift') {
+                                        if (parts.length > 2) customNote = parts.slice(2).join(' - ');
+                                    } else {
+                                        if (parts.length > 1) { customNote = parts.slice(1).join(' - '); } else if (sch.note !== sch.locationId) { customNote = sch.note; }
+                                    }
+                                }
+                                customNote = translateKnownScheduleText(customNote, isAr);
+                                
+                                const isRotatingOffTicket = Boolean(
+                                    sch.isRotatingOff || (sch.locationId || '').toLowerCase().includes('rotating off')
+                                );
+                                let displayShifts = sch.shifts;
+                                if (isRotatingOffTicket) {
+                                    displayShifts = [];
+                                } else {
+                                    if (!displayShifts || displayShifts.length === 0 || (displayShifts.length === 1 && displayShifts[0].start === '08:00' && displayShifts[0].end === '16:00' && sch.note && sch.note.match(/\d/))) {
+                                        const extracted = parseMultiShifts(sch.note || "");
+                                        if (extracted.length > 0) displayShifts = extracted;
+                                    }
+                                    if (!displayShifts || displayShifts.length === 0) displayShifts = [{ start: '08:00', end: '16:00' }];
+                                }
+
+                                const titleInfo = getScheduleBilingualInfo(sch, status, isAr);
                         
                         let effectiveValidFrom = sch.validFrom;
                         let effectiveValidTo = sch.validTo;
@@ -1925,6 +2611,22 @@ const UserSchedule: React.FC = () => {
                                                     </div>
                                                 </div>
                                             </div>
+                                        ) : isRotatingOffTicket ? (
+                                            <div className="mt-auto pt-2">
+                                                <div className="bg-black/30 backdrop-blur-md rounded-2xl p-4 border border-white/15 flex items-center gap-3">
+                                                    <div className="w-10 h-10 rounded-xl bg-teal-400/20 border border-teal-300/40 text-teal-200 flex items-center justify-center shrink-0">
+                                                        <i className="fas fa-couch"></i>
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-sm font-black text-white">
+                                                            {dir === 'rtl' ? 'يوم راحة أسبوعي (أوف دوّار)' : 'Weekly Rotating OFF Day'}
+                                                        </p>
+                                                        <p className="text-xs text-white/75 font-semibold">
+                                                            {dir === 'rtl' ? 'لا يوجد دوام مطلوب في هذا اليوم' : 'No shift attendance required on this date'}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            </div>
                                         ) : !status.isAbsent && (
                                             <div className="mt-auto pt-2 space-y-3">
                                                 {displayShifts.map((s, i) => {
@@ -2170,6 +2872,8 @@ const UserSchedule: React.FC = () => {
                             </div>
                         );
                     })}
+                    </div>
+                        )}
                     </div>
                 )
             )}

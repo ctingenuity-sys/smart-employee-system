@@ -6,9 +6,18 @@ import { GenderBadge, GenderFilterSegment } from './GenderIndicator';
 interface StaffSidebarProps {
     users: User[];
     onOpenStaffHistory?: (user: User) => void;
+    generalAssignedMap?: Map<string, string>;
+    extendedAssignedMap?: Map<string, string>;
+    activeScheduleTab?: string;
 }
 
-const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }) => {
+const StaffSidebar: React.FC<StaffSidebarProps> = ({
+    users,
+    onOpenStaffHistory,
+    generalAssignedMap,
+    extendedAssignedMap,
+    activeScheduleTab,
+}) => {
     const { language, dir } = useLanguage();
     const isAr = language === 'ar' || dir === 'rtl';
     const isEn = !isAr;
@@ -16,6 +25,7 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
     const [search, setSearch] = useState('');
     const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>('all');
     const [roleFilter, setRoleFilter] = useState<'all' | 'doctor' | 'staff'>('all');
+    const [onlyAvailable, setOnlyAvailable] = useState(false);
 
     // Filter out supervisors and administrators unless desired
     const staffPool = useMemo(() => {
@@ -68,6 +78,11 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
             if (genderFilter === 'male' && u.gender !== 'male') return false;
             if (genderFilter === 'female' && u.gender !== 'female') return false;
 
+            // Only unassigned filter
+            if (onlyAvailable && (generalAssignedMap?.has(u.id) || extendedAssignedMap?.has(u.id))) {
+                return false;
+            }
+
             // Search term match
             if (!search.trim()) return true;
             const q = search.toLowerCase().trim();
@@ -77,7 +92,7 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
             const catMatch = u.jobCategory && String(u.jobCategory).toLowerCase().includes(q);
             return Boolean(nameMatch || emailMatch || numMatch || catMatch);
         });
-    }, [staffPool, genderFilter, roleFilter, search]);
+    }, [staffPool, genderFilter, roleFilter, search, onlyAvailable, generalAssignedMap, extendedAssignedMap]);
 
     const handleDragStart = (e: React.DragEvent, user: User) => {
         // Send JSON data with ID, Name, and Gender
@@ -154,7 +169,7 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
                 </div>
 
                 {/* Gender Quick Selector */}
-                <div className="mb-2.5 flex justify-center">
+                <div className="mb-2 flex justify-center">
                     <GenderFilterSegment
                         current={genderFilter}
                         onChange={setGenderFilter}
@@ -163,6 +178,22 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
                         size="sm"
                     />
                 </div>
+
+                {/* Hide Assigned Staff Toggle */}
+                {(generalAssignedMap || extendedAssignedMap) && (
+                    <button
+                        type="button"
+                        onClick={() => setOnlyAvailable(v => !v)}
+                        className={`w-full mb-2.5 py-1.5 px-2.5 rounded-xl text-[11px] font-black border transition-all flex items-center justify-center gap-1.5 ${
+                            onlyAvailable
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                    >
+                        <i className={`fas ${onlyAvailable ? 'fa-check-circle' : 'fa-filter'}`}></i>
+                        <span>{isAr ? 'عرض غير المجدولين فقط' : 'Show Unassigned Only'}</span>
+                    </button>
+                )}
 
                 {/* Search Bar */}
                 <div className="relative">
@@ -189,6 +220,11 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
                 {filteredUsers.map(user => {
                     const isFemale = user.gender === 'female';
                     const isMale = user.gender === 'male';
+                    const generalSec = generalAssignedMap?.get(user.id);
+                    const extendedGrp = extendedAssignedMap?.get(user.id);
+                    const inOtherTab =
+                        (activeScheduleTab === 'extended' && Boolean(generalSec)) ||
+                        (activeScheduleTab === 'general' && Boolean(extendedGrp));
 
                     return (
                         <div 
@@ -196,7 +232,9 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
                             draggable
                             onDragStart={(e) => handleDragStart(e, user)}
                             className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all cursor-grab active:cursor-grabbing group hover:shadow-md ${
-                                isFemale
+                                inOtherTab
+                                    ? 'bg-slate-50 border-amber-200/80 opacity-65'
+                                    : isFemale
                                     ? 'bg-pink-50/30 border-pink-100 hover:border-pink-300 hover:bg-pink-50/70'
                                     : isMale
                                     ? 'bg-sky-50/30 border-sky-100 hover:border-sky-300 hover:bg-sky-50/70'
@@ -269,6 +307,20 @@ const StaffSidebar: React.FC<StaffSidebarProps> = ({ users, onOpenStaffHistory }
                                         </span>
                                     )}
                                 </div>
+                                {(generalSec || extendedGrp) && (
+                                    <div className="flex flex-wrap gap-1 mt-1">
+                                        {generalSec && (
+                                            <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 truncate max-w-[140px]">
+                                                {isAr ? 'العام:' : 'Gen:'} {generalSec}
+                                            </span>
+                                        )}
+                                        {extendedGrp && (
+                                            <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200 truncate max-w-[140px]">
+                                                {isAr ? 'ممتد:' : 'Ext:'} {extendedGrp}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             <i className="fas fa-grip-vertical text-slate-300 text-xs opacity-0 group-hover:opacity-100 transition-opacity"></i>

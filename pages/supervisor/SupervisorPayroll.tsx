@@ -652,8 +652,9 @@ const SupervisorPayroll: React.FC = () => {
       return /sick|مرض|مرضية|مرضي|سكليف|سيكليف|طبي|طبية|medical/i.test(txt);
     };
 
-    // Track dates covered by approved leaves to avoid false absences
+    // Track dates covered by approved leaves & rotating OFF days to avoid false absences
     const coveredDatesByUser: Record<string, Set<string>> = {};
+    const scheduledHoursByUserDate: Record<string, number> = {};
 
     // Smart Attendance Analyzer data maps
     const analyzerOvertimeMap: Record<string, number> = {};
@@ -842,6 +843,21 @@ const SupervisorPayroll: React.FC = () => {
               sickDatesByUser[mId].add(sDate);
               coveredDatesByUser[mId].add(sDate);
               return;
+            }
+            // Cover weekly Rotating OFF days so payroll does not count them as absences
+            if (
+              sDate >= pStartStr &&
+              sDate <= pEndStr &&
+              (sData.isRotatingOff ||
+                (sData.locationId || '').toLowerCase().includes('rotating off') ||
+                (sData.note || '').toLowerCase().includes('off - weekly rotation'))
+            ) {
+              coveredDatesByUser[mId].add(sDate);
+              return;
+            }
+            // Track scheduled hours for 10h extended shifts so normal 10h days are not counted as overtime
+            if (sDate >= pStartStr && sDate <= pEndStr && typeof sData.scheduledHours === 'number' && sData.scheduledHours > 0) {
+              scheduledHoursByUserDate[`${mId}_${sDate}`] = sData.scheduledHours;
             }
             // NOTE: Scheduled Fridays without biometric punch are intentionally NOT added to fridayDatesByUser
           }
@@ -1091,9 +1107,11 @@ const SupervisorPayroll: React.FC = () => {
               dailyHours = dur;
             }
 
-            // Overtime: daily hours > 9 hours
-            if (dailyHours > 9) {
-              totalOvertime += (dailyHours - 9);
+            // Overtime: daily hours > 9 hours (or > scheduledHours + 0.5 for 10h extended shifts)
+            const expectedScheduled = scheduledHoursByUserDate[`${s.id}_${dateStr}`];
+            const otCapHours = expectedScheduled ? Math.max(9, expectedScheduled + 0.5) : 9;
+            if (dailyHours > otCapHours) {
+              totalOvertime += (dailyHours - otCapHours);
             }
 
             // Lateness: arrival after 8:15 AM

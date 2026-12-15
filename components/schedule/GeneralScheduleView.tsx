@@ -4,6 +4,7 @@ import { ModalityColumn, CommonDuty } from '../../types';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { getSoftStaffColor } from './scheduleColorUtils';
 import { GenderBadge, resolveUserGender } from './GenderIndicator';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 // Solid, Fixed Colors for Headers to look professional and consistent
 const fixedHeaderColors = [
@@ -47,6 +48,12 @@ interface GeneralScheduleViewProps {
 
   locations: { id: string; name: string }[];
   allUsers: any[];
+  extendedAssignedMap?: Map<string, string>;
+  extendedAssignedNames?: Map<string, string>;
+  onMoveFromExtendedToGeneral?: (
+      userId: string,
+      target: { type: 'column'; colIndex: number } | { type: 'duty'; dutyIndex: number }
+  ) => void;
   onOpenStaffHistory?: (staffNameOrUser: string | any) => void;
   onUpdateColumn: (index: number, newData: ModalityColumn) => void;
   onUpdateDuty: (index: number, newData: CommonDuty) => void;
@@ -70,6 +77,9 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
     scheduleNote,
     setScheduleNote,
     allUsers = [],
+    extendedAssignedMap,
+    extendedAssignedNames,
+    onMoveFromExtendedToGeneral,
     onOpenStaffHistory,
     onUpdateColumn,
     onUpdateDuty,
@@ -79,9 +89,33 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
     onAddDuty,
     onRemoveDuty
 }) => {
-  
+  const { language, dir } = useLanguage();
+  const isAr = language === 'ar' || dir === 'rtl';
+
   const [draggedItem, setDraggedItem] = useState<{ colIndex: number, staffIndex: number } | null>(null);
   const [draggedColIndex, setDraggedColIndex] = useState<number | null>(null);
+  const [blockedDropAlert, setBlockedDropAlert] = useState<{
+      userId: string;
+      userName: string;
+      groupTitle: string;
+      target: { type: 'column'; colIndex: number } | { type: 'duty'; dutyIndex: number };
+  } | null>(null);
+
+  const findExtendedConflict = (staffId?: string, staffName?: string): { userId: string; groupTitle: string } | null => {
+      if (staffId && extendedAssignedMap?.has(staffId)) {
+          return { userId: staffId, groupTitle: extendedAssignedMap.get(staffId)! };
+      }
+      const cleanName = (staffName || '').replace(/[（(].*?[）)]/g, '').trim().toLowerCase();
+      if (!cleanName) return null;
+      const matchedUser = allUsers.find(u => (u.name || '').trim().toLowerCase() === cleanName);
+      if (matchedUser && extendedAssignedMap?.has(matchedUser.id)) {
+          return { userId: matchedUser.id, groupTitle: extendedAssignedMap.get(matchedUser.id)! };
+      }
+      if (extendedAssignedNames?.has(cleanName)) {
+          return { userId: matchedUser?.id || '', groupTitle: extendedAssignedNames.get(cleanName)! };
+      }
+      return null;
+  };
 
   // --- Helpers ---
   const highlightMatch = (text: string) => {
@@ -214,6 +248,17 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
           const rawData = e.dataTransfer.getData('application/react-dnd-staff');
           if (rawData) {
               const staffData = JSON.parse(rawData);
+              const conflict = findExtendedConflict(staffData.id, staffData.name);
+              if (conflict) {
+                  setBlockedDropAlert({
+                      userId: conflict.userId || staffData.id,
+                      userName: staffData.name,
+                      groupTitle: conflict.groupTitle,
+                      target: { type: 'column', colIndex: targetColIndex },
+                  });
+                  return;
+              }
+              setBlockedDropAlert(null);
               const newCols = [...data];
               newCols[targetColIndex].staff.push({ 
                   name: staffData.name, 
@@ -232,6 +277,17 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
           const rawData = e.dataTransfer.getData('application/react-dnd-staff');
           if (rawData) {
               const staffData = JSON.parse(rawData);
+              const conflict = findExtendedConflict(staffData.id, staffData.name);
+              if (conflict) {
+                  setBlockedDropAlert({
+                      userId: conflict.userId || staffData.id,
+                      userName: staffData.name,
+                      groupTitle: conflict.groupTitle,
+                      target: { type: 'duty', dutyIndex },
+                  });
+                  return;
+              }
+              setBlockedDropAlert(null);
               const newDuties = [...commonDuties];
               newDuties[dutyIndex].staff.push({
                   name: staffData.name,
@@ -378,13 +434,14 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
             {column.staff.map((staff, staffIndex) => {
             const staffColor = getStaffColor(staff.name);
             const staffGender = staff.gender || resolveUserGender(staff.name, allUsers);
+            const staffExtConflict = isEditing ? findExtendedConflict(staff.userId, staff.name) : null;
             return (
                 <div 
                     key={staffIndex}
                     draggable={isEditing}
                     onDragStart={(e) => onStaffDragStart(e, colIndex, staffIndex)} 
                     className={`relative rounded-xl border transition-all group flex flex-col items-center justify-center print-color-adjust-exact p-3 w-full shadow-sm z-10
-                            ${isMatched(staff.name) && !isEditing ? 'bg-yellow-50 border-yellow-400 ring-2 ring-yellow-200' : staffColor} 
+                            ${staffExtConflict ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-200' : isMatched(staff.name) && !isEditing ? 'bg-yellow-50 border-yellow-400 ring-2 ring-yellow-200' : staffColor} 
                         ${isEditing ? 'cursor-grab active:cursor-grabbing hover:border-blue-300' : ''} 
                         print:p-0.5 print:rounded-md print:border print:mb-0.5 print:min-h-0 print:shadow-none`}
                 >
@@ -396,6 +453,14 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                     >
                         <i className="fas fa-times text-[10px]"></i>
                     </button>
+                )}
+
+                {staffExtConflict && (
+                    <div className="w-full text-center text-[9px] font-black text-rose-700 bg-rose-100 border border-rose-300 rounded px-1.5 py-0.5 mb-1 print:hidden" dir={dir}>
+                        {isAr
+                            ? `متعارض: موجود في الورديات الممتدة (${staffExtConflict.groupTitle})`
+                            : `Conflict: Assigned in Extended Shifts (${staffExtConflict.groupTitle})`}
+                    </div>
                 )}
 
                 <div className={`flex flex-col items-center gap-0 w-full justify-center`}>
@@ -625,6 +690,42 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
   return (
     <div className="space-y-8 animate-fade-in print:space-y-1 print:w-full print:bg-white print:text-left print:pb-8" dir="ltr">
       
+      {/* Blocked Cross-Schedule Drop Alert */}
+      {isEditing && blockedDropAlert && (
+          <div className="print:hidden bg-rose-50 border border-rose-300 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3" dir={dir}>
+              <div className="flex items-center gap-2 text-xs font-black text-rose-900">
+                  <i className="fas fa-ban text-rose-600"></i>
+                  <span>
+                      {isAr
+                          ? `لا يمكن إضافة «${blockedDropAlert.userName}» في الجدول العام لأنه مجدول حالياً في الورديات الممتدة (${blockedDropAlert.groupTitle}).`
+                          : `Cannot add "${blockedDropAlert.userName}" to General Duty because they are currently assigned in Extended Shifts (${blockedDropAlert.groupTitle}).`}
+                  </span>
+              </div>
+              <div className="flex items-center gap-2">
+                  {onMoveFromExtendedToGeneral && blockedDropAlert.userId && (
+                      <button
+                          type="button"
+                          onClick={() => {
+                              onMoveFromExtendedToGeneral(blockedDropAlert.userId, blockedDropAlert.target);
+                              setBlockedDropAlert(null);
+                          }}
+                          className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5"
+                      >
+                          <i className="fas fa-exchange-alt"></i>
+                          {isAr ? 'نقل من الممتدة إلى هنا' : 'Move from Extended Shifts'}
+                      </button>
+                  )}
+                  <button
+                      type="button"
+                      onClick={() => setBlockedDropAlert(null)}
+                      className="text-rose-500 hover:text-rose-700 text-xs font-bold px-2"
+                  >
+                      {isAr ? 'إغلاق' : 'Close'}
+                  </button>
+              </div>
+          </div>
+      )}
+
       {/* Title Input (Local, but updates shared state) */}
       <div className="print:hidden mb-4">
           <label className="text-[10px] uppercase font-bold text-slate-400 mb-1 block">Schedule Title</label>
@@ -815,10 +916,18 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                 {duty.staff.map((s, sIndex) => {
                     const dutyStaffColor = getStaffColor(s.name);
                     const dutyGender = s.gender || resolveUserGender(s.name, allUsers);
+                    const dutyExtConflict = isEditing ? findExtendedConflict(s.userId, s.name) : null;
                     return (
                         <div key={sIndex} className="relative group w-full print:w-auto print:flex-1 print:min-w-[80px]">
                             {isEditing ? (
-                                <div className="flex flex-col gap-1 bg-white p-1 rounded border border-slate-200 shadow-sm print:hidden">
+                                <div className={`flex flex-col gap-1 p-1 rounded border shadow-sm print:hidden ${dutyExtConflict ? 'bg-rose-50 border-rose-400' : 'bg-white border-slate-200'}`}>
+                                    {dutyExtConflict && (
+                                        <div className="text-[9px] font-black text-rose-700 bg-rose-100 rounded px-1.5 py-0.5 text-center" dir={dir}>
+                                            {isAr
+                                                ? `متعارض: في الورديات الممتدة (${dutyExtConflict.groupTitle})`
+                                                : `Conflict: In Extended Shifts (${dutyExtConflict.groupTitle})`}
+                                        </div>
+                                    )}
                                     <div className="flex items-center gap-1">
                                         {s.shiftType === 'morning' && <i className="fas fa-sun text-amber-500 text-xs"></i>}
                                         {s.shiftType === 'evening' && <i className="fas fa-cloud-sun text-orange-500 text-xs"></i>}

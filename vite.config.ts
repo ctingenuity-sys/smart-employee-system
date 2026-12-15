@@ -65,7 +65,7 @@ export default defineConfig({
         importScripts: ['/sw-push-handler.js'],
         globPatterns: ['**/*.{js,css,html,png,svg,json}'],
         globIgnores: ['**/version.json'],
-        navigateFallbackDenylist: [/^\/version\.json/],
+        navigateFallbackDenylist: [/^\/version\.json/, /^\/api\//],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/cdn\.tailwindcss\.com\/.*/i,

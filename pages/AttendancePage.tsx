@@ -840,7 +840,7 @@ const AttendancePage: React.FC = () => {
         const authOptData = await authOptRes.json().catch(() => ({}));
 
         if (!authOptRes.ok) {
-            throw new Error(authOptData.error || 'تعذر تهيئة التحقق من البصمة.');
+            throw new Error(authOptData.error || `تعذر تهيئة التحقق من البصمة (HTTP ${authOptRes.status}).`);
         }
 
         // 2A. First-time device registration via server challenge
@@ -855,7 +855,7 @@ const AttendancePage: React.FC = () => {
             });
             const regOptData = await regOptRes.json().catch(() => ({}));
             if (!regOptRes.ok) {
-                throw new Error(regOptData.error || 'تعذر بدء تسجيل الجهاز.');
+                throw new Error(regOptData.error || `تعذر بدء تسجيل الجهاز (HTTP ${regOptRes.status}).`);
             }
 
             const regCredential = await registerDeviceWithChallenge(regOptData.options);
@@ -875,7 +875,7 @@ const AttendancePage: React.FC = () => {
             });
             const regVerifyData = await regVerifyRes.json().catch(() => ({}));
             if (!regVerifyRes.ok || !regVerifyData.verified) {
-                throw new Error(regVerifyData.error || 'فشل تأكيد تسجيل البصمة على الخادم.');
+                throw new Error(regVerifyData.error || `فشل تأكيد تسجيل البصمة على الخادم (HTTP ${regVerifyRes.status}).`);
             }
 
             setUserProfile((prev: any) => ({

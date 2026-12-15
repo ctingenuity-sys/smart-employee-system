@@ -159,9 +159,23 @@ async function verifyFirebaseBearerToken(req: Request): Promise<VerifiedFirebase
 
 // --- Origin & RP ID Helpers ---
 function getRequestHostAndOrigins(req: Request) {
-  const rawHost = (req.get('x-forwarded-host') || req.get('host') || 'localhost:3000')
+  let rawHost = (req.get('x-forwarded-host') || req.get('host') || 'localhost:3000')
     .split(',')[0]
     .trim();
+  const reqOrigin = req.get('origin');
+
+  // If behind a proxy that rewrote Host to loopback without forwarding x-forwarded-host,
+  // derive the public host from the HTTPS Origin header so WebAuthn rpID matches the browser.
+  if (
+    (rawHost.startsWith('localhost') || rawHost.startsWith('127.0.0.1') || rawHost.startsWith('0.0.0.0')) &&
+    reqOrigin &&
+    reqOrigin.startsWith('https://')
+  ) {
+    try {
+      rawHost = new URL(reqOrigin).host;
+    } catch {}
+  }
+
   const rpID = rawHost.split(':')[0];
   const isLocal = rpID === 'localhost' || rpID === '127.0.0.1';
 

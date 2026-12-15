@@ -497,10 +497,11 @@ export function createBiometricAttendanceRouter(): Router {
         userDisplayName: displayName,
         timeout: 60000,
         attestationType: 'none',
+        supportedAlgorithmIDs: [-7, -257],
         authenticatorSelection: {
           authenticatorAttachment: 'platform',
           userVerification: 'required',
-          residentKey: 'discouraged',
+          residentKey: 'preferred',
           requireResidentKey: false,
         },
       });
@@ -519,6 +520,7 @@ export function createBiometricAttendanceRouter(): Router {
 
       return res.json({ options, challengeToken });
     } catch (err: any) {
+      console.error('[Biometric register-options]', err);
       return res.status(err?.status || 500).json({ error: err?.message || 'Registration options failed' });
     }
   });
@@ -646,7 +648,7 @@ export function createBiometricAttendanceRouter(): Router {
       if (!String(userDoc.biometricId).startsWith('WA_') || !userDoc.biometricPublicKey) {
         return res.status(409).json({
           code: 'RESET_REQUIRED',
-          error: 'تحديث أمني: يرجى طلب إعادة ضبط البصمة من المشرف لتفعيل التشفير الجديد على جهازك.',
+          error: 'هذا الهاتف مسجل بالنظام القديم؛ يرجى طلب (فك ارتباط الجهاز) من المشرف مرة واحدة لتفعيل البصمة المشفرة الجديدة.',
         });
       }
 
@@ -676,6 +678,7 @@ export function createBiometricAttendanceRouter(): Router {
 
       return res.json({ needsRegistration: false, options, challengeToken });
     } catch (err: any) {
+      console.error('[Biometric auth-options]', err);
       return res.status(err?.status || 500).json({ error: err?.message || 'Auth options failed' });
     }
   });

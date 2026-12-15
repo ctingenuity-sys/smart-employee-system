@@ -99,7 +99,7 @@ export const registerDeviceWithChallenge = async (optionsJSON: any): Promise<Web
         authenticatorSelection: {
             authenticatorAttachment: 'platform',
             userVerification: 'required',
-            residentKey: 'discouraged',
+            residentKey: 'preferred',
             requireResidentKey: false,
             ...(optionsJSON.authenticatorSelection || {}),
         },

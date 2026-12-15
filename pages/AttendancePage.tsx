@@ -1106,8 +1106,10 @@ const AttendancePage: React.FC = () => {
 
                 } catch (innerError: any) {
                     console.error(innerError);
+                    const errMsg = innerError?.message || 'حدث خطأ أثناء تسجيل البصمة.';
                     setStatus('ERROR');
-                    setErrorDetails({ title: 'Process Error', msg: innerError.message });
+                    setErrorDetails({ title: 'Process Error', msg: errMsg });
+                    setToast({ msg: errMsg, type: 'error' });
                     playSound('error');
                     releaseLock();
                 }
@@ -1127,6 +1129,7 @@ const AttendancePage: React.FC = () => {
                         if (err.code === 3) errorMsg = t('att.err.gpsTimeout');
                         setStatus('ERROR');
                         setErrorDetails({ title: 'GPS Failed', msg: errorMsg });
+                        setToast({ msg: errorMsg, type: 'error' });
                         playSound('error');
                         setTimeout(() => setStatus('IDLE'), 3000);
                         releaseLock();
@@ -1145,6 +1148,7 @@ const AttendancePage: React.FC = () => {
             }
             
             setErrorDetails({ title: 'Auth Failed', msg: userMsg });
+            setToast({ msg: userMsg, type: 'error' });
             playSound('error');
             releaseLock();
         }
@@ -1668,8 +1672,8 @@ const AttendancePage: React.FC = () => {
                                  status === 'ERROR' ? (errorDetails.title || t('att.punch.error')) : status}
                             </span>
 
-                            {/* English Status Tag */}
-                            <span className="text-[10px] sm:text-[11px] font-bold tracking-wider opacity-80 uppercase text-center px-4 mt-0.5 z-10 line-clamp-1">
+                            {/* English / Error Status Tag */}
+                            <span className={`text-[10px] sm:text-[11px] font-bold tracking-wider opacity-90 text-center px-4 mt-0.5 z-10 ${status === 'ERROR' ? 'line-clamp-3 leading-snug' : 'uppercase line-clamp-1'}`}>
                                 {status === 'IDLE' ? (visualState.mainText) :
                                  status === 'ERROR' ? errorDetails.msg : 
                                  status === 'SUCCESS' ? t('att.punch.verified') : visualState.subText}

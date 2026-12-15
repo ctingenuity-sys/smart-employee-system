@@ -1817,10 +1817,17 @@ const SupervisorEmployees: React.FC = () => {
                                                 </td>
                                                 <td className="p-4">
                                                     {user.biometricId ? (
-                                                        <div className={`flex items-center gap-2 ${isDark ? 'text-emerald-400 bg-emerald-950/40 border-emerald-800' : 'text-emerald-600 bg-emerald-50 border-emerald-100'} px-2 py-1 rounded border w-fit`}>
-                                                            <i className="fas fa-link text-xs"></i> 
-                                                            <span className="text-[10px] font-bold">LINKED</span>
-                                                        </div>
+                                                        user.biometricPublicKey ? (
+                                                            <div className={`flex items-center gap-2 ${isDark ? 'text-emerald-400 bg-emerald-950/40 border-emerald-800' : 'text-emerald-600 bg-emerald-50 border-emerald-100'} px-2 py-1 rounded border w-fit`} title="مرتبط بتشفير V2 الكامل">
+                                                                <i className="fas fa-shield-alt text-xs"></i> 
+                                                                <span className="text-[10px] font-bold">LINKED V2</span>
+                                                            </div>
+                                                        ) : (
+                                                            <div className={`flex items-center gap-2 ${isDark ? 'text-amber-300 bg-amber-950/40 border-amber-700' : 'text-amber-700 bg-amber-50 border-amber-200'} px-2 py-1 rounded border w-fit`} title="جهاز مسجل بالنظام القديم — يحتاج فك ارتباط لمرة واحدة">
+                                                                <i className="fas fa-exclamation-triangle text-xs"></i> 
+                                                                <span className="text-[10px] font-bold">LEGACY (يحتاج تصفير)</span>
+                                                            </div>
+                                                        )
                                                     ) : (
                                                         <span className="text-slate-400 text-xs italic">No Device</span>
                                                     )}

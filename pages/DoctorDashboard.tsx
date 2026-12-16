@@ -520,7 +520,7 @@ const DoctorDashboard: React.FC = () => {
         setAllMonthlyPublishes(pubMap);
     }).catch(err => console.error("Error fetching monthly publishes", err));
     
-    if (!selectedDepartmentId) return;
+    if (!selectedDepartmentId || !auth.currentUser) return;
 
     const qAnnounce = query(collection(db, 'announcements'), where('isActive', '==', true), where('departmentId', '==', selectedDepartmentId));
     
@@ -536,6 +536,8 @@ const DoctorDashboard: React.FC = () => {
         });
       list.sort((a, b) => { const ta = a.createdAt?.seconds || 0; const tb = b.createdAt?.seconds || 0; return tb - ta; });
       setAnnouncements(list);
+    }, (err) => {
+      console.warn('Doctor announcements listener error:', err);
     });
 
     return () => {

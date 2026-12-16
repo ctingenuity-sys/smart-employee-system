@@ -18,6 +18,7 @@ import DoctorFridayScheduleView from '../components/schedule/DoctorFridaySchedul
 import ExceptionScheduleView from '../components/schedule/ExceptionScheduleView';
 import RamadanScheduleView from '../components/schedule/RamadanScheduleView';
 import ExtendedRotationScheduleView from '../components/schedule/ExtendedRotationScheduleView';
+import CoverageAnalyticsView from '../components/schedule/CoverageAnalyticsView';
 import StaffSidebar from '../components/schedule/StaffSidebar';
 import { QuickStaffRotationPopover } from '../components/schedule/QuickStaffRotationPopover';
 import { StaffSixMonthHistoryModal } from '../components/schedule/StaffSixMonthHistoryModal';
@@ -181,7 +182,7 @@ const ScheduleBuilder: React.FC = () => {
     const { t, dir, language } = useLanguage();
     const { selectedDepartmentId } = useDepartment();
     const navigate = useNavigate();
-    const [visualSubTab, setVisualSubTab] = useState<'general' | 'extended' | 'friday' | 'holiday' | 'ramadan' | 'doctor' | 'doctor_friday' | 'exceptions'>('general');
+    const [visualSubTab, setVisualSubTab] = useState<'general' | 'extended' | 'analytics' | 'friday' | 'holiday' | 'ramadan' | 'doctor' | 'doctor_friday' | 'exceptions'>('general');
     const [isEditingVisual, setIsEditingVisual] = useState(true);
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [activeTemplateId, setActiveTemplateId] = useState<string | undefined>(undefined);
@@ -1517,6 +1518,7 @@ const ScheduleBuilder: React.FC = () => {
                         {[
                             { id: 'general', label: language === 'ar' ? 'الجدول العام (General Duty)' : 'General Duty', icon: 'fa-calendar-week' },
                             { id: 'extended', label: language === 'ar' ? 'جدول الورديات الممتدة (10h)' : 'Extended Shifts Schedule (10h)', icon: 'fa-sync-alt', isExtended: true },
+                            { id: 'analytics', label: language === 'ar' ? 'تحليل التغطية والعجز' : 'Coverage Analytics', icon: 'fa-chart-area', isAnalytics: true },
                             { id: 'friday', label: language === 'ar' ? 'ورديات الجمعة (Friday)' : 'Friday Shifts', icon: 'fa-mosque' },
                             { id: 'holiday', label: language === 'ar' ? 'ورديات العيد (Holiday)' : 'Holiday Shifts', icon: 'fa-star' },
                             { id: 'ramadan', label: language === 'ar' ? 'جدول رمضان (Ramadan)' : 'Ramadan Schedule', icon: 'fa-moon', isSpecial: true }, 
@@ -1531,9 +1533,9 @@ const ScheduleBuilder: React.FC = () => {
                                     (visualSubTab as string) === tab.id 
                                         ? 'bg-slate-900 text-white shadow-md shadow-slate-900/10 scale-[1.02]' 
                                         : 'bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-100/70 hover:text-slate-800'
-                                } ${tab.isSpecial ? 'border-amber-300 text-amber-900' : ''} ${(tab as any).isExtended && visualSubTab !== tab.id ? 'border-indigo-300 text-indigo-800' : ''}`}
+                                } ${tab.isSpecial ? 'border-amber-300 text-amber-900' : ''} ${(tab as any).isExtended && visualSubTab !== tab.id ? 'border-indigo-300 text-indigo-800' : ''} ${(tab as any).isAnalytics && visualSubTab !== tab.id ? 'border-emerald-300 text-emerald-800' : ''}`}
                             >
-                                <i className={`fas ${tab.icon} ${tab.isSpecial ? 'text-amber-500' : (tab as any).isExtended && visualSubTab !== tab.id ? 'text-indigo-500' : (visualSubTab === tab.id ? 'text-indigo-400' : 'text-slate-400')}`}></i>
+                                <i className={`fas ${tab.icon} ${tab.isSpecial ? 'text-amber-500' : (tab as any).isExtended && visualSubTab !== tab.id ? 'text-indigo-500' : (tab as any).isAnalytics && visualSubTab !== tab.id ? 'text-emerald-600' : (visualSubTab === tab.id ? 'text-indigo-400' : 'text-slate-400')}`}></i>
                                 <span>{tab.label}</span>
                             </button>
                         ))}
@@ -1581,7 +1583,7 @@ const ScheduleBuilder: React.FC = () => {
                     )}
 
                     <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 p-5 min-h-[500px] print:shadow-none print:border-none print:p-0">
-                        {isEditingVisual && visualSubTab !== 'general' && visualSubTab !== 'extended' && visualSubTab !== 'exceptions' && visualSubTab !== 'ramadan' && (
+                        {isEditingVisual && visualSubTab !== 'general' && visualSubTab !== 'extended' && visualSubTab !== 'analytics' && visualSubTab !== 'exceptions' && visualSubTab !== 'ramadan' && (
                             <div className="mb-4 p-3 bg-slate-50 rounded-xl border border-dashed border-slate-300 flex items-center justify-between print:hidden">
                                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wide">Column Manager</span>
                                 <button 
@@ -1629,6 +1631,33 @@ const ScheduleBuilder: React.FC = () => {
                                 generalAssignedMap={generalAssignedMap}
                                 onMoveFromGeneralToExtended={handleMoveFromGeneralToExtended}
                                 onOpenStaffHistory={handleOpenStaffHistory}
+                            />
+                        )}
+
+                        {visualSubTab === 'analytics' && (
+                            <CoverageAnalyticsView
+                                publishMonth={publishMonth}
+                                globalStartDate={globalStartDate}
+                                globalEndDate={globalEndDate}
+                                generalData={generalData}
+                                commonDuties={commonDuties}
+                                extendedSchedule={extendedSchedule}
+                                fridayData={fridayData}
+                                fridayColumns={fridayColumns}
+                                holidayData={holidayData}
+                                holidayColumns={holidayColumns}
+                                ramadanData={ramadanData}
+                                ramadanCommonDuties={ramadanCommonDuties}
+                                ramadanFridayData={ramadanFridayData}
+                                ramadanFridayColumns={ramadanFridayColumns}
+                                ramadanStartDate={ramadanStartDate}
+                                ramadanEndDate={ramadanEndDate}
+                                exceptions={exceptions}
+                                doctorData={doctorData}
+                                doctorColumns={doctorColumns}
+                                doctorFridayData={doctorFridayData}
+                                doctorFridayColumns={doctorFridayColumns}
+                                allUsers={employees}
                             />
                         )}
                         

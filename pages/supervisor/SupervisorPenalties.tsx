@@ -90,9 +90,13 @@ const SupervisorPenalties: React.FC = () => {
         const unsubscribeUsers = onSnapshot(collection(db, 'users'), (snapshot) => {
             const fetchedUsers = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as User));
             setAllUsers(fetchedUsers.filter(u => !['admin', 'supervisor', 'manager'].includes(u.role?.toLowerCase() || '')));
+        }, (err) => {
+            console.warn('Supervisor penalties users listener error:', err);
         });
         const unsubscribePenalties = onSnapshot(query(collection(db, 'penalties'), orderBy('createdAt', 'desc')), (snapshot) => {
             setPenalties(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Penalty)));
+        }, (err) => {
+            console.warn('Supervisor penalties listener error:', err);
         });
         return () => { unsubscribeUsers(); unsubscribePenalties(); };
     }, []);

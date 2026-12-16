@@ -517,7 +517,7 @@ const AttendancePage: React.FC = () => {
 
         getDoc(doc(db, 'users', currentUserId)).then((docSnap) => {
             if(docSnap.exists()) setUserProfile(docSnap.data());
-        });
+        }).catch(err => console.warn("Failed to fetch user profile:", err));
 
         // Use todayDateKey to ensure it refreshes if the day changes
         const todayStr = getLocalDateKey(currentTime);
@@ -649,6 +649,11 @@ const AttendancePage: React.FC = () => {
                 setOverrideExpiry(null);
                 setOverrideBypassBiometric(false);
             }
+        }, (err) => {
+            console.warn("Override listener error:", err);
+            setActiveOverrideId(null);
+            setOverrideExpiry(null);
+            setOverrideBypassBiometric(false);
         });
 
         // NEW: Fetch Actions/Leaves for Today to Lock Attendance
@@ -668,6 +673,8 @@ const AttendancePage: React.FC = () => {
             } else {
                 setTodayAction(null);
             }
+        }, (err) => {
+            console.warn("Actions listener error:", err);
         });
 
         // UPDATED LOGIC: Fetch Previous, Current, AND Next Month to cover all recurring bases
@@ -678,7 +685,11 @@ const AttendancePage: React.FC = () => {
         const nextMonth = nextDate.toISOString().slice(0, 7);
 
         const qSch = query(collection(db, 'schedules'), where('userId', '==', currentUserId), where('month', 'in', [prevMonth, currentMonth, nextMonth]));
-        const unsubSch = onSnapshot(qSch, (snap) => setSchedules(snap.docs.map(d => d.data() as Schedule)));
+        const unsubSch = onSnapshot(
+            qSch,
+            (snap) => setSchedules(snap.docs.map(d => d.data() as Schedule)),
+            (err) => console.warn("Schedules listener error:", err)
+        );
 
         return () => {
             unsubLogs();

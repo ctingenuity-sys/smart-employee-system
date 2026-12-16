@@ -481,7 +481,7 @@ const SupervisorEmployees: React.FC = () => {
     }, [mainUsers, certData]);
         
     useEffect(() => {
-        if (currentAdminId) {
+        if (currentAdminId && auth.currentUser) {
             const qChecks = query(
                 collection(mainDb, 'location_checks'), 
                 where('supervisorId', '==', currentAdminId),
@@ -506,6 +506,8 @@ const SupervisorEmployees: React.FC = () => {
                         }
                     }
                 });
+            }, (err) => {
+                console.warn('Location checks listener error:', err);
             });
             return () => unsubscribe();
         }

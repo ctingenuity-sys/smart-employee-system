@@ -10,7 +10,8 @@ service cloud.firestore {
     }
 
     function isManagerial() {
-      return isSignedIn() && (
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
         callerData().get('role', '') in ['admin', 'supervisor', 'manager'] ||
         callerData().get('isAdmin', false) == true ||
         callerData().get('isSupervisor', false) == true ||

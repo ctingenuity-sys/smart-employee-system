@@ -58,12 +58,20 @@ const SupervisorMarket: React.FC = () => {
     useEffect(() => {
         const withDept = (baseQuery: any) => selectedDepartmentId ? query(baseQuery, where('departmentId', '==', selectedDepartmentId)) : baseQuery;
 
-        const unsubLocs = onSnapshot(withDept(collection(db, 'locations')), (snap: QuerySnapshot<DocumentData>) => setLocations(snap.docs.map(d => ({id:d.id, ...d.data()} as Location))));
+        const unsubLocs = onSnapshot(
+            withDept(collection(db, 'locations')),
+            (snap: QuerySnapshot<DocumentData>) => setLocations(snap.docs.map(d => ({id:d.id, ...d.data()} as Location))),
+            (err) => console.warn('Market locations listener error:', err)
+        );
         const unsubUsers = onSnapshot(collection(db, 'users'), (snap: QuerySnapshot<DocumentData>) => {
             const fetchedUsers = snap.docs.map(d => ({id:d.id, ...d.data()} as User));
             setUsers(filterVisualUsers(fetchedUsers, selectedDepartmentId));
-        });
-        const unsubShifts = onSnapshot(withDept(collection(db, 'openShifts')), (snap: QuerySnapshot<DocumentData>) => setOpenShifts(snap.docs.map(d => ({id:d.id, ...d.data()} as OpenShift))));
+        }, (err) => console.warn('Market users listener error:', err));
+        const unsubShifts = onSnapshot(
+            withDept(collection(db, 'openShifts')),
+            (snap: QuerySnapshot<DocumentData>) => setOpenShifts(snap.docs.map(d => ({id:d.id, ...d.data()} as OpenShift))),
+            (err) => console.warn('Market shifts listener error:', err)
+        );
         return () => { unsubLocs(); unsubUsers(); unsubShifts(); };
     }, [selectedDepartmentId]);
 

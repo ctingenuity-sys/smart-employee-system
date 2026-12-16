@@ -129,6 +129,8 @@ const SupervisorDashboard: React.FC = () => {
 
   // --- Data Loading (Overview with strict Department isolation) ---
   useEffect(() => {
+      if (!auth.currentUser) return;
+      let isMounted = true;
       let unsubSwaps: any;
       let unsubLeavesSup: any;
       let unsubLeavesMan: any;
@@ -138,6 +140,7 @@ const SupervisorDashboard: React.FC = () => {
       // 1. Users Count & List - Filtered strictly by department (not by role)
       const qUsers = query(collection(db, 'users'));
       getDocs(qUsers).then(snap => {
+          if (!isMounted) return;
           const fetchedUsers = snap.docs.map(d => ({id: d.id, ...d.data()} as User));
           
           let filtered = fetchedUsers.filter(u => {
@@ -186,8 +189,8 @@ const SupervisorDashboard: React.FC = () => {
                   );
                   setSwapRequestsCount(deptSwaps.length);
               }
-          });
-      });
+          }, (err) => console.warn('Swaps listener error:', err));
+      }).catch(err => console.warn('Users fetch error:', err));
 
       // 2. Pending Leave Requests - Filtered by department / users
       let supCount = 0;
@@ -205,7 +208,7 @@ const SupervisorDashboard: React.FC = () => {
               supCount = docs.filter(d => d.supervisorId === currentAdminId || (users.length > 0 && users.some(u => u.id === d.from || u.id === d.userId))).length;
           }
           updateLeaveCount(supCount, manCount);
-      });
+      }, (err) => console.warn('Leaves supervisor listener error:', err));
 
       const qLeavesMan = query(collection(db, 'leaveRequests'), where('status', '==', 'pending_manager'));
       unsubLeavesMan = onSnapshot(qLeavesMan, (snap: QuerySnapshot<DocumentData>) => {
@@ -218,7 +221,7 @@ const SupervisorDashboard: React.FC = () => {
               manCount = docs.filter(d => d.managerId === currentAdminId || (users.length > 0 && users.some(u => u.id === d.from || u.id === d.userId))).length;
           }
           updateLeaveCount(supCount, manCount);
-      });
+      }, (err) => console.warn('Leaves manager listener error:', err));
 
       // 3. Open Shifts Market - Filtered by department
       let qMarket = query(collection(db, 'openShifts'), where('status', '==', 'claimed'));
@@ -229,7 +232,7 @@ const SupervisorDashboard: React.FC = () => {
           } else {
               setOpenShiftsCount(snap.size);
           }
-      });
+      }, (err) => console.warn('Market listener error:', err));
 
       // 4. Today's Appointments - Filtered by department
       const todayDate = new Date().toISOString().split('T')[0];
@@ -241,11 +244,12 @@ const SupervisorDashboard: React.FC = () => {
           } else {
               setTodayApptCount(snap.size);
           }
-      });
+      }, (err) => console.warn('Appointments listener error:', err));
 
       // 5. Live Logs - Filtered by department
       let qLogs = query(collection(db, 'attendance_logs'), where('date', '==', todayDate)); 
       getDocs(qLogs).then((snap: QuerySnapshot<DocumentData>) => {
+          if (!isMounted) return;
           const logs = snap.docs.map(d => d.data() as AttendanceLog);
           let filteredLogs = logs;
           if (selectedDepartmentId) {
@@ -254,7 +258,7 @@ const SupervisorDashboard: React.FC = () => {
           const sortedLogs = [...filteredLogs].sort((a,b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
           setTodayLogs(sortedLogs.slice(0, 20));
           setAllTodayLogs(filteredLogs);
-      });
+      }).catch(err => console.warn('Logs fetch error:', err));
 
       // 6. Schedules for "Who is on shift"
       const now = new Date();
@@ -679,6 +683,17 @@ const SupervisorDashboard: React.FC = () => {
           path: '/supervisor/performance', 
           gradient: 'from-violet-600 to-purple-800',
           shadowColor: 'shadow-violet-500/20',
+          category: 'analytics', 
+          permission: 'sup_performance' 
+      },
+      { 
+          id: 'certificates', 
+          title: dir === 'rtl' ? 'شهادات التقدير والتميز' : 'Recognition Certificates', 
+          subtitle: dir === 'rtl' ? 'تصميم وطباعة شهادات أفضل موظف وسباهي' : 'Print Employee of the Month & Exceptional Staff awards',
+          icon: 'fa-certificate', 
+          path: '/supervisor/certificates', 
+          gradient: 'from-amber-500 to-yellow-600',
+          shadowColor: 'shadow-amber-500/20',
           category: 'analytics', 
           permission: 'sup_performance' 
       },
@@ -1465,7 +1480,7 @@ const SupervisorDashboard: React.FC = () => {
                                 </select>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                                 <button 
                                     disabled={!selectedEmpForAction}
                                     onClick={() => setFeedbackModal({isOpen: true, type: 'kudos', userId: selectedEmpForAction})}
@@ -1477,6 +1492,22 @@ const SupervisorDashboard: React.FC = () => {
                                 >
                                     <i className="fas fa-heart text-emerald-500 text-lg"></i>
                                     <span>{dir === 'rtl' ? 'إرسال شكر وتقدير (Kudos)' : 'Send Kudos / Appreciation'}</span>
+                                </button>
+
+                                <button 
+                                    onClick={() => {
+                                        const emp = users.find(u => u.id === selectedEmpForAction);
+                                        const queryStr = emp ? `?userId=${encodeURIComponent(emp.id)}&name=${encodeURIComponent(emp.name || '')}` : '';
+                                        navigate(`/supervisor/certificates${queryStr}`);
+                                    }}
+                                    className={`p-4 rounded-2xl font-bold transition-all flex items-center justify-center gap-2.5 shadow-2xs hover:scale-[1.02] border ${
+                                        isDark 
+                                            ? 'bg-amber-950/40 hover:bg-amber-900/50 text-amber-300 border-amber-800/60' 
+                                            : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
+                                    }`}
+                                >
+                                    <i className="fas fa-certificate text-amber-500 text-lg"></i>
+                                    <span>{dir === 'rtl' ? 'طباعة شهادة تقدير' : 'Print Certificate'}</span>
                                 </button>
 
                                 <button 

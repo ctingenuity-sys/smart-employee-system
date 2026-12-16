@@ -32,7 +32,7 @@ const DepartmentContext = createContext<DepartmentContextType>({
 export const useDepartment = () => useContext(DepartmentContext);
 
 export const DepartmentProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const { user, role, departmentId } = useAuth();
+    const { user, role, departmentId, loading: authLoading } = useAuth();
     const [departments, setDepartments] = useState<Department[]>([]);
     const [selectedDepartmentId, setSelectedDepartmentId] = useState<string | null>(null);
     const [loadingDepartments, setLoadingDepartments] = useState(true);
@@ -42,10 +42,22 @@ export const DepartmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const [isVisualLoaded, setIsVisualLoaded] = useState(false);
 
     useEffect(() => {
+        if (authLoading) return;
+        if (!user?.uid) {
+            setDepartments([]);
+            setSelectedDepartmentId(null);
+            setLoadingDepartments(false);
+            return;
+        }
+
+        let isCancelled = false;
+        setLoadingDepartments(true);
+
         const fetchDepartments = async () => {
             try {
                 const q = query(collection(db, 'departments'), orderBy('name'));
                 const snap = await getDocs(q);
+                if (isCancelled) return;
                 const depts = snap.docs.map(d => ({ ...d.data(), id: d.id } as Department));
                 
                 // Ensure "Radiology" exists for legacy data if no departments exist
@@ -82,17 +94,32 @@ export const DepartmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                     }
                 }
             } catch (error) {
-                console.error("Error fetching departments:", error);
+                if (!isCancelled) {
+                    console.error("Error fetching departments:", error);
+                }
             } finally {
-                setLoadingDepartments(false);
+                if (!isCancelled) {
+                    setLoadingDepartments(false);
+                }
             }
         };
 
         fetchDepartments();
-    }, [role, departmentId, user]);
+        return () => {
+            isCancelled = true;
+        };
+    }, [role, departmentId, user?.uid, authLoading]);
 
     // Real-time synchronization of Visual View Published Schedules and Templates
     useEffect(() => {
+        if (authLoading) return;
+        if (!user?.uid) {
+            setMonthlyPublishes({});
+            setScheduleTemplates([]);
+            setIsVisualLoaded(false);
+            return;
+        }
+
         let isSubscribed = true;
 
         const unsubPublishes = onSnapshot(collection(db, 'monthly_publishes'), (snap) => {
@@ -121,7 +148,7 @@ export const DepartmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             unsubPublishes();
             unsubTemplates();
         };
-    }, []);
+    }, [user?.uid, authLoading]);
 
     // Helper: Extract visual staff for a department
     const getDepartmentVisualStaff = useCallback((deptId?: string | null): VisualStaffMember[] => {

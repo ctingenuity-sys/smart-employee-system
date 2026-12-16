@@ -4,6 +4,7 @@ import { db, auth } from '../firebase';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDepartment } from '../contexts/DepartmentContext';
+import { useAuth } from '../contexts/AuthContext';
 import { MobileNotificationModal } from './MobileNotificationModal';
 
 export interface AppNotification {
@@ -34,6 +35,7 @@ const NotificationBell: React.FC<{ userRole: string }> = ({ userRole }) => {
     const [isMarkingAll, setIsMarkingAll] = useState(false);
     const [showMobileModal, setShowMobileModal] = useState(false);
     const { selectedDepartmentId } = useDepartment();
+    const { user, loading: authLoading } = useAuth();
     const { t, dir, language } = useLanguage();
     const navigate = useNavigate();
     const dropdownRef = useRef<HTMLDivElement>(null);
@@ -64,8 +66,11 @@ const NotificationBell: React.FC<{ userRole: string }> = ({ userRole }) => {
     }, []);
 
     useEffect(() => {
-        if (!auth.currentUser || !selectedDepartmentId) return;
-        const uid = auth.currentUser.uid;
+        if (authLoading || !user?.uid || !selectedDepartmentId) {
+            setNotifications([]);
+            return;
+        }
+        const uid = user.uid;
 
         const q = query(
             collection(db, 'notifications'), 
@@ -90,10 +95,12 @@ const NotificationBell: React.FC<{ userRole: string }> = ({ userRole }) => {
                 }
             });
             setNotifications(notifs);
+        }, (err) => {
+            console.warn('Notification listener error:', err);
         });
 
         return () => unsub();
-    }, [selectedDepartmentId, userRole]);
+    }, [selectedDepartmentId, userRole, user?.uid, authLoading]);
 
     const visibleNotifications = useMemo(() => {
         return notifications.filter(n => !dismissedIds.includes(n.id));

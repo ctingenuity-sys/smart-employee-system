@@ -477,6 +477,12 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
                 <i className="fas fa-award w-5 text-center text-amber-400"></i>
                 {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'التقييم السنوي' : 'Annual Evaluations'}</span>}
               </Link>
+              {canAccess('sup_performance') && (
+                <Link to="/supervisor/certificates" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/supervisor/certificates')}`} title={language === 'ar' ? 'شهادات التقدير والتميز' : 'Recognition Certificates'}>
+                  <i className="fas fa-certificate w-5 text-center text-amber-300"></i>
+                  {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'شهادات التقدير والتميز' : 'Recognition Certificates'}</span>}
+                </Link>
+              )}
             </>
           )}
 

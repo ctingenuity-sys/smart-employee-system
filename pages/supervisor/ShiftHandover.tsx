@@ -16,10 +16,12 @@ const ShiftHandover: React.FC = () => {
     const [toast, setToast] = useState<{msg: string, type: 'success' | 'error'} | null>(null);
 
     useEffect(() => {
-        if (!selectedDepartmentId) return;
+        if (!selectedDepartmentId || !auth.currentUser) return;
         const q = query(collection(db, 'shiftHandovers'), where('departmentId', '==', selectedDepartmentId), orderBy('createdAt', 'desc'));
         const unsub = onSnapshot(q, (snap) => {
             setLogs(snap.docs.map(d => ({ ...d.data(), id: d.id } as ShiftLog)));
+        }, (err) => {
+            console.warn('Shift handover listener error:', err);
         });
         return unsub;
     }, [selectedDepartmentId]);

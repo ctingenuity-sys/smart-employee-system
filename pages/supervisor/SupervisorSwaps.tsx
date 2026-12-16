@@ -50,7 +50,7 @@ const SupervisorSwaps: React.FC = () => {
         const unsubUsers = onSnapshot(qUsers, (snap: QuerySnapshot<DocumentData>) => {
             const fetchedUsers = snap.docs.map(d => ({ ...d.data(), id: d.id } as User));
             setRawUsers(fetchedUsers);
-        });
+        }, (err) => console.warn('Swaps users listener error:', err));
 
         // Pending Requests
         const qPending = query(collection(db, 'swapRequests'), where('status', '==', 'approvedByUser'));
@@ -63,7 +63,7 @@ const SupervisorSwaps: React.FC = () => {
                 return tB - tA;
             });
             setPendingRequests(list);
-        });
+        }, (err) => console.warn('Swaps pending listener error:', err));
 
         // History/Active Requests (Approved Month Swaps for Revert capability)
         const qHistory = query(collection(db, 'swapRequests'), where('status', '==', 'approvedBySupervisor'));
@@ -78,7 +78,7 @@ const SupervisorSwaps: React.FC = () => {
             });
             
             setHistoryRequests(list);
-        });
+        }, (err) => console.warn('Swaps history listener error:', err));
 
         return () => { unsubUsers(); unsubPending(); unsubHistory(); };
     }, [selectedDepartmentId, authRole, currentUser]);

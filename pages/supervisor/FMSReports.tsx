@@ -38,6 +38,9 @@ const FMSReports: React.FC = () => {
         const unsub = onSnapshot(q, (snap) => {
             setGroups(snap.docs.map(d => ({ ...d.data(), id: d.id })));
             setLoading(false);
+        }, (err) => {
+            console.warn('FMS reports listener error:', err);
+            setLoading(false);
         });
         return () => unsub();
     }, [selectedDepartmentId]);

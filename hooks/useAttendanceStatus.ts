@@ -3,6 +3,7 @@ import { db } from '../firebase';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { AttendanceLog, Schedule, ActionLog, LeaveRequest } from '../types';
 import { calculateShiftStatus, toMins, ActiveActionRecord } from '../utils/attendanceLogic';
+import { useAuth } from '../contexts/AuthContext';
 
 const getLocalDateKey = (d: Date) => {
     const year = d.getFullYear();
@@ -60,6 +61,7 @@ const parseMultiShifts = (text: string) => {
 };
 
 export const useAttendanceStatus = (userId: string | undefined) => {
+    const { user: authUser, loading: authLoading } = useAuth();
     const [currentTime, setCurrentTime] = useState<Date>(new Date());
     const [todayLogs, setTodayLogs] = useState<AttendanceLog[]>([]);
     const [yesterdayLogs, setYesterdayLogs] = useState<AttendanceLog[]>([]);
@@ -89,7 +91,7 @@ export const useAttendanceStatus = (userId: string | undefined) => {
     }, []);
 
     useEffect(() => {
-        if (!userId) {
+        if (authLoading || !authUser?.uid || !userId) {
             setLoadingSchedules(false);
             setLoadingLogsToday(false);
             setLoadingLogsYesterday(false);
@@ -112,6 +114,9 @@ export const useAttendanceStatus = (userId: string | undefined) => {
         const unsubSchedules = onSnapshot(qSchedules, snap => {
             setSchedules(snap.docs.map(d => ({ ...d.data(), id: d.id } as Schedule)));
             setLoadingSchedules(false);
+        }, (err) => {
+            console.warn('Attendance status schedules listener error:', err);
+            setLoadingSchedules(false);
         });
 
         // 2. Fetch Today Logs
@@ -119,12 +124,18 @@ export const useAttendanceStatus = (userId: string | undefined) => {
         const unsubLogsToday = onSnapshot(qLogsToday, snap => {
             setTodayLogs(snap.docs.map(d => ({ ...d.data(), id: d.id } as AttendanceLog)));
             setLoadingLogsToday(false);
+        }, (err) => {
+            console.warn('Attendance status today logs listener error:', err);
+            setLoadingLogsToday(false);
         });
 
         // 3. Fetch Yesterday Logs
         const qLogsYesterday = query(collection(db, 'attendance_logs'), where('userId', '==', userId), where('date', '==', yesterdayStr));
         const unsubLogsYesterday = onSnapshot(qLogsYesterday, snap => {
             setYesterdayLogs(snap.docs.map(d => ({ ...d.data(), id: d.id } as AttendanceLog)));
+            setLoadingLogsYesterday(false);
+        }, (err) => {
+            console.warn('Attendance status yesterday logs listener error:', err);
             setLoadingLogsYesterday(false);
         });
 
@@ -173,6 +184,9 @@ export const useAttendanceStatus = (userId: string | undefined) => {
             });
             setHasOverride(!!validDoc);
             setLoadingOverrides(false);
+        }, (err) => {
+            console.warn('Attendance status override listener error:', err);
+            setLoadingOverrides(false);
         });
 
         return () => {
@@ -185,7 +199,7 @@ export const useAttendanceStatus = (userId: string | undefined) => {
             unsubLeaves();
             unsubOver();
         };
-    }, [userId]);
+    }, [userId, authUser?.uid, authLoading]);
 
     // Active action calculation for today
     useEffect(() => {

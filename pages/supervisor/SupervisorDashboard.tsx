@@ -111,6 +111,7 @@ const SupervisorDashboard: React.FC = () => {
 
   // --- Data Loading (Overview Only) ---
   useEffect(() => {
+      if (!auth.currentUser) return;
       // 1. Users Count & List
       const qUsers = query(collection(db, 'users'));
       getDocs(qUsers).then(snap => {
@@ -126,7 +127,7 @@ const SupervisorDashboard: React.FC = () => {
           }
           
           setUsers(filtered);
-      });
+      }).catch(err => console.warn('Users fetch error:', err));
 
       // 2. Pending Requests Counts
       let unsubSwaps: any;
@@ -141,7 +142,7 @@ const SupervisorDashboard: React.FC = () => {
       } else {
           qSwaps = query(collection(db, 'swapRequests'), where('status', '==', 'approvedByUser'), where('departmentId', '==', selectedDepartmentId));
       }
-      unsubSwaps = onSnapshot(qSwaps, (snap: QuerySnapshot<DocumentData>) => setSwapRequestsCount(snap.size));
+      unsubSwaps = onSnapshot(qSwaps, (snap: QuerySnapshot<DocumentData>) => setSwapRequestsCount(snap.size), (err) => console.warn('Swaps listener error:', err));
 
       const role = localStorage.getItem('role');
       
@@ -159,7 +160,7 @@ const SupervisorDashboard: React.FC = () => {
       unsubLeavesSup = onSnapshot(qLeavesSup, (snap: QuerySnapshot<DocumentData>) => {
           supCount = snap.size;
           updateLeaveCount();
-      });
+      }, (err) => console.warn('Leaves supervisor listener error:', err));
 
       let qLeavesMan;
       if (!selectedDepartmentId) {
@@ -171,7 +172,7 @@ const SupervisorDashboard: React.FC = () => {
       unsubLeavesMan = onSnapshot(qLeavesMan, (snap: QuerySnapshot<DocumentData>) => {
           manCount = snap.size;
           updateLeaveCount();
-      });
+      }, (err) => console.warn('Leaves manager listener error:', err));
 
       let qMarket;
       if (!selectedDepartmentId) {
@@ -179,12 +180,12 @@ const SupervisorDashboard: React.FC = () => {
       } else {
           qMarket = query(collection(db, 'openShifts'), where('status', '==', 'claimed'), where('departmentId', '==', selectedDepartmentId));
       }
-      unsubMarket = onSnapshot(qMarket, (snap: QuerySnapshot<DocumentData>) => setOpenShiftsCount(snap.size));
+      unsubMarket = onSnapshot(qMarket, (snap: QuerySnapshot<DocumentData>) => setOpenShiftsCount(snap.size), (err) => console.warn('Market listener error:', err));
 
       // 3. Today's Appointments
       const todayDate = new Date().toISOString().split('T')[0];
       const qAppt = query(collection(db, 'appointments'), where('date', '==', todayDate));
-      unsubAppt = onSnapshot(qAppt, (snap: QuerySnapshot<DocumentData>) => setTodayApptCount(snap.size));
+      unsubAppt = onSnapshot(qAppt, (snap: QuerySnapshot<DocumentData>) => setTodayApptCount(snap.size), (err) => console.warn('Appointments listener error:', err));
 
       // 4. Live Logs (Fetch ALL for today to calculate presence)
       let qLogs;
@@ -199,7 +200,7 @@ const SupervisorDashboard: React.FC = () => {
           const sortedLogs = [...logs].sort((a,b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
           setTodayLogs(sortedLogs.slice(0, 20)); // Limit feed display
           setAllTodayLogs(logs); // Keep all for logic
-      });
+      }).catch(err => console.warn('Logs fetch error:', err));
 
       // 5. Schedules for "Who is on shift" - UPDATED to fetch surrounding months
       const now = new Date();

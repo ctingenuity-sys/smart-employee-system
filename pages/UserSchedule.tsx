@@ -7,6 +7,7 @@ import { Schedule, Location, User, ActionLog, AttendanceLog, SavedTemplate } fro
 import Loading from '../components/Loading';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDepartment } from '../contexts/DepartmentContext';
+import { useAuth } from '../contexts/AuthContext';
 import { PrintHeader, PrintFooter } from '../components/PrintLayout';
 // @ts-ignore
 import { useNavigate } from 'react-router-dom';
@@ -199,31 +200,141 @@ const formatDateLocalized = (dateStr?: string, isRtl?: boolean) => {
     return `${day} ${month} ${year}`;
 };
 
-const calculateShiftDuration = (start: string, end: string, isRtl?: boolean) => {
+const getShiftDurationMinutes = (start: string, end: string): number => {
     try {
-        if (!start || !end) return '';
+        if (!start || !end) return 0;
         const [sh, sm] = start.split(':').map(Number);
         const [eh, em] = end.split(':').map(Number);
-        if (isNaN(sh) || isNaN(eh)) return '';
+        if (isNaN(sh) || isNaN(eh)) return 0;
         let diffMinutes = (eh * 60 + (em || 0)) - (sh * 60 + (sm || 0));
         if (diffMinutes <= 0) diffMinutes += 24 * 60;
-        const hrs = Math.floor(diffMinutes / 60);
-        const mins = diffMinutes % 60;
-        if (isRtl) {
-            if (mins === 0) {
-                if (hrs === 1) return 'ساعة واحدة';
-                if (hrs === 2) return 'ساعتان';
-                if (hrs >= 3 && hrs <= 10) return `${hrs} ساعات`;
-                return `${hrs} ساعة`;
-            }
-            const minsStr = mins === 30 ? 'ونصف' : `${mins} دقيقة`;
-            return `${hrs} ساعة ${minsStr}`;
-        }
-        if (mins === 0) return `${hrs}h`;
-        return `${hrs}h ${mins}m`;
+        return diffMinutes;
     } catch {
-        return '';
+        return 0;
     }
+};
+
+const calculateShiftDuration = (start: string, end: string, isRtl?: boolean) => {
+    const diffMinutes = getShiftDurationMinutes(start, end);
+    if (diffMinutes <= 0) return '';
+    const hrs = Math.floor(diffMinutes / 60);
+    const mins = diffMinutes % 60;
+    if (isRtl) {
+        if (mins === 0) {
+            if (hrs === 1) return 'ساعة واحدة';
+            if (hrs === 2) return 'ساعتان';
+            if (hrs >= 3 && hrs <= 10) return `${hrs} ساعات`;
+            return `${hrs} ساعة`;
+        }
+        const minsStr = mins === 30 ? 'ونصف' : `${mins} دقيقة`;
+        return `${hrs} ساعة ${minsStr}`;
+    }
+    if (mins === 0) return `${hrs}h`;
+    return `${hrs}h ${mins}m`;
+};
+
+const formatTotalHoursCompact = (totalMinutes: number, isAr: boolean): string => {
+    if (totalMinutes <= 0) return isAr ? '0 س' : '0h';
+    const hrs = Math.round((totalMinutes / 60) * 10) / 10;
+    return isAr ? `${hrs} ساعة` : `${hrs}h`;
+};
+
+const getShiftTimelineVisual = (
+    shifts: { start: string; end: string }[],
+    isOff: boolean,
+    isLeave: boolean
+) => {
+    if (isOff) {
+        return {
+            periodKey: 'off',
+            icon: 'fa-couch',
+            tileTheme: 'bg-teal-50 text-teal-800 border-teal-200/80',
+            iconColor: 'text-teal-600',
+            barColor: 'bg-teal-500',
+            startPct: 0,
+            widthPct: 0,
+            endPct: 0,
+            wraps: false,
+        };
+    }
+    if (isLeave) {
+        return {
+            periodKey: 'leave',
+            icon: 'fa-file-alt',
+            tileTheme: 'bg-rose-50 text-rose-700 border-rose-200/80',
+            iconColor: 'text-rose-600',
+            barColor: 'bg-rose-500',
+            startPct: 0,
+            widthPct: 0,
+            endPct: 0,
+            wraps: false,
+        };
+    }
+
+    const first = shifts?.[0];
+    if (!first || !first.start || !first.end) {
+        return {
+            periodKey: 'day',
+            icon: 'fa-clock',
+            tileTheme: 'bg-slate-50 text-slate-800 border-slate-200',
+            iconColor: 'text-indigo-500',
+            barColor: 'bg-indigo-500',
+            startPct: 33,
+            widthPct: 33,
+            endPct: 0,
+            wraps: false,
+        };
+    }
+
+    const [sh, sm] = first.start.split(':').map(Number);
+    const [eh, em] = first.end.split(':').map(Number);
+    const startMin = (isNaN(sh) ? 8 : sh) * 60 + (isNaN(sm) ? 0 : sm);
+    const endMinRaw = (isNaN(eh) ? 16 : eh) * 60 + (isNaN(em) ? 0 : em);
+    const wraps = endMinRaw <= startMin;
+    const durMin = wraps ? (1440 - startMin) + endMinRaw : endMinRaw - startMin;
+
+    const startPct = Math.max(0, Math.min(100, (startMin / 1440) * 100));
+    const widthPct = Math.max(8, Math.min(100 - startPct, (durMin / 1440) * 100));
+    const endPct = wraps ? Math.max(4, Math.min(100, (endMinRaw / 1440) * 100)) : 0;
+
+    const startHour = isNaN(sh) ? 8 : sh;
+    if (startHour >= 5 && startHour < 12) {
+        return {
+            periodKey: 'morning',
+            icon: durMin >= 570 ? 'fa-sun' : 'fa-cloud-sun',
+            tileTheme: 'bg-sky-50/90 text-sky-900 border-sky-200/80',
+            iconColor: 'text-sky-600',
+            barColor: 'bg-sky-500',
+            startPct,
+            widthPct,
+            endPct,
+            wraps,
+        };
+    }
+    if (startHour >= 12 && startHour < 17) {
+        return {
+            periodKey: 'afternoon',
+            icon: 'fa-sun',
+            tileTheme: 'bg-amber-50/90 text-amber-900 border-amber-200/80',
+            iconColor: 'text-amber-600',
+            barColor: 'bg-amber-500',
+            startPct,
+            widthPct,
+            endPct,
+            wraps,
+        };
+    }
+    return {
+        periodKey: 'night',
+        icon: 'fa-moon',
+        tileTheme: 'bg-indigo-50/90 text-indigo-900 border-indigo-200/80',
+        iconColor: 'text-indigo-600',
+        barColor: 'bg-indigo-500',
+        startPct,
+        widthPct,
+        endPct,
+        wraps,
+    };
 };
 
 const isDateInMonth = (dateStr: string, targetMonth: string) => {
@@ -575,8 +686,9 @@ const UserSchedule: React.FC = () => {
     const { t, dir } = useLanguage();
     const isAr = dir === 'rtl';
     const { selectedDepartmentId } = useDepartment();
+    const { user: authUser } = useAuth();
     const navigate = useNavigate();
-    const currentUserId = auth.currentUser?.uid;
+    const currentUserId = authUser?.uid || auth.currentUser?.uid;
     const todayIso = getLocalIsoDate();
     const currentMonthIso = todayIso.slice(0, 7);
 
@@ -1589,6 +1701,106 @@ const UserSchedule: React.FC = () => {
         return schedules;
     }, [schedules, scheduleFilter, todayIso, weekWindowStart, weekWindowEnd]);
 
+    const dailyListSummary = useMemo(() => {
+        let workDays = 0;
+        let offDays = 0;
+        let leaveDays = 0;
+        let totalMinutes = 0;
+        let punchedCount = 0;
+
+        visibleSchedules.forEach(sch => {
+            const meta = resolveScheduleDisplayMeta(sch);
+            if (meta.isRotatingOffTicket) {
+                offDays++;
+            } else if (sch.locationId === 'LEAVE_ACTION') {
+                leaveDays++;
+            } else {
+                workDays++;
+                meta.displayShifts.forEach(s => {
+                    totalMinutes += getShiftDurationMinutes(s.start, s.end);
+                });
+                if (sch.date && punchedDates.has(sch.date)) {
+                    punchedCount++;
+                }
+            }
+        });
+
+        return { workDays, offDays, leaveDays, totalMinutes, punchedCount };
+    }, [visibleSchedules, punchedDates, isAr, locations]);
+
+    const groupedDailySchedules = useMemo(() => {
+        const dated = visibleSchedules.filter(s => Boolean(s.date));
+        const undated = visibleSchedules.filter(s => !s.date);
+
+        if (dated.length === 0) {
+            return [{
+                key: 'undated',
+                title: isAr ? 'الجدول العام المعتمد' : 'General Assigned Roster',
+                subtitle: '',
+                items: undated,
+                workCount: undated.length,
+                totalMinutes: 0,
+            }];
+        }
+
+        const groupsMap = new Map<string, {
+            key: string;
+            title: string;
+            subtitle: string;
+            items: Schedule[];
+            workCount: number;
+            totalMinutes: number;
+        }>();
+
+        dated.forEach(sch => {
+            const dObj = sch.date ? parseDateString(sch.date) : null;
+            if (!dObj) return;
+            const dayNum = dObj.getDate();
+            const weekIndex = Math.floor((dayNum - 1) / 7) + 1;
+            const monthYearKey = `${dObj.getFullYear()}-${String(dObj.getMonth() + 1).padStart(2, '0')}`;
+            const key = `${monthYearKey}-w${weekIndex}`;
+
+            if (!groupsMap.has(key)) {
+                const startDay = (weekIndex - 1) * 7 + 1;
+                const lastDayOfMonth = new Date(dObj.getFullYear(), dObj.getMonth() + 1, 0).getDate();
+                const endDay = Math.min(weekIndex * 7, lastDayOfMonth);
+                const monthShort = dObj.toLocaleString(isAr ? 'ar-EG' : 'en-US', { month: 'short' });
+                const arWeekLabels = ['', 'الأسبوع الأول', 'الأسبوع الثاني', 'الأسبوع الثالث', 'الأسبوع الرابع', 'الأسبوع الخامس'];
+                const title = isAr
+                    ? (arWeekLabels[weekIndex] || `الأسبوع ${weekIndex}`)
+                    : `Week ${weekIndex}`;
+                const subtitle = isAr
+                    ? `${startDay} – ${endDay} ${monthShort}`
+                    : `${monthShort} ${startDay} – ${endDay}`;
+
+                groupsMap.set(key, { key, title, subtitle, items: [], workCount: 0, totalMinutes: 0 });
+            }
+
+            const grp = groupsMap.get(key)!;
+            grp.items.push(sch);
+            const meta = resolveScheduleDisplayMeta(sch);
+            if (!meta.isRotatingOffTicket && sch.locationId !== 'LEAVE_ACTION') {
+                grp.workCount++;
+                meta.displayShifts.forEach(s => {
+                    grp.totalMinutes += getShiftDurationMinutes(s.start, s.end);
+                });
+            }
+        });
+
+        const result = Array.from(groupsMap.values());
+        if (undated.length > 0) {
+            result.unshift({
+                key: 'undated',
+                title: isAr ? 'التكليفات العامة' : 'General Assignments',
+                subtitle: '',
+                items: undated,
+                workCount: undated.length,
+                totalMinutes: 0,
+            });
+        }
+        return result;
+    }, [visibleSchedules, isAr, locations]);
+
     if (loading) return <Loading />;
 
     return (
@@ -1967,161 +2179,334 @@ const UserSchedule: React.FC = () => {
                                 </button>
                             </div>
                         ) : cardsLayout === 'compact' ? (
-                            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden divide-y divide-slate-100">
-                                {visibleSchedules.map((sch) => {
-                                    const meta = resolveScheduleDisplayMeta(sch);
-                                    const locName = getLocationName(sch);
-                                    const dObj = sch.date ? parseDateString(sch.date) : null;
-                                    const isTodayRow = Boolean(sch.date && sch.date === todayIso);
-                                    const isPastRow = Boolean(sch.date && sch.date < todayIso);
-                                    const isPunched = Boolean(sch.date && punchedDates.has(sch.date));
-                                    const isExpanded = expandedRowId === sch.id;
+                            <div className="space-y-5">
+                                {/* Clean Overview Strip (Tabular Summary, Zero Nested Card Clutter) */}
+                                <div className="bg-white rounded-2xl border border-slate-200 px-5 py-3.5 grid grid-cols-2 sm:grid-cols-4 gap-4 divide-y sm:divide-y-0 sm:divide-x sm:rtl:divide-x-reverse divide-slate-100">
+                                    <div className="pt-1 sm:pt-0 sm:pe-4">
+                                        <div className="text-[11px] font-bold text-slate-400">
+                                            {isAr ? 'أيام العمل' : 'Work Shifts'}
+                                        </div>
+                                        <div className="text-xl font-black text-slate-900 tabular-nums mt-0.5">
+                                            {dailyListSummary.workDays}
+                                        </div>
+                                    </div>
+                                    <div className="pt-1 sm:pt-0 sm:px-4">
+                                        <div className="text-[11px] font-bold text-slate-400">
+                                            {isAr ? 'إجمالي الساعات' : 'Scheduled Hours'}
+                                        </div>
+                                        <div className="text-xl font-black text-indigo-700 tabular-nums mt-0.5">
+                                            {formatTotalHoursCompact(dailyListSummary.totalMinutes, isAr)}
+                                        </div>
+                                    </div>
+                                    <div className="pt-2 sm:pt-0 sm:px-4">
+                                        <div className="text-[11px] font-bold text-slate-400">
+                                            {isAr ? 'الراحة والإجازات' : 'OFF & Leaves'}
+                                        </div>
+                                        <div className="text-xl font-black text-teal-700 tabular-nums mt-0.5">
+                                            {dailyListSummary.offDays + dailyListSummary.leaveDays}
+                                        </div>
+                                    </div>
+                                    <div className="pt-2 sm:pt-0 sm:ps-4">
+                                        <div className="text-[11px] font-bold text-slate-400">
+                                            {isAr ? 'البصمات المسجلة' : 'Punched Days'}
+                                        </div>
+                                        <div className="text-xl font-black text-emerald-700 tabular-nums mt-0.5">
+                                            {dailyListSummary.punchedCount}
+                                        </div>
+                                    </div>
+                                </div>
 
-                                    return (
-                                        <div
-                                            key={sch.id}
-                                            className={`transition-colors ${
-                                                isTodayRow
-                                                    ? 'bg-amber-50/60'
-                                                    : meta.isRotatingOffTicket
-                                                        ? 'bg-teal-50/30'
-                                                        : 'hover:bg-slate-50/70'
-                                            }`}
-                                        >
-                                            <button
-                                                type="button"
-                                                onClick={() => setExpandedRowId(isExpanded ? null : sch.id)}
-                                                className="w-full text-start px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
-                                            >
-                                                {/* Date + Location */}
-                                                <div className="flex items-center gap-3.5 min-w-0">
-                                                    {sch.date && dObj ? (
-                                                        <div className={`w-12 h-12 rounded-xl flex flex-col items-center justify-center shrink-0 border tabular-nums ${
-                                                            isTodayRow
-                                                                ? 'bg-slate-900 text-white border-slate-900'
-                                                                : meta.isRotatingOffTicket
-                                                                    ? 'bg-teal-50 text-teal-800 border-teal-200'
-                                                                    : isPastRow
-                                                                        ? 'bg-slate-100 text-slate-500 border-slate-200'
-                                                                        : 'bg-white text-slate-800 border-slate-200'
-                                                        }`}>
-                                                            <span className="text-base font-black leading-none">{dObj.getDate()}</span>
-                                                            <span className="text-[10px] font-bold opacity-80 mt-0.5">
-                                                                {dObj.toLocaleString(isAr ? 'ar-EG' : 'en-US', { weekday: 'short' })}
+                                {/* Week-Grouped Daily Timeline */}
+                                {groupedDailySchedules.map((group) => (
+                                    <section key={group.key} className="space-y-2.5">
+                                        {/* Clean Editorial Week Header */}
+                                        <div className="flex items-center justify-between gap-3 px-1">
+                                            <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                                <span className="text-slate-800 font-black">{group.title}</span>
+                                                {group.subtitle && (
+                                                    <>
+                                                        <span aria-hidden="true" className="text-slate-300">·</span>
+                                                        <span className="tabular-nums">{group.subtitle}</span>
+                                                    </>
+                                                )}
+                                            </div>
+                                            {group.workCount > 0 && (
+                                                <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-400 tabular-nums">
+                                                    <span>
+                                                        {isAr ? `${group.workCount} وردية` : `${group.workCount} shifts`}
+                                                    </span>
+                                                    {group.totalMinutes > 0 && (
+                                                        <>
+                                                            <span aria-hidden="true">·</span>
+                                                            <span className="text-slate-600 font-bold">
+                                                                {formatTotalHoursCompact(group.totalMinutes, isAr)}
                                                             </span>
-                                                        </div>
-                                                    ) : (
-                                                        <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
-                                                            <i className={`fas ${meta.status.icon || 'fa-calendar-alt'}`}></i>
-                                                        </div>
+                                                        </>
                                                     )}
-
-                                                    <div className="min-w-0">
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <span className={`font-black text-sm truncate ${
-                                                                meta.isRotatingOffTicket ? 'text-teal-900' : 'text-slate-900'
-                                                            }`}>
-                                                                {locName}
-                                                            </span>
-                                                            {isTodayRow && (
-                                                                <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider">
-                                                                    • {isAr ? 'اليوم' : 'Today'}
-                                                                </span>
-                                                            )}
-                                                            {isPastRow && !meta.isRotatingOffTicket && sch.locationId !== 'LEAVE_ACTION' && (
-                                                                <span className={`text-[10px] font-bold ${isPunched ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                                                    {isPunched
-                                                                        ? (isAr ? '✓ حضور مسجل' : '✓ Punched')
-                                                                        : (isAr ? '• غير مسجل' : '• Unrecorded')}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <div className="text-xs text-slate-500 truncate mt-0.5">
-                                                            {sch.date ? (
-                                                                <>
-                                                                    <span>{meta.translatedNote || meta.titleInfo.shiftTitle}</span>
-                                                                    {sch.isShortDay && (
-                                                                        <span className="text-cyan-700 font-bold ms-2">
-                                                                            ({isAr ? 'يوم 8 ساعات' : '8h Short Day'})
-                                                                        </span>
-                                                                    )}
-                                                                </>
-                                                            ) : (
-                                                                <span className="font-mono tabular-nums">
-                                                                    {formatDateLocalized(sch.validFrom || (sch.month ? `${sch.month}-01` : ''), isAr)}
-                                                                    {' → '}
-                                                                    {formatDateLocalized(sch.validTo, isAr)}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {/* Times / OFF Status + Chevron */}
-                                                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                                                    {meta.isRotatingOffTicket ? (
-                                                        <span className="text-xs font-black text-teal-700 flex items-center gap-1.5">
-                                                            <i className="fas fa-couch"></i>
-                                                            <span>{isAr ? 'راحة أسبوعية (OFF)' : 'Rotating OFF'}</span>
-                                                        </span>
-                                                    ) : sch.locationId === 'LEAVE_ACTION' ? (
-                                                        <span className="text-xs font-black text-rose-700">
-                                                            {isAr ? meta.status.subLabel : meta.status.label}
-                                                        </span>
-                                                    ) : (
-                                                        <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums">
-                                                            {meta.displayShifts.map((s, sIdx) => {
-                                                                const dur = calculateShiftDuration(s.start, s.end, isAr);
-                                                                return (
-                                                                    <div key={sIdx} className="flex items-center gap-2">
-                                                                        <span className="font-black text-slate-800">
-                                                                            {formatTime12(s.start)} – {formatTime12(s.end)}
-                                                                        </span>
-                                                                        {dur && (
-                                                                            <span className="text-slate-500 font-sans font-bold">
-                                                                                ({dur})
-                                                                            </span>
-                                                                        )}
-                                                                    </div>
-                                                                );
-                                                            })}
-                                                        </div>
-                                                    )}
-                                                    <i className={`fas fa-chevron-${isExpanded ? 'up' : 'down'} text-slate-300 text-xs`}></i>
-                                                </div>
-                                            </button>
-
-                                            {isExpanded && (
-                                                <div className="px-4 pb-3.5 pt-1 border-t border-slate-100 bg-slate-50/70 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
-                                                    <div className="space-y-0.5">
-                                                        {sch.date && (
-                                                            <div className="font-mono tabular-nums text-[11px] text-slate-500">
-                                                                {isAr ? 'التاريخ:' : 'Date:'} {sch.date}
-                                                            </div>
-                                                        )}
-                                                        {(meta.translatedNote || sch.description || sch.actionDetails?.description) && (
-                                                            <div className="font-semibold text-slate-700">
-                                                                {meta.translatedNote || sch.description || sch.actionDetails?.description}
-                                                            </div>
-                                                        )}
-                                                        {!meta.translatedNote && !sch.description && !sch.actionDetails?.description && (
-                                                            <div className="text-slate-500">
-                                                                {meta.titleInfo.secondary}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => { setCardsLayout('detailed'); setLayoutTouchedByUser(true); }}
-                                                        className="text-indigo-600 hover:text-indigo-800 font-bold text-[11px]"
-                                                    >
-                                                        {isAr ? 'فتح عرض البطاقات التفصيلي ←' : 'Switch to Detailed Cards →'}
-                                                    </button>
                                                 </div>
                                             )}
                                         </div>
-                                    );
-                                })}
+
+                                        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden divide-y divide-slate-100">
+                                            {group.items.map((sch) => {
+                                                const meta = resolveScheduleDisplayMeta(sch);
+                                                const locName = getLocationName(sch);
+                                                const dObj = sch.date ? parseDateString(sch.date) : null;
+                                                const isTodayRow = Boolean(sch.date && sch.date === todayIso);
+                                                const isPastRow = Boolean(sch.date && sch.date < todayIso);
+                                                const isPunched = Boolean(sch.date && punchedDates.has(sch.date));
+                                                const isExpanded = expandedRowId === sch.id;
+                                                const visual = getShiftTimelineVisual(
+                                                    meta.displayShifts,
+                                                    meta.isRotatingOffTicket,
+                                                    sch.locationId === 'LEAVE_ACTION'
+                                                );
+                                                const totalRowMinutes = meta.displayShifts.reduce(
+                                                    (acc, s) => acc + getShiftDurationMinutes(s.start, s.end),
+                                                    0
+                                                );
+
+                                                return (
+                                                    <div
+                                                        key={sch.id}
+                                                        className={`transition-colors duration-150 ${
+                                                            isTodayRow
+                                                                ? 'bg-amber-50/45'
+                                                                : meta.isRotatingOffTicket
+                                                                    ? 'bg-teal-50/20 hover:bg-teal-50/35'
+                                                                    : sch.locationId === 'LEAVE_ACTION'
+                                                                        ? 'bg-rose-50/20 hover:bg-rose-50/35'
+                                                                        : isPastRow
+                                                                            ? 'bg-slate-50/40 hover:bg-slate-50/90'
+                                                                            : 'hover:bg-slate-50/80'
+                                                        }`}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setExpandedRowId(isExpanded ? null : sch.id)}
+                                                            aria-expanded={isExpanded}
+                                                            className="w-full text-start px-4 py-3.5 min-h-[64px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                                                        >
+                                                            {/* Left: Calendar Block + Title & 24h Visual Span */}
+                                                            <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                                                                {sch.date && dObj ? (
+                                                                    <div
+                                                                        className={`w-[52px] h-[52px] rounded-xl flex flex-col items-center justify-center shrink-0 border tabular-nums transition-colors ${
+                                                                            isTodayRow
+                                                                                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                                                                : isPastRow
+                                                                                    ? 'bg-slate-100/80 text-slate-400 border-slate-200/80'
+                                                                                    : visual.tileTheme
+                                                                        }`}
+                                                                    >
+                                                                        <span className="text-[10px] font-bold leading-none opacity-75">
+                                                                            {dObj.toLocaleString(isAr ? 'ar-EG' : 'en-US', { weekday: 'short' })}
+                                                                        </span>
+                                                                        <span className="text-lg font-black leading-tight mt-0.5">
+                                                                            {dObj.getDate()}
+                                                                        </span>
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className={`w-[52px] h-[52px] rounded-xl border flex items-center justify-center shrink-0 ${visual.tileTheme}`}>
+                                                                        <i className={`fas ${meta.status.icon || visual.icon} text-base`}></i>
+                                                                    </div>
+                                                                )}
+
+                                                                <div className="min-w-0 flex-1">
+                                                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                                                        <span
+                                                                            className={`font-black text-sm sm:text-[15px] truncate ${
+                                                                                meta.isRotatingOffTicket
+                                                                                    ? 'text-teal-900'
+                                                                                    : sch.locationId === 'LEAVE_ACTION'
+                                                                                        ? 'text-rose-900'
+                                                                                        : isPastRow
+                                                                                            ? 'text-slate-600'
+                                                                                            : 'text-slate-900'
+                                                                            }`}
+                                                                        >
+                                                                            {locName}
+                                                                        </span>
+                                                                        {isTodayRow && (
+                                                                            <span className="text-[11px] font-black text-amber-800">
+                                                                                · {isAr ? 'اليوم' : 'Today'}
+                                                                            </span>
+                                                                        )}
+                                                                        {sch.isShortDay && (
+                                                                            <span className="text-[11px] font-bold text-cyan-700">
+                                                                                · {isAr ? 'يوم 8 ساعات' : '8h Short Day'}
+                                                                            </span>
+                                                                        )}
+                                                                        {isPastRow && !meta.isRotatingOffTicket && sch.locationId !== 'LEAVE_ACTION' && (
+                                                                            <span className={`text-[11px] font-bold ${isPunched ? 'text-emerald-600' : 'text-slate-400'}`}>
+                                                                                · {isPunched
+                                                                                    ? (isAr ? '✓ حضور مسجل' : '✓ Punched')
+                                                                                    : (isAr ? 'لم تُسجّل بصمة' : 'No punch')}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+
+                                                                    <div className="flex flex-wrap items-center gap-2.5 mt-1 text-xs text-slate-500">
+                                                                        <span className="inline-flex items-center gap-1.5 truncate">
+                                                                            <i className={`fas ${visual.icon} ${visual.iconColor} text-[11px]`}></i>
+                                                                            <span className="truncate">
+                                                                                {sch.date
+                                                                                    ? (meta.translatedNote || meta.titleInfo.shiftTitle)
+                                                                                    : `${formatDateLocalized(sch.validFrom || (sch.month ? `${sch.month}-01` : ''), isAr)} → ${formatDateLocalized(sch.validTo, isAr)}`}
+                                                                            </span>
+                                                                        </span>
+
+                                                                        {!meta.isRotatingOffTicket && sch.locationId !== 'LEAVE_ACTION' && visual.widthPct > 0 && (
+                                                                            <span
+                                                                                className="hidden md:inline-block relative w-20 h-1.5 rounded-full bg-slate-100 overflow-hidden shrink-0"
+                                                                                dir="ltr"
+                                                                                title={isAr ? 'موقع الوردية خلال اليوم (24 ساعة)' : '24-hour shift window'}
+                                                                            >
+                                                                                <span
+                                                                                    className={`absolute top-0 bottom-0 rounded-full ${visual.barColor}`}
+                                                                                    style={{
+                                                                                        left: `${visual.startPct}%`,
+                                                                                        width: `${visual.widthPct}%`,
+                                                                                    }}
+                                                                                />
+                                                                                {visual.wraps && visual.endPct > 0 && (
+                                                                                    <span
+                                                                                        className={`absolute top-0 bottom-0 left-0 rounded-full ${visual.barColor}`}
+                                                                                        style={{ width: `${visual.endPct}%` }}
+                                                                                    />
+                                                                                )}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Right: Shift Times + Duration + Chevron */}
+                                                            <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 ps-[66px] sm:ps-0">
+                                                                {meta.isRotatingOffTicket ? (
+                                                                    <div className="text-start sm:text-end">
+                                                                        <div className="text-xs font-black text-teal-800">
+                                                                            {isAr ? 'راحة أسبوعية' : 'Weekly OFF'}
+                                                                        </div>
+                                                                        <div className="text-[11px] font-medium text-teal-600">
+                                                                            {isAr ? 'بدون حضور' : 'Rest Day'}
+                                                                        </div>
+                                                                    </div>
+                                                                ) : sch.locationId === 'LEAVE_ACTION' ? (
+                                                                    <div className="text-start sm:text-end">
+                                                                        <div className="text-xs font-black text-rose-700">
+                                                                            {isAr ? meta.status.subLabel : meta.status.label}
+                                                                        </div>
+                                                                        {(sch.actionDetails?.permissionHours || sch.actionDetails?.deductionDays) && (
+                                                                            <div className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                                                                {sch.actionDetails?.permissionHours
+                                                                                    ? (isAr ? `${sch.actionDetails.permissionHours} ساعات` : `${sch.actionDetails.permissionHours}h`)
+                                                                                    : (isAr ? `${sch.actionDetails.deductionDays} يوم` : `${sch.actionDetails.deductionDays}d`)}
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="text-start sm:text-end tabular-nums">
+                                                                        <div className="space-y-0.5">
+                                                                            {meta.displayShifts.map((s, sIdx) => (
+                                                                                <div key={sIdx} className="text-xs sm:text-sm font-black font-mono text-slate-900 whitespace-nowrap">
+                                                                                    {formatTime12(s.start)} <span className="text-slate-300 font-sans">–</span> {formatTime12(s.end)}
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                        {totalRowMinutes > 0 && (
+                                                                            <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                                                                                {meta.displayShifts.length === 1
+                                                                                    ? calculateShiftDuration(meta.displayShifts[0].start, meta.displayShifts[0].end, isAr)
+                                                                                    : formatTotalHoursCompact(totalRowMinutes, isAr)}
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+
+                                                                <span className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400">
+                                                                    <i className={`fas fa-chevron-${isExpanded ? 'up' : 'down'} text-xs`}></i>
+                                                                </span>
+                                                            </div>
+                                                        </button>
+
+                                                        {isExpanded && (
+                                                            <div className="px-4 pb-4 pt-3 border-t border-slate-100 bg-slate-50/85 space-y-3">
+                                                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                                                                    <div>
+                                                                        <div className="text-[11px] font-semibold text-slate-400">
+                                                                            {isAr ? 'التاريخ' : 'Date'}
+                                                                        </div>
+                                                                        <div className="font-bold text-slate-800 mt-0.5 tabular-nums">
+                                                                            {sch.date
+                                                                                ? `${formatDateLocalized(sch.date, isAr)} · ${sch.date}`
+                                                                                : `${formatDateLocalized(sch.validFrom, isAr)} → ${formatDateLocalized(sch.validTo, isAr)}`}
+                                                                        </div>
+                                                                    </div>
+                                                                    <div>
+                                                                        <div className="text-[11px] font-semibold text-slate-400">
+                                                                            {isAr ? 'التصنيف والملاحظة' : 'Assignment & Note'}
+                                                                        </div>
+                                                                        <div className="font-bold text-slate-800 mt-0.5">
+                                                                            {meta.translatedNote || sch.description || sch.actionDetails?.description || meta.titleInfo.secondary}
+                                                                        </div>
+                                                                    </div>
+                                                                    <div>
+                                                                        <div className="text-[11px] font-semibold text-slate-400">
+                                                                            {isAr ? 'حالة اليوم' : 'Day Status'}
+                                                                        </div>
+                                                                        <div className="font-bold text-slate-800 mt-0.5">
+                                                                            {meta.isRotatingOffTicket
+                                                                                ? (isAr ? 'يوم راحة أسبوعي معتمد' : 'Approved Weekly OFF')
+                                                                                : sch.locationId === 'LEAVE_ACTION'
+                                                                                    ? (isAr ? meta.status.subLabel : meta.status.label)
+                                                                                    : isPunched
+                                                                                        ? (isAr ? 'تم تسجيل البصمة' : 'Attendance Recorded')
+                                                                                        : isTodayRow
+                                                                                            ? (isAr ? 'دوام اليوم النشط' : 'Active Today')
+                                                                                            : (isAr ? 'مجدول' : 'Scheduled')}
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+
+                                                                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200/70">
+                                                                    {isTodayRow && !meta.isRotatingOffTicket && sch.locationId !== 'LEAVE_ACTION' && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => navigate('/attendance-punch')}
+                                                                            className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                                                                        >
+                                                                            <i className="fas fa-fingerprint"></i>
+                                                                            <span>{isAr ? 'تسجيل الحضور' : 'Attendance Punch'}</span>
+                                                                        </button>
+                                                                    )}
+                                                                    {(!isPastRow || isTodayRow) && !meta.isRotatingOffTicket && sch.locationId !== 'LEAVE_ACTION' && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => navigate('/user/requests')}
+                                                                            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                                                                        >
+                                                                            <i className="fas fa-exchange-alt"></i>
+                                                                            <span>{isAr ? 'طلب تبديل / إجازة' : 'Swap / Leave Request'}</span>
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => { setCardsLayout('detailed'); setLayoutTouchedByUser(true); }}
+                                                                        className="px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                                                                    >
+                                                                        <i className="fas fa-ticket-alt"></i>
+                                                                        <span>{isAr ? 'عرض البطاقة التفصيلية' : 'Open Detailed Card'}</span>
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </section>
+                                ))}
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 gap-8">

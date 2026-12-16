@@ -30,6 +30,7 @@ const PanicReportsPage = React.lazy(() => import('./pages/supervisor/PanicReport
 const SupervisorPenalties = React.lazy(() => import('./pages/supervisor/SupervisorPenalties'));
 const OnCallManagement = React.lazy(() => import('./pages/supervisor/OnCallManagement'));
 const SupervisorPayroll = React.lazy(() => import('./pages/supervisor/SupervisorPayroll'));
+const SupervisorCertificates = React.lazy(() => import('./pages/supervisor/SupervisorCertificates'));
 
 // NEW ADMIN PAGE
 const DepartmentsPage = React.lazy(() => import('./pages/admin/DepartmentsPage'));
@@ -212,6 +213,7 @@ const AppRoutes: React.FC = () => {
           <Route path="/supervisor/locations" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_locations"><SupervisorLocations /></ProtectedRoute>} />
           <Route path="/supervisor/history" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_history"><SupervisorHistory /></ProtectedRoute>} />
           <Route path="/supervisor/performance" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_performance"><SupervisorPerformance /></ProtectedRoute>} />
+          <Route path="/supervisor/certificates" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_performance"><SupervisorCertificates /></ProtectedRoute>} />
           <Route path="/supervisor/panic-reports" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_panic"><PanicReportsPage /></ProtectedRoute>} />
           <Route path="/supervisor/rotation" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_rotation"><SupervisorRotation /></ProtectedRoute>} />
           <Route path="/supervisor/penalties" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_penalties"><SupervisorPenalties /></ProtectedRoute>} />

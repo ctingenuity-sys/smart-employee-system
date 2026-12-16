@@ -12,6 +12,7 @@ import ThemeToggle from '../components/ThemeToggle';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAttendanceStatus } from '../hooks/useAttendanceStatus';
 import { useDepartment } from '../contexts/DepartmentContext';
+import { useAuth } from '../contexts/AuthContext';
 
 // --- Helpers ---
 const getLocalDateStr = (d: Date) => {
@@ -97,8 +98,9 @@ const UserDashboard: React.FC = () => {
   const { t, dir, language, toggleLanguage } = useLanguage();
   const { isDark } = useTheme();
   const { selectedDepartmentId, departments } = useDepartment();
+  const { user: authUser, loading: authLoading } = useAuth();
   const navigate = useNavigate();
-  const currentUserId = auth.currentUser?.uid;
+  const currentUserId = authUser?.uid || auth.currentUser?.uid;
   const shiftStatus = useAttendanceStatus(currentUserId);
   const currentUserName = localStorage.getItem('username') || t('role.user');
   const currentUserRole = localStorage.getItem('role') || 'user';
@@ -186,7 +188,7 @@ const handleGenerateManualCode = () => {
 
   // --- Data Loading ---
   useEffect(() => {
-    if (!currentUserId || !selectedDepartmentId) return;
+    if (authLoading || !currentUserId || !selectedDepartmentId) return;
 
     // 1. Announcements
     setAnnouncementsLoading(true);
@@ -216,10 +218,10 @@ const handleGenerateManualCode = () => {
 
     // 2. Counts
     const qOpenShifts = query(collection(db, 'openShifts'), where('status', '==', 'open'));
-    getDocs(qOpenShifts).then((snap: any) => setOpenShiftsCount(snap.size));
+    getDocs(qOpenShifts).then((snap: any) => setOpenShiftsCount(snap.size)).catch(err => console.warn("Open shifts error:", err));
 
     const qIncoming = query(collection(db, 'swapRequests'), where('to', '==', currentUserId), where('status', '==', 'pending'));
-    getDocs(qIncoming).then((snap: any) => setIncomingCount(snap.size));
+    getDocs(qIncoming).then((snap: any) => setIncomingCount(snap.size)).catch(err => console.warn("Incoming swaps error:", err));
 
     // 3. Override
     const qOverride = query(collection(db, 'attendance_overrides'), where('userId', '==', currentUserId));
@@ -230,7 +232,7 @@ const handleGenerateManualCode = () => {
             if (d.data().validUntil && d.data().validUntil.toDate() > now) active = true;
         });
         setHasAttendanceOverride(active);
-    });
+    }).catch(err => console.warn("Override error:", err));
 
     // 4. Schedules (Previous, Current AND Next Month to catch shifts at month boundaries)
     const now = new Date();
@@ -250,14 +252,14 @@ const handleGenerateManualCode = () => {
     getDocs(qSchedule).then((snap: any) => {
         const data = snap.docs.map((d: any) => ({ ...d.data(), id: d.id } as Schedule));
         setCurrentSchedules(data); // Stores *all* schedules for logic
-    });
+    }).catch(err => console.warn("Schedules fetch error:", err));
 
     // 5. My Logs (Today)
     const todayStr = getLocalDateStr(now);
     const qLogs = query(collection(db, 'attendance_logs'), where('userId', '==', currentUserId), where('date', '==', todayStr));
     const unsubLogs = onSnapshot(qLogs, (snap: any) => {
         setTodayLogs(snap.docs.map((d: any) => d.data()));
-    });
+    }, (err) => console.warn("My logs listener error:", err));
 
     // 5b. All Logs (Today) - For "Who is on shift" widget accuracy
     const qAllLogs = query(collection(db, 'attendance_logs'), where('date', '==', todayStr));
@@ -271,13 +273,13 @@ const handleGenerateManualCode = () => {
     getDocs(collection(db, 'users')).then(snap => {
         const fetchedUsers = snap.docs.map((d: any) => ({ ...d.data() as any, id: d.id } as User));
         setAllUsers(fetchedUsers.filter(u => !['admin', 'supervisor', 'manager'].includes(u.role)));
-    });
+    }).catch(err => console.warn("Users fetch error:", err));
 
     // 6.5 Penalties
     const qPenalties = query(collection(db, 'penalties'), where('employeeId', '==', currentUserId), where('status', '==', 'pending'));
     const unsubPenalties = onSnapshot(qPenalties, (snap: any) => {
         setPendingPenalties(snap.docs.map((d: any) => ({ ...d.data(), id: d.id } as Penalty)));
-    });
+    }, (err) => console.warn("Penalties listener error:", err));
 
     // 7. Calculate Incoming Count (Real-time)
     let unsubSwaps: any;
@@ -298,7 +300,7 @@ const handleGenerateManualCode = () => {
         unsubSwaps = onSnapshot(qSwaps, snap => {
             swapsCount = snap.size;
             updateTotal();
-        });
+        }, (err) => console.warn("Swaps listener error:", err));
         
         // Leaves (Reliever)
         const qLeavesReliever = query(collection(db, 'leaveRequests'), where('relieverIds', 'array-contains', currentUserId), where('status', '==', 'pending_reliever'));
@@ -312,21 +314,21 @@ const handleGenerateManualCode = () => {
             });
             relieverCount = c;
             updateTotal();
-        });
+        }, (err) => console.warn("Leaves reliever listener error:", err));
 
         // Leaves (Supervisor)
         const qLeavesSup = query(collection(db, 'leaveRequests'), where('supervisorId', '==', currentUserId), where('status', '==', 'pending_supervisor'));
         unsubLeavesSup = onSnapshot(qLeavesSup, snap => {
             supCount = snap.size;
             updateTotal();
-        });
+        }, (err) => console.warn("Leaves supervisor listener error:", err));
 
         // Leaves (Manager)
         const qLeavesMan = query(collection(db, 'leaveRequests'), where('managerId', '==', currentUserId), where('status', '==', 'pending_manager'));
         unsubLeavesMan = onSnapshot(qLeavesMan, snap => {
             manCount = snap.size;
             updateTotal();
-        });
+        }, (err) => console.warn("Leaves manager listener error:", err));
     };
     setupIncomingListeners();
 
@@ -335,7 +337,7 @@ const handleGenerateManualCode = () => {
     const qActions = query(collection(db, 'actions'), where('employeeId', '==', currentUserId));
     getDocs(qActions).then((snap: any) => {
         setUserActions(snap.docs.map((d: any) => ({ ...d.data(), id: d.id } as ActionLog)));
-    });
+    }).catch(err => console.warn("Actions fetch error:", err));
 
     return () => {
         unsubAnnounce();
@@ -347,7 +349,7 @@ const handleGenerateManualCode = () => {
         if (unsubLeavesSup) unsubLeavesSup();
         if (unsubLeavesMan) unsubLeavesMan();
     };
-  }, [currentUserId, refreshTrigger, selectedDepartmentId]);
+  }, [currentUserId, authLoading, refreshTrigger, selectedDepartmentId]);
 
   // --- On Shift Logic (Corrected) ---
   useEffect(() => {

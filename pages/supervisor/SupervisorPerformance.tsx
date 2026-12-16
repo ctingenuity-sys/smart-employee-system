@@ -201,6 +201,13 @@ const SupervisorPerformance: React.FC = () => {
                             <i className="fas fa-award"></i>
                             <span>التقييم السنوي</span>
                         </button>
+                        <button
+                            onClick={() => navigate(`/supervisor/certificates?month=${encodeURIComponent(selectedMonth)}`)}
+                            className="px-3 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
+                        >
+                            <i className="fas fa-certificate"></i>
+                            <span>شهادات التقدير</span>
+                        </button>
                     </div>
 
                     <div className="flex items-center gap-3 bg-white p-2 rounded-xl border border-slate-200 shadow-sm">
@@ -273,11 +280,12 @@ const SupervisorPerformance: React.FC = () => {
                                     <th className="p-4 text-center">Weekly (This Week)</th>
                                     <th className="p-4 text-center">Monthly (Total)</th>
                                     <th className="p-4 text-center">Performance Index</th>
+                                    <th className="p-4 text-center print:hidden">تكريم / شهادة</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 print:divide-black">
                                 {currentStats.length === 0 ? (
-                                    <tr><td colSpan={6} className="p-8 text-center text-slate-400">No records found.</td></tr>
+                                    <tr><td colSpan={7} className="p-8 text-center text-slate-400">No records found.</td></tr>
                                 ) : (
                                     currentStats.map((stat, index) => (
                                         <tr key={stat.userId} className="hover:bg-slate-50 print:break-inside-avoid">
@@ -310,6 +318,21 @@ const SupervisorPerformance: React.FC = () => {
                                                     ></div>
                                                 </div>
                                                 <span className="text-[10px] text-slate-400 hidden print:inline">{(stat.totalCases / (currentStats[0]?.totalCases || 1) * 100).toFixed(0)}%</span>
+                                            </td>
+
+                                            <td className="p-4 text-center print:hidden">
+                                                <button
+                                                    onClick={() =>
+                                                        navigate(
+                                                            `/supervisor/certificates?userId=${encodeURIComponent(stat.userId)}&name=${encodeURIComponent(stat.name)}&month=${encodeURIComponent(selectedMonth)}&cases=${stat.totalCases}&rank=${index + 1}&type=${index === 0 ? 'employee_of_month' : 'exceptional_staff'}`
+                                                        )
+                                                    }
+                                                    className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                                                    title="طباعة شهادة تقدير لهذا الموظف"
+                                                >
+                                                    <i className="fas fa-certificate text-amber-500"></i>
+                                                    <span>منح شهادة</span>
+                                                </button>
                                             </td>
                                         </tr>
                                     ))

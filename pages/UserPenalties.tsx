@@ -4,11 +4,13 @@ import { collection, query, where, onSnapshot, doc, updateDoc, orderBy } from 'f
 import { Penalty } from '../types';
 import PenaltyPrintable from '../components/PenaltyPrintable';
 import { useLanguage, getTranslationKeyForArabic } from '../contexts/LanguageContext';
+import { useAuth } from '../contexts/AuthContext';
 import { printPenaltyDocument } from '../utils/printPenalty';
 import { PrintStyleModal } from '../components/PrintStyleModal';
 
 const UserPenalties: React.FC = () => {
     const { t, dir } = useLanguage();
+    const { user, loading: authLoading } = useAuth();
     const [penalties, setPenalties] = useState<Penalty[]>([]);
     const [rejectionReason, setRejectionReason] = useState('');
     const [selectedPenaltyAction, setSelectedPenaltyAction] = useState<Penalty | null>(null);
@@ -16,13 +18,15 @@ const UserPenalties: React.FC = () => {
     const [isPrintStyleModalOpen, setIsPrintStyleModalOpen] = useState(false);
 
     useEffect(() => {
-        if (!auth.currentUser) return;
-        const q = query(collection(db, 'penalties'), where('employeeId', '==', auth.currentUser.uid), orderBy('createdAt', 'desc'));
+        if (authLoading || !user?.uid) return;
+        const q = query(collection(db, 'penalties'), where('employeeId', '==', user.uid), orderBy('createdAt', 'desc'));
         const unsubscribe = onSnapshot(q, (snapshot) => {
             setPenalties(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Penalty)));
+        }, (err) => {
+            console.warn('User penalties listener error:', err);
         });
         return () => unsubscribe();
-    }, [auth.currentUser]);
+    }, [user?.uid, authLoading]);
 
     const handleAction = async (penaltyId: string, status: 'accepted' | 'rejected') => {
         const penaltyRef = doc(db, 'penalties', penaltyId);

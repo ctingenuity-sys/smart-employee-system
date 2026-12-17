@@ -1,8 +1,21 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import QRCode from 'qrcode';
 import { doc, updateDoc, Timestamp } from 'firebase/firestore';
 import { db } from '../../firebaseData';
 import { RoomReportItem } from '../../pages/supervisor/RoomReports';
+import {
+  A4_STICKER_PRESETS,
+  StickerA4PresetId,
+  StickerTheme,
+  computeA4GridGeometry,
+  triggerHiddenIframePrint,
+} from '../devices/stickerHtmlGenerator';
+import {
+  RoomQrScalePreset,
+  buildFullRoomStickerPrintHtml,
+  computeRoomSurveyStatus,
+  generateRoomQrDataUrl,
+  getRoomPublicUrl,
+} from './roomStickerHtmlGenerator';
 
 interface RoomStickerModalProps {
   room: RoomReportItem | null;
@@ -13,8 +26,17 @@ interface RoomStickerModalProps {
   onRoomUpdated?: (updated: RoomReportItem) => void;
 }
 
-export type StickerSizePreset = '100x150' | '100x140' | '100x100' | '100x80' | '100x70' | '70x50' | '50x30' | 'custom';
-export type QrScalePreset = 'normal' | 'large' | 'xlarge';
+export type StickerSizePreset =
+  | '100x150'
+  | '100x140'
+  | '100x100'
+  | '100x80'
+  | '100x70'
+  | '70x50'
+  | '50x30'
+  | 'custom';
+
+export type QrScalePreset = RoomQrScalePreset;
 
 export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
   room,
@@ -24,34 +46,51 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
   departmentName,
   onRoomUpdated,
 }) => {
-  if (!room || !isOpen) return null;
-
   // Editable fields in preview
-  const [roomNumber, setRoomNumber] = useState<string>(room.number || '');
-  const [device, setDevice] = useState<string>(room.device || '');
-  const [surveyDate, setSurveyDate] = useState<string>(room.surveyDate || '');
-  const [notes, setNotes] = useState<string>(room.notes || '');
+  const [roomNumber, setRoomNumber] = useState<string>(room?.number || '');
+  const [device, setDevice] = useState<string>(room?.device || '');
+  const [surveyDate, setSurveyDate] = useState<string>(room?.surveyDate || '');
+  const [notes, setNotes] = useState<string>(room?.notes || '');
   const [isSaving, setIsSaving] = useState(false);
 
-  // Size preset: default is large 100x80mm door sign
+  // Size preset: default is large 100x80mm door sign for thermal
   const [sizePreset, setSizePreset] = useState<StickerSizePreset>('100x80');
+
+  // Print mode: 'thermal' (exact single label) or 'a4' (multi-label paginated A4 sheet)
+  const [printMode, setPrintMode] = useState<'thermal' | 'a4'>('thermal');
+
+  // A4 Preset
+  const [a4Preset, setA4Preset] = useState<StickerA4PresetId>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('room_sticker_a4_preset') : null;
+    if (
+      saved === '3_per_page' ||
+      saved === '2_per_page' ||
+      saved === '4_per_page' ||
+      saved === '6_per_page' ||
+      saved === '8_per_page' ||
+      saved === '12_per_page' ||
+      saved === 'custom'
+    ) {
+      return saved;
+    }
+    return '3_per_page';
+  });
+
   const [customWidthMm, setCustomWidthMm] = useState<number>(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('room_sticker_custom_w') : null;
-    const n = saved ? parseFloat(saved) : 100;
-    return Number.isFinite(n) && n >= 25 && n <= 195 ? n : 100;
+    const n = saved ? parseFloat(saved) : 185;
+    return Number.isFinite(n) && n >= 25 && n <= 195 ? n : 185;
   });
   const [customHeightMm, setCustomHeightMm] = useState<number>(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('room_sticker_custom_h') : null;
-    const n = saved ? parseFloat(saved) : 80;
-    return Number.isFinite(n) && n >= 20 && n <= 280 ? n : 80;
+    const n = saved ? parseFloat(saved) : 86;
+    return Number.isFinite(n) && n >= 20 && n <= 280 ? n : 86;
   });
-  // QR Scale: 'large' is default for maximum scanning clarity
+
+  const [showCutGuides, setShowCutGuides] = useState<boolean>(true);
   const [qrScale, setQrScale] = useState<QrScalePreset>('large');
-  // Print mode: 'thermal' (exact single label) or 'a4' (multi-label sheet)
-  const [printMode, setPrintMode] = useState<'thermal' | 'a4'>('thermal');
-  // Visual theme: 'zebra_bw' (monochrome for thermal Zebra) or 'color'
-  const [stickerTheme, setStickerTheme] = useState<'zebra_bw' | 'color'>('zebra_bw');
-  const [copiesCount, setCopiesCount] = useState<number>(1);
+  const [stickerTheme, setStickerTheme] = useState<StickerTheme>('zebra_bw');
+  const [copiesCount, setCopiesCount] = useState<number>(3);
   const [showZebraGuide, setShowZebraGuide] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -59,7 +98,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [isGeneratingQr, setIsGeneratingQr] = useState<boolean>(true);
 
-  // Dimensions lookup (in mm)
+  // Dimensions lookup for thermal / custom preview
   const dimensions = useMemo(() => {
     switch (sizePreset) {
       case 'custom': {
@@ -73,22 +112,62 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
         };
       }
       case '100x150':
-        return { width: 100, height: 150, labelAr: 'لافتة عملاقة 4×6 إنش (10×15 سم - الأوضح)', labelEn: 'Jumbo Wall Sign (100x150mm - 4x6")' };
+        return {
+          width: 100,
+          height: 150,
+          labelAr: 'لافتة عملاقة 4×6 إنش (10×15 سم)',
+          labelEn: 'Jumbo Wall Sign (100x150mm)',
+        };
       case '100x140':
-        return { width: 100, height: 140, labelAr: 'لافتة جدارية كبيرة (10×14 سم)', labelEn: 'Extended Wall Sign (100x140mm)' };
+        return {
+          width: 100,
+          height: 140,
+          labelAr: 'لافتة جدارية كبيرة (10×14 سم)',
+          labelEn: 'Extended Wall Sign (100x140mm)',
+        };
       case '100x100':
-        return { width: 100, height: 100, labelAr: 'لافتة مربعة كبيرة للباب (10×10 سم)', labelEn: 'Large Square Sign (100x100mm)' };
+        return {
+          width: 100,
+          height: 100,
+          labelAr: 'لافتة مربعة للباب (10×10 سم)',
+          labelEn: 'Large Square Sign (100x100mm)',
+        };
       case '100x70':
-        return { width: 100, height: 70, labelAr: 'لافتة عريضة (10×7 سم)', labelEn: 'Wide Door Sign (100x70mm)' };
+        return {
+          width: 100,
+          height: 70,
+          labelAr: 'لافتة عريضة (10×7 سم)',
+          labelEn: 'Wide Door Sign (100x70mm)',
+        };
       case '70x50':
-        return { width: 70, height: 50, labelAr: 'ملصق مدمج (7×5 سم)', labelEn: 'Compact Label (70x50mm)' };
+        return {
+          width: 70,
+          height: 50,
+          labelAr: 'ملصق مدمج (7×5 سم)',
+          labelEn: 'Compact Label (70x50mm)',
+        };
       case '50x30':
-        return { width: 50, height: 30, labelAr: 'ملصق زيبرا قياسي (5×3 سم)', labelEn: 'Standard Zebra Label (50x30mm)' };
+        return {
+          width: 50,
+          height: 30,
+          labelAr: 'ملصق زيبرا قياسي (5×3 سم)',
+          labelEn: 'Standard Zebra Label (50x30mm)',
+        };
       case '100x80':
       default:
-        return { width: 100, height: 80, labelAr: 'لافتة باب الغرفة (10×8 سم - الحجم المعتمد)', labelEn: 'Room Door Sign (100x80mm - Recommended)' };
+        return {
+          width: 100,
+          height: 80,
+          labelAr: 'لافتة باب الغرفة (10×8 سم - معتمد)',
+          labelEn: 'Room Door Sign (100x80mm)',
+        };
     }
   }, [sizePreset, customWidthMm, customHeightMm]);
+
+  const a4Geometry = useMemo(
+    () => computeA4GridGeometry(a4Preset, customWidthMm, customHeightMm, showCutGuides),
+    [a4Preset, customWidthMm, customHeightMm, showCutGuides]
+  );
 
   // Sync state when room changes
   useEffect(() => {
@@ -100,123 +179,76 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
     }
   }, [room]);
 
-  // Compute status
   const surveyStatus = useMemo(() => {
-    if (!surveyDate) {
+    const base = computeRoomSurveyStatus(surveyDate, isAr);
+    if (base.isExpired) {
       return {
-        status: 'NO_DATE' as const,
-        text: isAr ? 'غير مسجل' : 'Not set',
-        badgeClass: 'bg-slate-200 text-slate-800 border-slate-400',
-        dotClass: 'bg-slate-500',
-        countdownText: isAr ? 'تاريخ غير محدد' : 'No date set',
-        daysDiff: null,
-        isExpired: false,
-        isWarning: false,
-        isValid: false,
-      };
-    }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const expiry = new Date(surveyDate);
-    expiry.setHours(0, 0, 0, 0);
-
-    const diffTime = expiry.getTime() - today.getTime();
-    const daysDiff = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    if (daysDiff < 0) {
-      const absDays = Math.abs(daysDiff);
-      return {
-        status: 'EXPIRED' as const,
-        text: isAr ? 'منتهي الصلاحية' : 'Expired',
+        ...base,
         badgeClass: 'bg-rose-100 text-rose-800 border-rose-400',
-        dotClass: 'bg-rose-600',
-        countdownText: isAr ? `منتهي منذ ${absDays} يوم` : `Expired ${absDays}d ago`,
-        daysDiff,
-        isExpired: true,
-        isWarning: false,
-        isValid: false,
-      };
-    } else if (daysDiff <= 30) {
-      return {
-        status: 'WARNING' as const,
-        text: isAr ? 'ينتهي قريباً' : 'Expires Soon',
-        badgeClass: 'bg-amber-100 text-amber-900 border-amber-400',
-        dotClass: 'bg-amber-600',
-        countdownText: daysDiff === 0 ? (isAr ? 'ينتهي اليوم!' : 'Expires today!') : (isAr ? `متبقي ${daysDiff} يوم` : `${daysDiff}d left`),
-        daysDiff,
-        isExpired: false,
-        isWarning: true,
-        isValid: false,
-      };
-    } else {
-      return {
-        status: 'VALID' as const,
-        text: isAr ? 'ساري وصالح' : 'Valid',
-        badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-400',
-        dotClass: 'bg-emerald-600',
-        countdownText: isAr ? `ساري (متبقي ${daysDiff} يوم)` : `Valid (${daysDiff}d left)`,
-        daysDiff,
-        isExpired: false,
-        isWarning: false,
-        isValid: true,
       };
     }
+    if (base.isWarning) {
+      return {
+        ...base,
+        badgeClass: 'bg-amber-100 text-amber-900 border-amber-400',
+      };
+    }
+    if (base.isValid) {
+      return {
+        ...base,
+        badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-400',
+      };
+    }
+    return {
+      ...base,
+      badgeClass: 'bg-slate-200 text-slate-800 border-slate-400',
+    };
   }, [surveyDate, isAr]);
 
-  // Public Report Link
-  const publicUrl = useMemo(() => {
-    const origin = typeof window !== 'undefined' && window.location.origin ? window.location.origin : '';
-    if (!origin || !room.id) return '';
-    return `${origin}/#/public/report/${encodeURIComponent(room.id)}/survey`;
-  }, [room.id]);
+  const publicUrl = useMemo(() => getRoomPublicUrl(room?.id), [room?.id]);
 
   // Generate QR Code
   useEffect(() => {
+    if (!room || !isOpen) return;
     let isMounted = true;
-    const generateQr = async () => {
+    const run = async () => {
       setIsGeneratingQr(true);
-      try {
-        const payload = publicUrl || (room.surveyUrl ? room.surveyUrl : `ROOM:${roomNumber}\nDEV:${device}\nEXP:${surveyDate}`);
-        
-        // High resolution QR code (480px) pure black #000000 with Level H error correction
-        const dataUrl = await QRCode.toDataURL(payload, {
-          width: 480,
-          margin: 1,
-          errorCorrectionLevel: 'H',
-          color: {
-            dark: '#000000',
-            light: '#ffffff',
-          },
-        });
-
-        if (isMounted) {
-          setQrDataUrl(dataUrl);
-          setIsGeneratingQr(false);
-        }
-      } catch (err) {
-        console.error('Error generating room survey QR:', err);
-        try {
-          const fallback = await QRCode.toDataURL(`ROOM:${roomNumber || 'RM'}\nSURVEY`, {
-            width: 360,
-            margin: 1,
-            color: { dark: '#000000', light: '#ffffff' },
-          });
-          if (isMounted) {
-            setQrDataUrl(fallback);
-            setIsGeneratingQr(false);
-          }
-        } catch {
-          if (isMounted) setIsGeneratingQr(false);
-        }
+      const dataUrl = await generateRoomQrDataUrl(room, {
+        number: roomNumber,
+        device,
+        surveyDate,
+      });
+      if (isMounted) {
+        setQrDataUrl(dataUrl);
+        setIsGeneratingQr(false);
       }
     };
-
-    generateQr();
+    run();
     return () => {
       isMounted = false;
     };
-  }, [publicUrl, roomNumber, device, surveyDate, room.surveyUrl]);
+  }, [room, isOpen, roomNumber, device, surveyDate]);
+
+  if (!room || !isOpen) return null;
+
+  const selectA4Preset = (presetId: StickerA4PresetId) => {
+    setA4Preset(presetId);
+    try {
+      localStorage.setItem('room_sticker_a4_preset', presetId);
+    } catch {}
+    if (presetId !== 'custom') {
+      const found = A4_STICKER_PRESETS.find((p) => p.id === presetId);
+      if (found) {
+        setCustomWidthMm(found.widthMm);
+        setCustomHeightMm(found.heightMm);
+        setCopiesCount(found.perPage);
+        try {
+          localStorage.setItem('room_sticker_custom_w', String(found.widthMm));
+          localStorage.setItem('room_sticker_custom_h', String(found.heightMm));
+        } catch {}
+      }
+    }
+  };
 
   // Save changes to Firestore
   const handleSaveRoom = async () => {
@@ -253,801 +285,51 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
     }
   };
 
-  // Radiation Trefoil SVG String
-  const radiationIconSvg = `
-    <svg viewBox="0 0 24 24" width="100%" height="100%" fill="currentColor">
-      <circle cx="12" cy="12" r="2.8"/>
-      <path d="M12 2a10 10 0 0 0-4.63 1.13l2.45 4.25a5 5 0 0 1 4.36 0l2.45-4.25A10 10 0 0 0 12 2zm-8.87 6.13a10 10 0 0 0 0 7.74l4.25-2.45a5 5 0 0 1 0-2.84L3.13 8.13zm17.74 0l-4.25 2.45a5 5 0 0 1 0 2.84l4.25 2.45a10 10 0 0 0 0-7.74zM8.37 16.62l-2.45 4.25A10 10 0 0 0 12 22a10 10 0 0 0 6.08-1.13l-2.45-4.25a5 5 0 0 1-7.26 0z"/>
-    </svg>
-  `;
-
-  // Raw HTML for sticker print
-  const generateStickerRawHtml = () => {
-    const isZebra = stickerTheme === 'zebra_bw';
-    const hasReportPdf = Boolean(room.surveyUrl);
-    const w = dimensions.width;
-    const h = dimensions.height;
-
-    return `
-      <div class="room-sticker-card ${isZebra ? 'theme-zebra-bw' : 'theme-color'} size-${sizePreset} qr-scale-${qrScale}" dir="${isAr ? 'rtl' : 'ltr'}">
-        <!-- Header: Radiation Safety & Hospital -->
-        <div class="card-header">
-          <div class="header-left">
-            <div class="rad-icon-wrapper ${isZebra ? 'rad-mono' : 'rad-color'}">
-              ${radiationIconSvg}
-            </div>
-            <div class="header-text">
-              <div class="hosp-name">${isAr ? "مسح غرفة الإشعاع" : 'Radiation Room Survey'}</div>
-              <div class="doc-title">${isAr ? 'شهادة ومسح إشعاعي معتمد' : 'CERTIFIED RADIATION SURVEY & SAFETY'}</div>
-            </div>
-          </div>
-          <div class="header-badge ${isZebra ? 'badge-mono' : 'badge-rad'}">
-            ☢️ ${isAr ? 'منطقة إشعاعية' : 'RADIATION AREA'}
-          </div>
-        </div>
-
-        <!-- Middle: Prominent Room Number & Device Info -->
-        <div class="room-hero-box">
-          <div class="room-num-block">
-            <span class="room-tag">${isAr ? 'رقم الغرفة' : 'ROOM NUMBER'}</span>
-            <span class="room-val">${roomNumber || '—'}</span>
-          </div>
-
-          <div class="room-device-block">
-            <div class="device-label">${isAr ? 'الجهاز / المعدة الطبية' : 'MEDICAL EQUIPMENT / MODALITY'}</div>
-            <div class="device-name" title="${device}">${device || (isAr ? 'غير محدد' : 'N/A')}</div>
-            ${departmentName ? `<div class="dept-name"><i class="dept-dot"></i>${departmentName}</div>` : ''}
-          </div>
-        </div>
-
-        <!-- Survey Status & Validity Strip -->
-        <div class="survey-status-strip ${surveyStatus.isExpired ? 'strip-expired' : surveyStatus.isWarning ? 'strip-warning' : 'strip-valid'}">
-          <div class="strip-item">
-            <span class="strip-label">${isAr ? 'تاريخ انتهاء صلاحية المسح:' : 'SURVEY EXPIRY DATE:'}</span>
-            <span class="strip-val font-mono">${surveyDate || (isAr ? 'غير مسجل' : 'Not recorded')}</span>
-          </div>
-          <div class="strip-badge-wrap">
-            <span class="strip-badge ${isZebra ? (surveyStatus.isExpired ? 'badge-mono-black' : 'badge-mono-white') : ''}">
-              ${surveyStatus.text}
-            </span>
-          </div>
-        </div>
-
-        <!-- Bottom Grid: Large QR Code + Verification & Barcode -->
-        <div class="card-bottom-grid">
-          <!-- Verification and instructions -->
-          <div class="instructions-block">
-            <div class="scan-cta">
-              <div class="scan-cta-title">
-                ${isAr ? 'امسح الباركود بهاتفك المحمول' : 'SCAN QR WITH SMARTPHONE'}
-              </div>
-              <div class="scan-cta-desc">
-                ${hasReportPdf
-                  ? (isAr ? 'يفتح تقرير المسح الإشعاعي (PDF) فوراً دون تسجيل دخول' : 'Directly opens survey PDF without login')
-                  : (isAr ? 'التحقق المباشر من صلاحية وامتثال الغرفة' : 'Direct verification of room safety status')}
-              </div>
-            </div>
-
-            <!-- Optical Barcode simulation / Room ID -->
-            <div class="barcode-linear-block">
-              <div class="barcode-lines">
-                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-              </div>
-              <div class="barcode-text">RAD-RM-${roomNumber || '00'}</div>
-            </div>
-
-            ${notes ? `<div class="room-notes-text">${notes}</div>` : ''}
-          </div>
-
-          <!-- Large High-Contrast QR Code -->
-          <div class="qr-container">
-            <div class="qr-border-box">
-              <img src="${qrDataUrl}" alt="Survey QR" class="qr-img-tag" />
-            </div>
-            <div class="qr-bottom-label">
-              ${isAr ? 'شهادة إلكترونية' : 'VERIFIED CERT'}
-            </div>
-          </div>
-        </div>
-
-        <!-- Card Footer Micro-Stamp -->
-        <div class="card-footer-stamp">
-          <span>${isAr ? 'معتمد ومطابق للوائح الأمان الإشعاعي' : 'Approved according to radiation safety protocols'}</span>
-          <span class="cert-code">RAD-${room.id.slice(0, 8).toUpperCase()}</span>
-        </div>
-      </div>
-    `;
-  };
-
-  // Build full printable page
-  const getFullPrintHtml = () => {
-    const rawCard = generateStickerRawHtml();
-    const w = dimensions.width;
-    const h = dimensions.height;
-    const a4Cols = Math.max(1, Math.floor((194 + 6) / (w + 6)));
-    const scaleFactor = Math.min(1, w / 97, h / 77);
-    const innerW = (w / scaleFactor).toFixed(3);
-    const innerH = (h / scaleFactor).toFixed(3);
-    let contentHtml = '';
-
-    if (printMode === 'thermal') {
-      contentHtml = `
-        <div class="print-single-wrapper">
-          ${rawCard}
-        </div>
-      `;
-    } else {
-      // A4 Sheet mode
-      const count = Math.max(1, Math.min(24, copiesCount));
-      const stickers = Array(count).fill(`<div class="a4-sticker-slot">${rawCard}</div>`).join('');
-      contentHtml = `
-        <div class="a4-sheet-wrapper">
-          ${stickers}
-        </div>
-      `;
-    }
-
-    return `
-      <!DOCTYPE html>
-      <html lang="${isAr ? 'ar' : 'en'}" dir="${isAr ? 'rtl' : 'ltr'}">
-        <head>
-          <meta charset="utf-8" />
-          <title>Room ${roomNumber} - Radiation Survey Label (${w}x${h}mm)</title>
-          <style>
-            @charset "utf-8";
-            *, *::before, *::after {
-              box-sizing: border-box;
-              margin: 0;
-              padding: 0;
-            }
-
-            @page {
-              ${printMode === 'thermal' ? `size: ${w}mm ${h}mm;` : 'size: A4 portrait;'}
-              margin: 0;
-            }
-
-            html, body {
-              width: 100%;
-              height: 100%;
-              margin: 0;
-              padding: 0;
-              background: #ffffff;
-              color: #000000;
-              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Cairo", "Tajawal", "Arial", sans-serif;
-              -webkit-print-color-adjust: exact !important;
-              print-color-adjust: exact !important;
-              text-rendering: geometricPrecision;
-            }
-
-            ${printMode === 'thermal' ? `
-            .print-single-wrapper {
-              width: ${w}mm;
-              height: ${h}mm;
-              max-width: ${w}mm;
-              max-height: ${h}mm;
-              overflow: hidden;
-              margin: 0;
-              padding: 1.5mm;
-              page-break-inside: avoid;
-              page-break-after: avoid;
-            }
-            ` : `
-            .a4-sheet-wrapper {
-              width: 210mm;
-              min-height: 297mm;
-              padding: 8mm;
-              display: grid;
-              grid-template-columns: repeat(${a4Cols}, ${w}mm);
-              gap: 6mm;
-              justify-content: center;
-              align-content: start;
-            }
-            .a4-sticker-slot {
-              width: ${w}mm;
-              height: ${h}mm;
-              overflow: hidden;
-              position: relative;
-              page-break-inside: avoid;
-            }
-            .a4-sticker-slot .room-sticker-card {
-              position: absolute;
-              top: 0;
-              left: 0;
-              width: ${innerW}mm;
-              height: ${innerH}mm;
-              max-width: none;
-              max-height: none;
-              transform: scale(${scaleFactor});
-              transform-origin: top left;
-            }
-            `}
-
-            /* Sticker Container */
-            .room-sticker-card {
-              width: ${w - 3}mm;
-              height: ${h - 3}mm;
-              max-width: ${w - 3}mm;
-              max-height: ${h - 3}mm;
-              overflow: hidden;
-              border-radius: 2.5mm;
-              padding: 2.2mm 2.8mm;
-              background: #ffffff;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              font-size: 8pt;
-              line-height: 1.2;
-            }
-
-            /* --- ZEBRA / THERMAL B&W HIGH CONTRAST (Pure #000000, 0 blur/dithering) --- */
-            .theme-zebra-bw {
-              border: 2px solid #000000 !important;
-              background: #ffffff !important;
-              color: #000000 !important;
-              -webkit-font-smoothing: antialiased;
-            }
-
-            .theme-zebra-bw * {
-              color: #000000 !important;
-              border-color: #000000 !important;
-              box-shadow: none !important;
-              text-shadow: none !important;
-            }
-
-            .theme-zebra-bw .card-header {
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              border-bottom: 1.6px solid #000000 !important;
-              padding-bottom: 1.2mm;
-              margin-bottom: 1mm;
-            }
-
-            .theme-zebra-bw .header-left {
-              display: flex;
-              align-items: center;
-              gap: 1.8mm;
-            }
-
-            .theme-zebra-bw .rad-icon-wrapper {
-              width: 6.5mm;
-              height: 6.5mm;
-              color: #000000 !important;
-            }
-
-            .theme-zebra-bw .hosp-name {
-              font-size: 6.5pt !important;
-              font-weight: 900 !important;
-              text-transform: uppercase;
-              letter-spacing: -0.2px;
-            }
-
-            .theme-zebra-bw .doc-title {
-              font-size: 5.6pt !important;
-              font-weight: 800 !important;
-            }
-
-            .theme-zebra-bw .badge-mono {
-              font-size: 6.5pt !important;
-              font-weight: 900 !important;
-              background: #000000 !important;
-              color: #ffffff !important;
-              border: 1.2px solid #000000 !important;
-              padding: 0.6mm 2mm !important;
-              border-radius: 1mm !important;
-              text-transform: uppercase;
-            }
-
-            .theme-zebra-bw .badge-mono * {
-              color: #ffffff !important;
-            }
-
-            /* Hero Room Number & Device */
-            .theme-zebra-bw .room-hero-box {
-              display: flex;
-              align-items: center;
-              gap: 2mm;
-              background: #ffffff !important;
-              border: 1.6px solid #000000 !important;
-              border-radius: 1.5mm;
-              padding: 1.2mm 2mm;
-              margin-bottom: 1.2mm;
-            }
-
-            .theme-zebra-bw .room-num-block {
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              padding-inline-end: 2mm;
-              border-inline-end: 1.6px solid #000000 !important;
-              min-width: 24mm;
-            }
-
-            .theme-zebra-bw .room-tag {
-              font-size: 5.5pt !important;
-              font-weight: 800 !important;
-              text-transform: uppercase;
-            }
-
-            .theme-zebra-bw .room-val {
-              font-size: 14pt !important;
-              font-weight: 900 !important;
-              font-family: "SF Mono", "Courier New", Courier, monospace, Arial !important;
-              line-height: 1;
-            }
-
-            .theme-zebra-bw .room-device-block {
-              flex: 1;
-              min-width: 0;
-            }
-
-            .theme-zebra-bw .device-label {
-              font-size: 5.4pt !important;
-              font-weight: 800 !important;
-              text-transform: uppercase;
-            }
-
-            .theme-zebra-bw .device-name {
-              font-size: 9.5pt !important;
-              font-weight: 900 !important;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-
-            .theme-zebra-bw .dept-name {
-              font-size: 6pt !important;
-              font-weight: 700 !important;
-            }
-
-            /* Survey Expiry Strip */
-            .theme-zebra-bw .survey-status-strip {
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              border: 1.4px solid #000000 !important;
-              background: #ffffff !important;
-              border-radius: 1.2mm;
-              padding: 1mm 2mm;
-              margin-bottom: 1.4mm;
-            }
-
-            .theme-zebra-bw .strip-label {
-              font-size: 6pt !important;
-              font-weight: 800 !important;
-            }
-
-            .theme-zebra-bw .strip-val {
-              font-size: 8.5pt !important;
-              font-weight: 900 !important;
-              font-family: "SF Mono", "Courier New", monospace !important;
-              margin-inline-start: 1.5mm;
-            }
-
-            .theme-zebra-bw .badge-mono-black {
-              background: #000000 !important;
-              color: #ffffff !important;
-              font-size: 6.2pt !important;
-              font-weight: 900 !important;
-              padding: 0.4mm 1.8mm !important;
-              border-radius: 0.8mm !important;
-              border: 1.2px solid #000000 !important;
-            }
-
-            .theme-zebra-bw .badge-mono-white {
-              background: #ffffff !important;
-              color: #000000 !important;
-              font-size: 6.2pt !important;
-              font-weight: 900 !important;
-              padding: 0.4mm 1.8mm !important;
-              border-radius: 0.8mm !important;
-              border: 1.2px solid #000000 !important;
-            }
-
-            /* Bottom Grid: Large QR Code and Instructions */
-            .theme-zebra-bw .card-bottom-grid {
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              gap: 2.5mm;
-              flex: 1;
-              min-height: 0;
-            }
-
-            .theme-zebra-bw .instructions-block {
-              flex: 1;
-              min-width: 0;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              height: 100%;
-            }
-
-            .theme-zebra-bw .scan-cta-title {
-              font-size: 7.2pt !important;
-              font-weight: 900 !important;
-              text-transform: uppercase;
-            }
-
-            .theme-zebra-bw .scan-cta-desc {
-              font-size: 5.6pt !important;
-              font-weight: 800 !important;
-              margin-top: 0.5mm;
-              line-height: 1.15;
-            }
-
-            .theme-zebra-bw .barcode-linear-block {
-              margin-top: 1mm;
-              border-top: 1px dashed #000000 !important;
-              padding-top: 0.8mm;
-            }
-
-            .theme-zebra-bw .barcode-lines {
-              display: flex;
-              gap: 0.5mm;
-              height: 3.5mm;
-              align-items: stretch;
-            }
-
-            .theme-zebra-bw .barcode-lines span {
-              width: 0.6mm;
-              background: #000000 !important;
-            }
-
-            .theme-zebra-bw .barcode-text {
-              font-family: "Courier New", Courier, monospace !important;
-              font-size: 5.8pt !important;
-              font-weight: 900 !important;
-              letter-spacing: 0.5px;
-            }
-
-            .theme-zebra-bw .room-notes-text {
-              font-size: 5.2pt !important;
-              font-weight: 700 !important;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-
-            /* QR Container: LARGE HIGH RESOLUTION & SCALABLE */
-            .theme-zebra-bw .qr-container {
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              width: 32mm;
-              min-width: 32mm;
-            }
-
-            .theme-zebra-bw.qr-scale-normal .qr-container { width: 26mm; min-width: 26mm; }
-            .theme-zebra-bw.qr-scale-normal .qr-border-box { width: 24mm; height: 24mm; border: 1.6px solid #000000 !important; }
-
-            .theme-zebra-bw.qr-scale-large .qr-container { width: 34mm; min-width: 34mm; }
-            .theme-zebra-bw.qr-scale-large .qr-border-box { width: 32mm; height: 32mm; border: 2.2px solid #000000 !important; }
-
-            .theme-zebra-bw.qr-scale-xlarge .qr-container { width: 42mm; min-width: 42mm; }
-            .theme-zebra-bw.qr-scale-xlarge .qr-border-box { width: 40mm; height: 40mm; border: 2.6px solid #000000 !important; }
-
-            .theme-zebra-bw .qr-border-box {
-              width: 32mm;
-              height: 32mm;
-              border: 2px solid #000000 !important;
-              padding: 0.6mm;
-              border-radius: 1mm;
-              background: #ffffff !important;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            }
-
-            .theme-zebra-bw .qr-img-tag {
-              width: 100%;
-              height: 100%;
-              object-fit: contain;
-              image-rendering: -webkit-optimize-contrast !important;
-              image-rendering: crisp-edges !important;
-            }
-
-            .theme-zebra-bw .qr-bottom-label {
-              font-size: 4.8pt !important;
-              font-weight: 900 !important;
-              margin-top: 0.4mm;
-              text-align: center;
-            }
-
-            .theme-zebra-bw .card-footer-stamp {
-              border-top: 1.2px solid #000000 !important;
-              padding-top: 0.6mm;
-              margin-top: 0.8mm;
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              font-size: 4.8pt !important;
-              font-weight: 800 !important;
-            }
-
-            /* --- FULL COLOR MODE --- */
-            .theme-color {
-              border: 2px solid #e2e8f0;
-              background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-              box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-            }
-
-            .theme-color .card-header {
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              border-bottom: 2px solid #e2e8f0;
-              padding-bottom: 1.2mm;
-              margin-bottom: 1.2mm;
-            }
-
-            .theme-color .header-left {
-              display: flex;
-              align-items: center;
-              gap: 1.8mm;
-            }
-
-            .theme-color .rad-icon-wrapper {
-              width: 6.5mm;
-              height: 6.5mm;
-              color: #f59e0b;
-            }
-
-            .theme-color .hosp-name {
-              font-size: 6.5pt;
-              font-weight: 800;
-              color: #1e293b;
-            }
-
-            .theme-color .doc-title {
-              font-size: 5.6pt;
-              font-weight: 700;
-              color: #64748b;
-            }
-
-            .theme-color .badge-rad {
-              font-size: 6.5pt;
-              font-weight: 800;
-              background: #fef3c7;
-              color: #92400e;
-              border: 1px solid #fde68a;
-              padding: 0.6mm 2mm;
-              border-radius: 1mm;
-            }
-
-            .theme-color .room-hero-box {
-              display: flex;
-              align-items: center;
-              gap: 2mm;
-              background: #ffffff;
-              border: 1.5px solid #cbd5e1;
-              border-radius: 1.5mm;
-              padding: 1.2mm 2mm;
-              margin-bottom: 1.2mm;
-            }
-
-            .theme-color .room-num-block {
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              padding-inline-end: 2mm;
-              border-inline-end: 1.5px solid #e2e8f0;
-              min-width: 24mm;
-            }
-
-            .theme-color .room-tag {
-              font-size: 5.5pt;
-              font-weight: 700;
-              color: #64748b;
-            }
-
-            .theme-color .room-val {
-              font-size: 14pt;
-              font-weight: 900;
-              color: #4f46e5;
-              font-family: monospace;
-            }
-
-            .theme-color .device-label {
-              font-size: 5.4pt;
-              font-weight: 700;
-              color: #64748b;
-            }
-
-            .theme-color .device-name {
-              font-size: 9.5pt;
-              font-weight: 800;
-              color: #0f172a;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-            }
-
-            .theme-color .survey-status-strip {
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              border-radius: 1.2mm;
-              padding: 1mm 2mm;
-              margin-bottom: 1.4mm;
-            }
-
-            .theme-color .strip-valid {
-              background: #ecfdf5;
-              border: 1.2px solid #a7f3d0;
-              color: #065f46;
-            }
-
-            .theme-color .strip-warning {
-              background: #fffbeb;
-              border: 1.2px solid #fde68a;
-              color: #92400e;
-            }
-
-            .theme-color .strip-expired {
-              background: #fef2f2;
-              border: 1.2px solid #fecaca;
-              color: #991b1b;
-            }
-
-            .theme-color .strip-label {
-              font-size: 6pt;
-              font-weight: 700;
-            }
-
-            .theme-color .strip-val {
-              font-size: 8.5pt;
-              font-weight: 800;
-              font-family: monospace;
-              margin-inline-start: 1.5mm;
-            }
-
-            .theme-color .card-bottom-grid {
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              gap: 2.5mm;
-              flex: 1;
-              min-height: 0;
-            }
-
-            .theme-color .instructions-block {
-              flex: 1;
-              min-width: 0;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              height: 100%;
-            }
-
-            .theme-color .scan-cta-title {
-              font-size: 7.2pt;
-              font-weight: 800;
-              color: #1e293b;
-            }
-
-            .theme-color .scan-cta-desc {
-              font-size: 5.6pt;
-              font-weight: 600;
-              color: #64748b;
-              margin-top: 0.5mm;
-            }
-
-            .theme-color .barcode-linear-block {
-              margin-top: 1mm;
-              border-top: 1px dashed #cbd5e1;
-              padding-top: 0.8mm;
-            }
-
-            .theme-color .barcode-lines {
-              display: flex;
-              gap: 0.5mm;
-              height: 3.5mm;
-              align-items: stretch;
-            }
-
-            .theme-color .barcode-lines span {
-              width: 0.6mm;
-              background: #334155;
-            }
-
-            .theme-color .barcode-text {
-              font-family: monospace;
-              font-size: 5.8pt;
-              font-weight: 700;
-              color: #475569;
-            }
-
-            .theme-color .qr-container {
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              justify-content: center;
-              width: 28mm;
-              min-width: 28mm;
-            }
-
-            .theme-color .qr-border-box {
-              width: 25mm;
-              height: 25mm;
-              border: 1.5px solid #cbd5e1;
-              padding: 0.6mm;
-              border-radius: 1mm;
-              background: #ffffff;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            }
-
-            .theme-color .qr-img-tag {
-              width: 100%;
-              height: 100%;
-              object-fit: contain;
-            }
-
-            .theme-color .qr-bottom-label {
-              font-size: 4.8pt;
-              font-weight: 700;
-              color: #64748b;
-              margin-top: 0.4mm;
-            }
-
-            .theme-color .card-footer-stamp {
-              border-top: 1.2px solid #e2e8f0;
-              padding-top: 0.6mm;
-              margin-top: 0.8mm;
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-              font-size: 4.8pt;
-              font-weight: 600;
-              color: #64748b;
-            }
-          </style>
-        </head>
-        <body>
-          ${contentHtml}
-        </body>
-      </html>
-    `;
-  };
-
   // Perform Print
   const handlePrint = () => {
-    const html = getFullPrintHtml();
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.top = '-9999px';
-    iframe.style.left = '-9999px';
-    iframe.style.width = '0px';
-    iframe.style.height = '0px';
-    iframe.style.border = 'none';
+    const count = printMode === 'thermal' ? 1 : Math.max(1, Math.min(48, copiesCount));
+    const entries = Array.from({ length: count }, () => ({
+      room,
+      qrDataUrl,
+      roomNumberOverride: roomNumber,
+      deviceOverride: device,
+      surveyDateOverride: surveyDate,
+      notesOverride: notes,
+    }));
 
-    document.body.appendChild(iframe);
+    const activeW = printMode === 'a4' ? a4Geometry.widthMm : dimensions.width;
+    const activeH = printMode === 'a4' ? a4Geometry.heightMm : dimensions.height;
 
-    const docRef = iframe.contentWindow?.document;
-    if (docRef) {
-      docRef.open();
-      docRef.write(html);
-      docRef.close();
+    const html = buildFullRoomStickerPrintHtml({
+      mode: printMode,
+      title: `Room ${roomNumber} - Radiation Survey Label (${activeW}x${activeH}mm)`,
+      entries,
+      stickerTheme,
+      qrScale,
+      isAr,
+      departmentName,
+      a4Geometry,
+      showCutGuides,
+      thermalWidthMm: dimensions.width,
+      thermalHeightMm: dimensions.height,
+    });
 
-      setTimeout(() => {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-        setTimeout(() => {
-          document.body.removeChild(iframe);
-        }, 1500);
-      }, 350);
-    }
+    triggerHiddenIframePrint(html);
   };
 
   const isZebra = stickerTheme === 'zebra_bw';
+  const a4PagesNeeded = Math.max(1, Math.ceil(copiesCount / a4Geometry.perPage));
+  const activeDimLabel =
+    printMode === 'a4'
+      ? isAr
+        ? `A4: ${a4Geometry.widthMm}×${a4Geometry.heightMm} مم`
+        : `A4: ${a4Geometry.widthMm}×${a4Geometry.heightMm}mm`
+      : isAr
+      ? dimensions.labelAr
+      : dimensions.labelEn;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in print:hidden">
       <div
         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         dir={isAr ? 'rtl' : 'ltr'}
@@ -1059,18 +341,18 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
               <i className="fas fa-radiation"></i>
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                   {isAr ? 'طباعة ملصق وباركود المسح الإشعاعي للغرفة' : 'Room Radiation Survey Barcode Label'}
                 </h2>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                  {dimensions.labelAr}
+                  {activeDimLabel}
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {isAr
-                  ? 'ملصق كبير مخصص للأبواب واللوحات الجدارية يفتح تقرير المسح (PDF) فوراً عند سحب الباركود بالهاتف'
-                  : 'Large door sign that opens the radiation survey PDF instantly when scanned by any phone'}
+                  ? 'ملصق مخصص للأبواب واللوحات الجدارية يفتح تقرير المسح (PDF) فوراً عند سحب الباركود بالهاتف'
+                  : 'Door sign that opens the radiation survey PDF instantly when scanned by any phone'}
               </p>
             </div>
           </div>
@@ -1085,41 +367,90 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1">
-          {/* Controls Bar: Sizing, Theme & Print Mode */}
+          {/* Controls Bar: Paper Mode, Theme, Sizing & QR */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 bg-slate-50 dark:bg-slate-800/50 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
-            {/* 1. Size Preset Selector (Highlighting Larger Sizing) */}
+            {/* 1. Paper Output Mode */}
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1.5 flex items-center gap-1.5">
+                <i className="fas fa-copy text-emerald-500"></i>
+                {isAr ? 'نوع الورق والطباعة:' : 'Paper Output:'}
+              </label>
+              <div className="flex items-center gap-2">
+                <select
+                  value={printMode}
+                  onChange={(e) => setPrintMode(e.target.value as 'thermal' | 'a4')}
+                  className="flex-1 text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                >
+                  <option value="thermal">{isAr ? 'طابعة حرارية (استيكر منفرد)' : 'Thermal Single Sticker'}</option>
+                  <option value="a4">{isAr ? 'ورق A4 عادي (ملصقات متعددة)' : 'A4 Sticker Sheet'}</option>
+                </select>
+
+                {printMode === 'a4' && (
+                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] text-slate-400 font-bold">{isAr ? 'نسخ:' : 'Qty:'}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={48}
+                      value={copiesCount}
+                      onChange={(e) => setCopiesCount(Math.max(1, Math.min(48, parseInt(e.target.value, 10) || 1)))}
+                      className="w-10 text-xs font-bold bg-transparent text-center text-slate-800 dark:text-white outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 2. Thermal Size Preset (shown when thermal) or Info when A4 */}
             <div>
               <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1.5 flex items-center gap-1.5">
                 <i className="fas fa-expand text-indigo-500"></i>
-                {isAr ? 'حجم الملصق واللافتة:' : 'Sticker Size Preset:'}
+                {printMode === 'thermal'
+                  ? isAr
+                    ? 'حجم الرول الحراري:'
+                    : 'Thermal Label Size:'
+                  : isAr
+                  ? 'مقاس الملصق المختار (A4):'
+                  : 'Selected A4 Sticker Size:'}
               </label>
-              <select
-                value={sizePreset}
-                onChange={(e) => {
-                  const val = e.target.value as StickerSizePreset;
-                  setSizePreset(val);
-                  if (val !== 'custom') {
-                    const [pw, ph] = val.split('x').map(Number);
-                    if (pw && ph) {
-                      setCustomWidthMm(pw);
-                      setCustomHeightMm(ph);
+              {printMode === 'thermal' ? (
+                <select
+                  value={sizePreset}
+                  onChange={(e) => {
+                    const val = e.target.value as StickerSizePreset;
+                    setSizePreset(val);
+                    if (val !== 'custom') {
+                      const [pw, ph] = val.split('x').map(Number);
+                      if (pw && ph) {
+                        setCustomWidthMm(pw);
+                        setCustomHeightMm(ph);
+                      }
                     }
-                  }
-                }}
-                className="w-full text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-              >
-                <option value="100x150">{isAr ? 'لافتة عملاقة 4×6 إنش (10×15 سم - الأكبر والأوضح)' : 'Jumbo Wall Sign (100x150mm - 4x6")'}</option>
-                <option value="100x140">{isAr ? 'لوحة جدارية موسعة (10×14 سم - كبير جداً)' : 'Extended Wall Sign (100x140mm)'}</option>
-                <option value="100x100">{isAr ? 'لافتة مربعة كبيرة للباب (10×10 سم)' : 'Square Door Sign (100x100mm)'}</option>
-                <option value="100x80">{isAr ? 'لافتة باب الغرفة (10×8 سم - موصى به للأبواب)' : 'Door Sign (100x80mm - Recommended)'}</option>
-                <option value="100x70">{isAr ? 'لافتة عريضة (10×7 سم)' : 'Wide Door Sign (100x70mm)'}</option>
-                <option value="70x50">{isAr ? 'ملصق مدمج (7×5 سم)' : 'Compact Label (70x50mm)'}</option>
-                <option value="50x30">{isAr ? 'ملصق زيبرا قياسي (5×3 سم)' : 'Standard Zebra Label (50x30mm)'}</option>
-                <option value="custom">{isAr ? 'مقاس مخصص (تحديد العرض والطول يدوياً)' : 'Custom Size (Width × Height)'}</option>
-              </select>
+                  }}
+                  className="w-full text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                >
+                  <option value="100x150">{isAr ? 'لافتة عملاقة 4×6 إنش (10×15 سم)' : 'Jumbo Wall Sign (100x150mm)'}</option>
+                  <option value="100x140">{isAr ? 'لوحة جدارية موسعة (10×14 سم)' : 'Extended Wall Sign (100x140mm)'}</option>
+                  <option value="100x100">{isAr ? 'لافتة مربعة للباب (10×10 سم)' : 'Square Door Sign (100x100mm)'}</option>
+                  <option value="100x80">{isAr ? 'لافتة باب الغرفة (10×8 سم - موصى به)' : 'Door Sign (100x80mm - Recommended)'}</option>
+                  <option value="100x70">{isAr ? 'لافتة عريضة (10×7 سم)' : 'Wide Door Sign (100x70mm)'}</option>
+                  <option value="70x50">{isAr ? 'ملصق مدمج (7×5 سم)' : 'Compact Label (70x50mm)'}</option>
+                  <option value="50x30">{isAr ? 'ملصق زيبرا قياسي (5×3 سم)' : 'Standard Zebra Label (50x30mm)'}</option>
+                  <option value="custom">{isAr ? 'مقاس مخصص (تحديد العرض والطول)' : 'Custom Size (W × H)'}</option>
+                </select>
+              ) : (
+                <div className="w-full text-xs font-mono font-black bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-indigo-600 dark:text-indigo-400 flex items-center justify-between">
+                  <span>{`${(a4Geometry.widthMm / 10).toFixed(1)} × ${(a4Geometry.heightMm / 10).toFixed(1)} ${isAr ? 'سم' : 'cm'}`}</span>
+                  <span className="text-[10px] font-sans font-bold text-emerald-600 dark:text-emerald-400">
+                    {isAr
+                      ? `${a4Geometry.perPage} في الورقة (${a4PagesNeeded} صفحة)`
+                      : `${a4Geometry.perPage}/page (${a4PagesNeeded} p.)`}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* 2. Visual Theme (Zebra B&W vs Color) */}
+            {/* 3. Visual Theme (Zebra B&W vs Color) */}
             <div>
               <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1.5 flex items-center gap-1.5">
                 <i className="fas fa-palette text-amber-500"></i>
@@ -1136,7 +467,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                   }`}
                 >
                   <i className="fas fa-print"></i>
-                  <span>{isAr ? 'طابعات Zebra (أبيض وأسود)' : 'Zebra B&W'}</span>
+                  <span>{isAr ? 'أبيض وأسود حاد' : 'Pure B&W'}</span>
                 </button>
                 <button
                   type="button"
@@ -1148,52 +479,121 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                   }`}
                 >
                   <i className="fas fa-tint"></i>
-                  <span>{isAr ? 'ألوان كاملة (Color)' : 'Full Color'}</span>
+                  <span>{isAr ? 'ألوان كاملة' : 'Full Color'}</span>
                 </button>
               </div>
             </div>
 
-            {/* 3. Paper Output Mode */}
-            <div>
-              <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1.5 flex items-center gap-1.5">
-                <i className="fas fa-copy text-emerald-500"></i>
-                {isAr ? 'نوع الورق والطباعة:' : 'Paper Output:'}
-              </label>
-              <div className="flex items-center gap-2">
-                <select
-                  value={printMode}
-                  onChange={(e) => setPrintMode(e.target.value as 'thermal' | 'a4')}
-                  className="flex-1 text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                >
-                  <option value="thermal">{isAr ? 'طابعة حرارية (استيكر منفرد)' : 'Thermal Single Sticker'}</option>
-                  <option value="a4">{isAr ? 'ورق A4 عادي (متعدد)' : 'A4 Regular Sheet'}</option>
-                </select>
+            {/* A4 Layout Presets Grid (when A4 selected) */}
+            {printMode === 'a4' && (
+              <div className="col-span-1 md:col-span-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <i className="fas fa-th-large text-indigo-600"></i>
+                    {isAr ? 'تخطيط ورقة A4 (عدد الاستيكرات في الورقة للقص المظبوط):' : 'A4 Sheet Layout (Stickers per page):'}
+                  </span>
+                </div>
 
-                {printMode === 'a4' && (
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 px-2 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                    <span className="text-[10px] text-slate-400 font-bold">{isAr ? 'نسخ:' : 'Qty:'}</span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {A4_STICKER_PRESETS.map((preset) => {
+                    const active = a4Preset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => selectA4Preset(preset.id)}
+                        className={`p-2 rounded-xl border text-start transition-all ${
+                          active
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                        }`}
+                      >
+                        <div className="text-[11px] font-black leading-tight">
+                          {isAr ? preset.labelAr : preset.labelEn}
+                        </div>
+                        <div className={`text-[9px] mt-0.5 font-mono ${active ? 'text-indigo-100' : 'text-slate-500'}`}>
+                          {isAr ? preset.subAr : preset.subEn}
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => selectA4Preset('custom')}
+                    className={`p-2 rounded-xl border text-start transition-all ${
+                      a4Preset === 'custom'
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                    }`}
+                  >
+                    <div className="text-[11px] font-black leading-tight">
+                      {isAr ? 'مقاس يدوي مخصص' : 'Custom Size'}
+                    </div>
+                    <div className={`text-[9px] mt-0.5 font-mono ${a4Preset === 'custom' ? 'text-indigo-100' : 'text-slate-500'}`}>
+                      {customWidthMm}×{customHeightMm} mm
+                    </div>
+                  </button>
+                </div>
+
+                {/* Custom inputs & Cut Guides checkbox */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  {a4Preset === 'custom' && (
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                        <span className="text-[10px] font-bold text-slate-500">{isAr ? 'العرض (مم):' : 'W:'}</span>
+                        <input
+                          type="number"
+                          min={25}
+                          max={195}
+                          value={customWidthMm}
+                          onChange={(e) => {
+                            const v = Math.max(25, Math.min(195, Number(e.target.value) || 25));
+                            setCustomWidthMm(v);
+                            try { localStorage.setItem('room_sticker_custom_w', String(v)); } catch {}
+                          }}
+                          className="w-14 text-xs font-mono font-black bg-transparent text-center text-slate-800 dark:text-white outline-none"
+                        />
+                      </div>
+                      <span className="text-xs font-black text-slate-400">×</span>
+                      <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                        <span className="text-[10px] font-bold text-slate-500">{isAr ? 'الطول (مم):' : 'H:'}</span>
+                        <input
+                          type="number"
+                          min={20}
+                          max={280}
+                          value={customHeightMm}
+                          onChange={(e) => {
+                            const v = Math.max(20, Math.min(280, Number(e.target.value) || 20));
+                            setCustomHeightMm(v);
+                            try { localStorage.setItem('room_sticker_custom_h', String(v)); } catch {}
+                          }}
+                          className="w-14 text-xs font-mono font-black bg-transparent text-center text-slate-800 dark:text-white outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
                     <input
-                      type="number"
-                      min={1}
-                      max={24}
-                      value={copiesCount}
-                      onChange={(e) => setCopiesCount(Math.max(1, Math.min(24, parseInt(e.target.value, 10) || 1)))}
-                      className="w-10 text-xs font-bold bg-transparent text-center text-slate-800 dark:text-white outline-none"
+                      type="checkbox"
+                      checked={showCutGuides}
+                      onChange={(e) => setShowCutGuides(e.target.checked)}
+                      className="w-4 h-4 rounded text-indigo-600"
                     />
-                  </div>
-                )}
+                    <i className="fas fa-cut text-slate-500"></i>
+                    <span>{isAr ? 'إظهار خطوط القص المتقطعة حول كل استيكر' : 'Show dashed cut guides around stickers'}</span>
+                  </label>
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Custom Width x Height Controls when printing on A4 or custom size selected */}
-            {(printMode === 'a4' || sizePreset === 'custom') && (
+            {/* Custom Width x Height Controls when thermal + custom size selected */}
+            {printMode === 'thermal' && sizePreset === 'custom' && (
               <div className="col-span-1 md:col-span-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
                   <i className="fas fa-ruler-combined text-indigo-500"></i>
-                  <span>{isAr ? 'مقاس الملصق على ورقة A4 (العرض × الطول):' : 'Custom Sticker Dimensions (W × H):'}</span>
-                  <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 font-black">
-                    {`${(dimensions.width / 10).toFixed(1)} × ${(dimensions.height / 10).toFixed(1)} ${isAr ? 'سم' : 'cm'}`}
-                  </span>
+                  <span>{isAr ? 'تحديد مقاس الملصق الحراري (العرض × الطول):' : 'Custom Sticker Dimensions (W × H):'}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700">
@@ -1202,14 +602,10 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                       type="number"
                       min={25}
                       max={195}
-                      value={sizePreset === 'custom' ? customWidthMm : dimensions.width}
+                      value={customWidthMm}
                       onChange={(e) => {
                         const v = Math.max(25, Math.min(195, Number(e.target.value) || 25));
                         setCustomWidthMm(v);
-                        if (sizePreset !== 'custom') {
-                          setCustomHeightMm(dimensions.height);
-                          setSizePreset('custom');
-                        }
                         try { localStorage.setItem('room_sticker_custom_w', String(v)); } catch {}
                       }}
                       className="w-14 text-xs font-mono font-black bg-transparent text-center text-slate-800 dark:text-white outline-none"
@@ -1222,14 +618,10 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                       type="number"
                       min={20}
                       max={280}
-                      value={sizePreset === 'custom' ? customHeightMm : dimensions.height}
+                      value={customHeightMm}
                       onChange={(e) => {
                         const v = Math.max(20, Math.min(280, Number(e.target.value) || 20));
                         setCustomHeightMm(v);
-                        if (sizePreset !== 'custom') {
-                          setCustomWidthMm(dimensions.width);
-                          setSizePreset('custom');
-                        }
                         try { localStorage.setItem('room_sticker_custom_h', String(v)); } catch {}
                       }}
                       className="w-14 text-xs font-mono font-black bg-transparent text-center text-slate-800 dark:text-white outline-none"
@@ -1244,9 +636,6 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
                 <i className="fas fa-qrcode text-amber-500"></i>
                 <span>{isAr ? 'حجم الباركود (QR Code Size):' : 'QR Code Size Scale:'}</span>
-                <span className="text-[10px] text-slate-400 font-normal">
-                  {isAr ? '(تكبير الباركود لتسهيل القراءة بالهاتف)' : '(Larger QR for quick scanning)'}
-                </span>
               </div>
               <div className="inline-flex rounded-xl p-1 bg-slate-200/80 dark:bg-slate-800 gap-1.5">
                 <button
@@ -1269,7 +658,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                   }`}
                 >
-                  <span>{isAr ? 'كبير (34 مم) ⭐ موصى به' : 'Large (34mm) ★ Recommended'}</span>
+                  <span>{isAr ? 'كبير (34 مم) ★ موصى به' : 'Large (34mm) ★ Recommended'}</span>
                 </button>
                 <button
                   type="button"
@@ -1280,7 +669,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                   }`}
                 >
-                  {isAr ? 'عملاق (42 مم - وضوح فائق)' : 'Jumbo (42mm)'}
+                  {isAr ? 'عملاق (42 مم)' : 'Jumbo (42mm)'}
                 </button>
               </div>
             </div>
@@ -1290,10 +679,12 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
           <div className="flex flex-col items-center">
             <div className="text-center mb-2 flex items-center gap-2">
               <span className="text-xs font-black text-slate-800 dark:text-slate-200">
-                {isAr ? 'معاينة اللافتة بالحجم الكبير للأبواب:' : 'Preview Large Door Sign:'}
+                {isAr ? 'معاينة ملصق الغرفة:' : 'Room Sign Preview:'}
               </span>
               <span className="text-[10px] font-mono bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md text-slate-600 dark:text-slate-300 font-bold">
-                {dimensions.width}mm × {dimensions.height}mm ({dimensions.width / 10} × {dimensions.height / 10} cm)
+                {printMode === 'a4'
+                  ? `${a4Geometry.widthMm}mm × ${a4Geometry.heightMm}mm`
+                  : `${dimensions.width}mm × ${dimensions.height}mm`}
               </span>
             </div>
 
@@ -1320,7 +711,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                   </div>
                   <div>
                     <h3 className={`text-xs font-black uppercase ${isZebra ? 'text-black' : 'text-slate-900 dark:text-white'}`}>
-                      {isAr ? "مسح غرفة الإشعاع" : 'Radiation Room Survey'}
+                      {isAr ? 'مسح غرفة الإشعاع' : 'Radiation Room Survey'}
                     </h3>
                     <p className={`text-[11px] font-bold ${isZebra ? 'text-black' : 'text-slate-500 dark:text-slate-400'}`}>
                       {isAr ? 'شهادة ومسح إشعاعي معتمد للغرفة' : 'CERTIFIED RADIATION SURVEY & SAFETY'}
@@ -1404,33 +795,68 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                 </span>
               </div>
 
-              {/* Bottom Large QR Code and Barcode */}
-              <div className="flex items-center justify-between gap-4 pt-1">
-                <div className="flex-1 space-y-2">
-                  <div>
-                    <div className={`text-xs font-black uppercase ${isZebra ? 'text-black' : 'text-slate-900 dark:text-white'}`}>
-                      {isAr ? 'امسح الباركود بهاتفك المحمول' : 'SCAN WITH SMARTPHONE'}
+              {/* Bottom Large QR Code and Room Survey Identity Panel */}
+              <div className="flex items-stretch justify-between gap-3.5 pt-1">
+                <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+                  {/* Filled Room & Radiation Survey Identification Box */}
+                  <div
+                    className={`rounded-2xl border-2 overflow-hidden flex-1 flex flex-col justify-between ${
+                      isZebra
+                        ? 'border-black bg-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50'
+                    }`}
+                  >
+                    <div
+                      className={`px-3 py-1.5 flex items-center justify-between gap-2 flex-wrap ${
+                        isZebra
+                          ? 'bg-black text-white'
+                          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border-b border-amber-200 dark:border-amber-800/60'
+                      }`}
+                    >
+                      <span className="text-[10px] font-black tracking-wide">RADIATION SURVEY ROOM</span>
+                      <span className="text-[10px] font-black">
+                        {isAr ? 'تقرير المسح الإشعاعي للغرفة' : 'CERTIFIED ROOM REPORT'}
+                      </span>
                     </div>
-                    <div className={`text-[10px] font-bold mt-0.5 ${isZebra ? 'text-black' : 'text-slate-500 dark:text-slate-400'}`}>
-                      {room.surveyUrl
-                        ? (isAr ? 'يفتح تقرير المسح الإشعاعي (PDF) فوراً دون تسجيل دخول' : 'Directly opens survey PDF without login')
-                        : (isAr ? 'التحقق المباشر من امتثال الغرفة' : 'Direct verification')}
+
+                    <div
+                      className={`px-3 py-2 border-b border-dashed ${
+                        isZebra ? 'border-black bg-white' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60'
+                      }`}
+                    >
+                      <div className={`text-sm font-black leading-tight ${isZebra ? 'text-black' : 'text-indigo-700 dark:text-indigo-400'}`}>
+                        {isAr ? `غرفة: ${roomNumber || '—'}` : `ROOM: ${roomNumber || '—'}`}
+                      </div>
+                      <div className={`text-[11px] font-bold truncate mt-0.5 ${isZebra ? 'text-black' : 'text-slate-700 dark:text-slate-300'}`}>
+                        {device || (isAr ? 'أجهزة الأشعة' : 'Radiology Unit')}
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-1.5">
+                      <div className={`text-[11px] font-black ${isZebra ? 'text-black' : 'text-slate-900 dark:text-white'}`}>
+                        {isAr ? 'امسح الباركود لفتح تقرير المسح الإشعاعي (PDF)' : 'SCAN QR TO OPEN RADIATION SURVEY REPORT'}
+                      </div>
+                      <div className={`text-[10px] font-bold mt-0.5 ${isZebra ? 'text-black' : 'text-slate-500 dark:text-slate-400'}`}>
+                        {isAr
+                          ? 'يفتح ملف الشهادة مباشرة · محمي برمز الدخول'
+                          : 'Opens survey PDF · Protected by access passcode'}
+                      </div>
                     </div>
                   </div>
 
                   {/* Linear Barcode representation */}
-                  <div className={`pt-2 border-t border-dashed ${isZebra ? 'border-black' : 'border-slate-300 dark:border-slate-700'}`}>
-                    <div className="flex gap-[2px] h-6 items-stretch">
-                      {Array.from({ length: 28 }).map((_, i) => (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex gap-[2px] h-5 items-stretch">
+                      {Array.from({ length: 24 }).map((_, i) => (
                         <div
                           key={i}
-                          className={`w-[2px] ${i % 3 === 0 ? 'w-[3px]' : 'w-[1.5px]'} ${
+                          className={`${i % 3 === 0 ? 'w-[3px]' : 'w-[1.5px]'} ${
                             isZebra ? 'bg-black' : 'bg-slate-700 dark:bg-slate-300'
                           }`}
                         />
                       ))}
                     </div>
-                    <div className={`text-[10px] font-mono font-bold mt-1 ${isZebra ? 'text-black' : 'text-slate-600 dark:text-slate-400'}`}>
+                    <div className={`text-[10px] font-mono font-bold ${isZebra ? 'text-black' : 'text-slate-600 dark:text-slate-400'}`}>
                       RAD-RM-{roomNumber}
                     </div>
                   </div>
@@ -1514,8 +940,8 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
             {/* Direct Public Link Actions */}
             <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-                <i className="fas fa-link text-indigo-500"></i>
-                <span>{isAr ? 'الرابط المباشر للتقرير (بدون تسجيل دخول):' : 'Public direct scan URL:'}</span>
+                <i className="fas fa-lock text-amber-500"></i>
+                <span>{isAr ? 'الرابط المباشر للتقرير (محمي برمز الدخول):' : 'Direct scan URL (Passcode protected):'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -1524,7 +950,7 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
                   className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 font-bold hover:bg-slate-100 transition flex items-center gap-1 text-xs"
                 >
                   <i className={`fas ${copiedLink ? 'fa-check text-emerald-500' : 'fa-copy'}`}></i>
-                  <span>{copiedLink ? (isAr ? 'تم النسخ!' : 'Copied!') : (isAr ? 'نسخ الرابط' : 'Copy')}</span>
+                  <span>{copiedLink ? (isAr ? 'تم النسخ!' : 'Copied!') : isAr ? 'نسخ الرابط' : 'Copy'}</span>
                 </button>
                 {publicUrl && (
                   <a
@@ -1550,7 +976,9 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
             >
               <div className="flex items-center gap-2">
                 <i className="fas fa-info-circle text-amber-600"></i>
-                <span>{isAr ? 'إرشادات وضبط طابعات Zebra الحرارية للحصول على أعلى وضوح' : 'Zebra Thermal Printer Best Clarity Guide'}</span>
+                <span>
+                  {isAr ? 'إرشادات وضبط طابعات Zebra الحرارية للحصول على أعلى وضوح' : 'Zebra Thermal Printer Best Clarity Guide'}
+                </span>
               </div>
               <i className={`fas fa-chevron-${showZebraGuide ? 'up' : 'down'}`}></i>
             </button>
@@ -1585,7 +1013,15 @@ export const RoomStickerModal: React.FC<RoomStickerModalProps> = ({
             className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs shadow-lg shadow-indigo-600/30 hover:shadow-indigo-600/50 transition active:scale-95 flex items-center gap-2"
           >
             <i className="fas fa-print"></i>
-            <span>{isAr ? `طباعة لافتة الغرفة الآن (${dimensions.width}×${dimensions.height} مم)` : 'Print Label Now'}</span>
+            <span>
+              {printMode === 'a4'
+                ? isAr
+                  ? `طباعة A4 (${copiesCount} نسخة / ${a4Geometry.perPage} في الورقة)`
+                  : `Print A4 (${copiesCount} copies / ${a4Geometry.perPage} per sheet)`
+                : isAr
+                ? `طباعة لافتة الغرفة الآن (${dimensions.width}×${dimensions.height} مم)`
+                : 'Print Label Now'}
+            </span>
           </button>
         </div>
       </div>

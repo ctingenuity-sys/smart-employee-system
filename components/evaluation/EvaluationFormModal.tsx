@@ -1,14 +1,26 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { User, AnnualEvaluation, AppraisalCriterion, AppraisalTrainingProgram } from '../../types';
+import {
+  User,
+  AnnualEvaluation,
+  AppraisalCriterion,
+  AppraisalTrainingProgram,
+  JobEvaluationCategory,
+  MedicalStaffEvaluationData,
+} from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useDepartment } from '../../contexts/DepartmentContext';
 import { 
-  getDefaultSection1Criteria, 
-  getDefaultSection2Criteria, 
-  getDefaultSection3Criteria, 
+  getCriteriaForJobCategory,
+  calculateMedicalOverall,
   calculateRatingGrade, 
   getRatingGradeLabel 
 } from '../../services/evaluationService';
+import {
+  JOB_PROFILE_OPTIONS,
+  resolveEmployeeJobCategory,
+  getJobEvaluationProfile,
+  createDefaultMedicalStaffData,
+} from '../../data/jobEvaluationProfiles';
 import { 
   STRENGTH_SUGGESTIONS, 
   IMPROVEMENT_SUGGESTIONS, 
@@ -16,6 +28,7 @@ import {
   AppraisalSuggestion,
   TrainingProgramPreset
 } from '../../data/evaluationSuggestions';
+import { MedicalStaffEvaluationTabs } from './MedicalStaffEvaluationTabs';
 import { db, auth } from '../../firebase';
 import { useAuth } from '../../contexts/AuthContext';
 // @ts-ignore
@@ -81,20 +94,43 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
     }
   }, [departments, userDepartmentName]);
 
+  // Resolve initial job category
+  const initialJobCat: JobEvaluationCategory = (initialEvaluation?.jobCategory as JobEvaluationCategory) ||
+    resolveEmployeeJobCategory(
+      users.find(u => u.id === initialEvaluation?.employeeId),
+      initialEvaluation?.position
+    );
+
+  const [jobCategory, setJobCategory] = useState<JobEvaluationCategory>(initialJobCat);
+  const currentProfile = useMemo(() => getJobEvaluationProfile(jobCategory), [jobCategory]);
+  const isMedicalModel = currentProfile.evaluationModel === 'medical_staff';
+
+  // Medical Staff Evaluation Data
+  const [medicalData, setMedicalData] = useState<MedicalStaffEvaluationData>(() =>
+    initialEvaluation?.medicalData || createDefaultMedicalStaffData(initialEvaluation?.evaluationYear || currentYear, initialJobCat)
+  );
+
   // If creating new evaluation, require selecting employee first before scoring
   const [isEmployeeSelected, setIsEmployeeSelected] = useState<boolean>(
     Boolean(initialEvaluation?.employeeId || initialEvaluation?.employeeName)
   );
 
-  // Sections
+  // Sections (for standard job-description evaluation model)
+  const initialCriteriaBundle = useMemo(() => getCriteriaForJobCategory(initialJobCat), []);
   const [section1Criteria, setSection1Criteria] = useState<AppraisalCriterion[]>(
-    initialEvaluation?.section1Criteria || getDefaultSection1Criteria()
+    initialEvaluation?.section1Criteria?.length
+      ? initialEvaluation.section1Criteria
+      : initialCriteriaBundle.section1
   );
   const [section2Criteria, setSection2Criteria] = useState<AppraisalCriterion[]>(
-    initialEvaluation?.section2Criteria || getDefaultSection2Criteria()
+    initialEvaluation?.section2Criteria?.length
+      ? initialEvaluation.section2Criteria
+      : initialCriteriaBundle.section2
   );
   const [section3Criteria, setSection3Criteria] = useState<AppraisalCriterion[]>(
-    initialEvaluation?.section3Criteria || getDefaultSection3Criteria()
+    initialEvaluation?.section3Criteria?.length
+      ? initialEvaluation.section3Criteria
+      : initialCriteriaBundle.section3
   );
 
   // Qualitative Points
@@ -141,7 +177,9 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
 
   // Status & Saving State
   const [saving, setSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState<'info' | 'scoring' | 'qualitative' | 'decision'>('info');
+  const [activeTab, setActiveTab] = useState<
+    'info' | 'scoring' | 'qualitative' | 'decision' | 'domainA' | 'domainB' | 'domainC' | 'summary'
+  >('info');
 
   // Custom Criteria Modal State
   const [showAddCriteriaModal, setShowAddCriteriaModal] = useState<1 | 2 | 3 | null>(null);
@@ -165,6 +203,44 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
     }
   }, [selectedUserId, initialEvaluation?.employeeId, users, employeeName]);
 
+  // Switch Job Evaluation Profile & reload tailored criteria
+  const applyJobCategoryTemplate = (newCat: JobEvaluationCategory) => {
+    setJobCategory(newCat);
+    const prof = getJobEvaluationProfile(newCat);
+    if (prof.evaluationModel === 'medical_staff') {
+      const template = createDefaultMedicalStaffData(evaluationYear, newCat);
+      setMedicalData((prev) => ({
+        ...template,
+        specialty: prev.specialty || (prof.isClinicalMedicalProfile ? departmentName : prof.labelEn),
+        scfhsNumber: prev.scfhsNumber,
+        evaluationPeriod: prev.evaluationPeriod || template.evaluationPeriod,
+        evaluationPurpose: prev.evaluationPurpose || template.evaluationPurpose,
+        unplannedReason: prev.unplannedReason || '',
+        clinicalReviewerName: prev.clinicalReviewerName || '',
+        clinicalReviewDate: prev.clinicalReviewDate || template.clinicalReviewDate,
+        domainCSourcePeriod: prev.domainCSourcePeriod || template.domainCSourcePeriod,
+        domainCHodName: prev.domainCHodName || '',
+        insuranceDirectorName: prev.insuranceDirectorName || '',
+        includeSupervisorSignature: prev.includeSupervisorSignature ?? true,
+        includeHodSignature: prev.includeHodSignature ?? true,
+        hodName: prev.hodName || '',
+        hodDate: prev.hodDate || template.hodDate,
+        hrDirectorName: prev.hrDirectorName || '',
+        hrDirectorDate: prev.hrDirectorDate || '',
+        medicalDirectorName: prev.medicalDirectorName || '',
+        medicalDirectorDate: prev.medicalDirectorDate || '',
+      }));
+      if (!position || Object.values(JOB_PROFILE_OPTIONS).some(o => o.labelAr === position || o.labelEn === position)) {
+        setPosition(isEn ? prof.labelEn : prof.labelAr);
+      }
+    } else {
+      const bundle = getCriteriaForJobCategory(newCat);
+      setSection1Criteria(bundle.section1);
+      setSection2Criteria(bundle.section2);
+      setSection3Criteria(bundle.section3);
+    }
+  };
+
   // Auto-fill when selecting employee
   const handleSelectUser = (userId: string) => {
     setSelectedUserId(userId);
@@ -174,9 +250,11 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
     }
     const u = users.find(x => x.id === userId);
     if (u) {
+      const resolvedCat = resolveEmployeeJobCategory(u);
+      const prof = getJobEvaluationProfile(resolvedCat);
       setEmployeeName(u.name || '');
       setEmployeeNumber(u.employeeNumber || '');
-      setPosition(u.jobCategory || u.role || (isEn ? 'Staff' : 'موظف'));
+      setPosition(u.jobCategory ? (isEn ? prof.labelEn : prof.labelAr) : (u.role || (isEn ? 'Staff' : 'موظف')));
       
       // Look up friendly department name
       const matchedDept = departments.find(d => d.id === u.departmentId || d.name === u.departmentId);
@@ -186,19 +264,50 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
       setDepartmentId(matchedDept?.id || u.departmentId || '');
       setCurrentContract(u.hireDate || '');
       setIsEmployeeSelected(true);
+
+      // Find department head for medical authorizations
+      const deptHeadUser = users.find(
+        (m) => m.role === 'manager' && (!u.departmentId || m.departmentId === u.departmentId)
+      );
+
+      // Apply category-tailored criteria automatically
+      setJobCategory(resolvedCat);
+      if (prof.evaluationModel === 'medical_staff') {
+        const freshMed = createDefaultMedicalStaffData(evaluationYear, resolvedCat);
+        freshMed.specialty = prof.isClinicalMedicalProfile ? friendlyDeptName : prof.labelEn;
+        freshMed.scfhsNumber = u.employeeNumber || '';
+        freshMed.clinicalReviewerName = deptHeadUser?.name || supervisorName;
+        freshMed.domainCHodName = deptHeadUser?.name || '';
+        freshMed.hodName = deptHeadUser?.name || '';
+        setMedicalData(freshMed);
+      } else {
+        const bundle = getCriteriaForJobCategory(resolvedCat);
+        setSection1Criteria(bundle.section1);
+        setSection2Criteria(bundle.section2);
+        setSection3Criteria(bundle.section3);
+      }
     }
   };
 
-  // Score Calculations
-  const section1Score = section1Criteria.reduce((sum, c) => sum + (c.score || 0), 0);
-  const section2Score = section2Criteria.reduce((sum, c) => sum + (c.score || 0), 0);
-  const section3Score = section3Criteria.reduce((sum, c) => sum + (c.score || 0), 0);
-  const totalScore = section1Score + section2Score + section3Score;
+  // Score Calculations (Standard vs Medical Staff Model)
+  const medicalComputed = useMemo(() => calculateMedicalOverall(medicalData), [medicalData]);
+  const section1Score = isMedicalModel
+    ? medicalComputed.weightedA
+    : section1Criteria.reduce((sum, c) => sum + (c.score || 0), 0);
+  const section2Score = isMedicalModel
+    ? medicalComputed.weightedB
+    : section2Criteria.reduce((sum, c) => sum + (c.score || 0), 0);
+  const section3Score = isMedicalModel
+    ? medicalComputed.weightedC
+    : section3Criteria.reduce((sum, c) => sum + (c.score || 0), 0);
+  const totalScore = isMedicalModel
+    ? medicalComputed.overallPercentage
+    : section1Score + section2Score + section3Score;
   const ratingGrade = calculateRatingGrade(totalScore);
   const ratingInfo = getRatingGradeLabel(ratingGrade, !isEn);
 
   // Append Suggestion to Strength or Weakness textareas
-  const appendStrength = (suggestion: AppraisalSuggestion) => {
+  const appendStrength = (suggestion: Pick<AppraisalSuggestion, 'textAr' | 'textEn'>) => {
     const textToAdd = isEn ? suggestion.textEn : suggestion.textAr;
     if (strengthPoints.includes(textToAdd)) return;
     setStrengthPoints(prev => {
@@ -207,7 +316,7 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
     });
   };
 
-  const appendWeakness = (suggestion: AppraisalSuggestion) => {
+  const appendWeakness = (suggestion: Pick<AppraisalSuggestion, 'textAr' | 'textEn'>) => {
     const textToAdd = isEn ? suggestion.textEn : suggestion.textAr;
     if (weaknessPoints.includes(textToAdd)) return;
     setWeaknessPoints(prev => {
@@ -302,32 +411,52 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
     setSaving(true);
     try {
       const evalId = initialEvaluation?.id || doc(collection(db, 'annual_evaluations')).id;
-      
+
+      const syncedMedicalData: MedicalStaffEvaluationData | undefined = isMedicalModel
+        ? {
+            ...medicalData,
+            domainAPercentage: medicalComputed.statsA.percentage,
+            domainAWeighted: medicalComputed.weightedA,
+            domainBPercentage: medicalComputed.statsB.percentage,
+            domainBWeighted: medicalComputed.weightedB,
+            domainCPercentage: medicalComputed.statsC.percentage,
+            domainCWeighted: medicalComputed.weightedC,
+            isNotFinal: medicalComputed.isNotFinal,
+            overallPercentage: medicalComputed.overallPercentage,
+          }
+        : undefined;
+
       const payload: AnnualEvaluation = {
         id: evalId,
         employeeId: selectedUserId || `emp_${Date.now()}`,
         employeeName: employeeName.trim(),
         employeeNumber: employeeNumber.trim(),
         position: position.trim(),
+        jobCategory,
+        jobCategoryLabelAr: currentProfile.labelAr,
+        jobCategoryLabelEn: currentProfile.labelEn,
+        evaluationModel: currentProfile.evaluationModel,
+        isNotFinal: isMedicalModel ? medicalComputed.isNotFinal : false,
+        ...(syncedMedicalData ? { medicalData: syncedMedicalData } : {}),
         departmentId: departmentId.trim(),
         departmentName: departmentName.trim(),
         currentContract: currentContract.trim(),
         evaluationDate,
         evaluationYear: Number(evaluationYear),
-        section1Criteria,
+        section1Criteria: isMedicalModel ? [] : section1Criteria,
         section1Score,
-        section2Criteria,
+        section2Criteria: isMedicalModel ? [] : section2Criteria,
         section2Score,
-        section3Criteria,
+        section3Criteria: isMedicalModel ? [] : section3Criteria,
         section3Score,
         totalScore,
         ratingGrade,
         strengthPoints: strengthPoints.trim(),
         weaknessPoints: weaknessPoints.trim(),
         supervisorId: currentUser?.uid || 'supervisor',
-        supervisorName: supervisorName.trim(),
+        supervisorName: (isMedicalModel && medicalData.includeSupervisorSignature === false) ? '' : supervisorName.trim(),
         supervisorSignatureDate: evaluationDate,
-        supervisorSigned,
+        supervisorSigned: (isMedicalModel && medicalData.includeSupervisorSignature === false) ? false : supervisorSigned,
         evaluatorRole,
         evaluatorTitle: evaluatorRole === 'manager'
           ? (isEn ? 'Head of Department' : 'رئيس القسم')
@@ -385,11 +514,19 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                 {isEn ? 'Total Score' : 'المجموع الكلي'}
               </div>
               <div className="flex items-baseline gap-1.5">
-                <span className="text-2xl font-black text-slate-900 dark:text-white">{totalScore}</span>
-                <span className="text-xs text-slate-400">/ 100</span>
-                <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${ratingInfo.bg} ${ratingInfo.color} ${isEn ? 'ml-1' : 'mr-1'}`}>
-                  {ratingInfo.label}
-                </span>
+                {isMedicalModel && medicalComputed.isNotFinal ? (
+                  <span className="text-sm font-black px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-300">
+                    Not final
+                  </span>
+                ) : (
+                  <>
+                    <span className="text-2xl font-black text-slate-900 dark:text-white">{totalScore}</span>
+                    <span className="text-xs text-slate-400">/ 100</span>
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${ratingInfo.bg} ${ratingInfo.color} ${isEn ? 'ml-1' : 'mr-1'}`}>
+                      {ratingInfo.label}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
             <button
@@ -423,7 +560,7 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
         )}
 
         {/* Tab Navigation */}
-        <div className="px-5 pt-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex gap-2 overflow-x-auto flex-shrink-0">
+        <div className="p-2 sm:p-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap gap-1.5 flex-shrink-0">
           <button
             onClick={() => setActiveTab('info')}
             className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
@@ -433,30 +570,110 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
             }`}
           >
             <i className="fas fa-user-check"></i>
-            <span>{isEn ? '1. Staff & Department' : '1. اختيار الموظف والقسم'}</span>
+            <span>{isEn ? '1. Staff & Job Profile' : '1. الموظف والوصف الوظيفي'}</span>
             {employeeName && (
               <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
             )}
           </button>
-          
-          <button
-            onClick={() => {
-              if (!isEmployeeSelected) {
-                alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً لتفعيل نموذج الدرجات');
-                setActiveTab('info');
-                return;
-              }
-              setActiveTab('scoring');
-            }}
-            className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
-              activeTab === 'scoring'
-                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
-          >
-            <i className="fas fa-list-ol"></i>
-            <span>{isEn ? `2. Scoring Criteria (${totalScore}/100)` : `2. بنود التقييم والدرجات (${totalScore}/100)`}</span>
-          </button>
+
+          {isMedicalModel ? (
+            <>
+              <button
+                onClick={() => {
+                  if (!isEmployeeSelected) {
+                    alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً');
+                    setActiveTab('info');
+                    return;
+                  }
+                  setActiveTab('domainA');
+                }}
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeTab === 'domainA'
+                    ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
+              >
+                <i className="fas fa-shield-alt"></i>
+                <span>{isEn ? `2. Domain A (${medicalComputed.weightedA}/25)` : `2. المحور A (${medicalComputed.weightedA}/25)`}</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  if (!isEmployeeSelected) {
+                    alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً');
+                    setActiveTab('info');
+                    return;
+                  }
+                  setActiveTab('domainB');
+                }}
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeTab === 'domainB'
+                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
+              >
+                <i className="fas fa-stethoscope"></i>
+                <span>{isEn ? `3. Domain B (${medicalComputed.weightedB}/55)` : `3. المحور B (${medicalComputed.weightedB}/55)`}</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  if (!isEmployeeSelected) {
+                    alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً');
+                    setActiveTab('info');
+                    return;
+                  }
+                  setActiveTab('domainC');
+                }}
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeTab === 'domainC'
+                    ? 'border-teal-600 text-teal-600 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
+              >
+                <i className="fas fa-chart-pie"></i>
+                <span>{isEn ? `4. Domain C VBHC (${medicalComputed.weightedC}/20)` : `4. المحور C القيمة (${medicalComputed.weightedC}/20)`}</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  if (!isEmployeeSelected) {
+                    alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً');
+                    setActiveTab('info');
+                    return;
+                  }
+                  setActiveTab('summary');
+                }}
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeTab === 'summary'
+                    ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
+              >
+                <i className="fas fa-clipboard-check"></i>
+                <span>{isEn ? '5. Scorecard & Decisions' : '5. النتيجة والقرارات والاعتماد'}</span>
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => {
+                if (!isEmployeeSelected) {
+                  alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً لتفعيل نموذج الدرجات');
+                  setActiveTab('info');
+                  return;
+                }
+                setActiveTab('scoring');
+              }}
+              className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'scoring'
+                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
+            >
+              <i className="fas fa-list-ol"></i>
+              <span>{isEn ? `2. Scoring Criteria (${totalScore}/100)` : `2. بنود التقييم والدرجات (${totalScore}/100)`}</span>
+            </button>
+          )}
 
           <button
             onClick={() => {
@@ -474,27 +691,29 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
             } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
           >
             <i className="fas fa-comment-dots"></i>
-            <span>{isEn ? '3. Strengths & Improvements' : '3. نقاط القوة وفرص التحسين'}</span>
+            <span>{isEn ? (isMedicalModel ? '6. Comments & Evaluator' : '3. Strengths & Improvements') : (isMedicalModel ? '6. الملاحظات والتوقيع' : '3. نقاط القوة وفرص التحسين')}</span>
           </button>
 
-          <button
-            onClick={() => {
-              if (!isEmployeeSelected) {
-                alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً');
-                setActiveTab('info');
-                return;
-              }
-              setActiveTab('decision');
-            }}
-            className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
-              activeTab === 'decision'
-                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
-          >
-            <i className="fas fa-graduation-cap"></i>
-            <span>{isEn ? '4. Training & Approval' : '4. البرامج التدريبية والاعتماد'}</span>
-          </button>
+          {!isMedicalModel && (
+            <button
+              onClick={() => {
+                if (!isEmployeeSelected) {
+                  alert(isEn ? 'Please select an employee first' : 'يرجى اختيار الموظف أولاً');
+                  setActiveTab('info');
+                  return;
+                }
+                setActiveTab('decision');
+              }}
+              className={`pb-2.5 px-3 text-xs font-bold border-b-2 flex items-center gap-2 transition-colors whitespace-nowrap ${
+                activeTab === 'decision'
+                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              } ${!isEmployeeSelected ? 'opacity-60 cursor-not-allowed' : ''}`}
+            >
+              <i className="fas fa-graduation-cap"></i>
+              <span>{isEn ? '4. Training & Approval' : '4. البرامج التدريبية والاعتماد'}</span>
+            </button>
+          )}
         </div>
 
         {/* Modal Body (Scrollable) */}
@@ -566,7 +785,7 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('scoring')}
+                      onClick={() => setActiveTab(isMedicalModel ? 'domainA' : 'scoring')}
                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-sm transition-all flex items-center gap-2"
                     >
                       <span>{isEn ? 'Proceed to Scoring' : 'الانتقال لتقييم الدرجات'}</span>
@@ -575,6 +794,146 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Job-Category Evaluation Template & Job Description Preview */}
+              <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-black border flex items-center gap-1.5 ${currentProfile.badgeColor}`}>
+                      <i className={`fas ${currentProfile.icon}`}></i>
+                      <span>{isEn ? currentProfile.labelEn : currentProfile.labelAr}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold">
+                      {isEn ? 'Comprehensive 3-Domain Form (A/B/C)' : 'نموذج المحاور الثلاثة الشامل (A/B/C)'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
+                      {isEn ? 'Template:' : 'نموذج الفئة:'}
+                    </label>
+                    <select
+                      value={jobCategory}
+                      onChange={(e) => applyJobCategoryTemplate(e.target.value as JobEvaluationCategory)}
+                      className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {JOB_PROFILE_OPTIONS.map((opt) => (
+                        <option key={opt.category} value={opt.category}>
+                          {isEn ? opt.labelEn : opt.labelAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {isEn ? currentProfile.jobDescriptionEn : currentProfile.jobDescriptionAr}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {(isEn ? currentProfile.keyDutiesEn : currentProfile.keyDutiesAr).map((duty, i) => (
+                    <div key={i} className="flex items-start gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
+                      <i className="fas fa-check-circle text-emerald-500 mt-0.5 text-[10px] shrink-0"></i>
+                      <span>{duty}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Extra Header Details (Matching Section 01 of Unified Form) */}
+              {isMedicalModel && (
+                <div className="bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800/60 rounded-xl p-4 space-y-3">
+                  <div className="font-black text-xs text-rose-900 dark:text-rose-200 flex items-center gap-2">
+                    <i className={`fas ${currentProfile.icon}`}></i>
+                    <span>
+                      {currentProfile.isClinicalMedicalProfile
+                        ? (isEn ? '01 Practitioner & Evaluation Details' : '01 بيانات الممارس الطبي وتفاصيل التقييم')
+                        : (isEn ? '01 Staff Member & Evaluation Details' : '01 بيانات الموظف وتفاصيل التقييم')}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div>
+                      <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-[11px]">
+                        {currentProfile.isClinicalMedicalProfile
+                          ? 'Specialty / التخصص:'
+                          : 'Job Scope / التخصص الوظيفي:'}
+                      </label>
+                      <input
+                        type="text"
+                        value={medicalData.specialty}
+                        onChange={(e) => setMedicalData({ ...medicalData, specialty: e.target.value })}
+                        placeholder={currentProfile.isClinicalMedicalProfile ? 'e.g., Diagnostic Radiology' : 'e.g., CT / MRI / Reception'}
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-xs outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-[11px]">
+                        {currentProfile.isClinicalMedicalProfile
+                          ? 'SCFHS Number / رقم التصنيف:'
+                          : 'SCFHS / Staff ID / الرقم التصنيفي:'}
+                      </label>
+                      <input
+                        type="text"
+                        value={medicalData.scfhsNumber}
+                        onChange={(e) => setMedicalData({ ...medicalData, scfhsNumber: e.target.value })}
+                        placeholder="e.g., 18-R-M-... / Staff ID"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-xs outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-[11px]">
+                        Evaluation Period / فترة التقييم:
+                      </label>
+                      <input
+                        type="text"
+                        value={medicalData.evaluationPeriod}
+                        onChange={(e) => setMedicalData({ ...medicalData, evaluationPeriod: e.target.value })}
+                        placeholder="e.g., 2026-01-01 to 2026-12-31"
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-xs outline-none"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-[11px]">
+                        Evaluation Purpose / غرض التقييم:
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {([
+                          { id: 'probation', label: isEn ? 'Probation' : 'فترة تجربة (Probation)' },
+                          { id: 'annual', label: isEn ? 'Annual' : 'سنوي (Annual)' },
+                          { id: 'unplanned', label: isEn ? 'Unplanned' : 'استثنائي (Unplanned)' },
+                        ] as const).map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setMedicalData({ ...medicalData, evaluationPurpose: p.id })}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                              medicalData.evaluationPurpose === p.id
+                                ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {medicalData.evaluationPurpose === 'unplanned' && (
+                      <div>
+                        <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-[11px]">
+                          Reason (if unplanned):
+                        </label>
+                        <input
+                          type="text"
+                          value={medicalData.unplannedReason || ''}
+                          onChange={(e) => setMedicalData({ ...medicalData, unplannedReason: e.target.value })}
+                          placeholder="Reason for unplanned review..."
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-xs outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Editable Information Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
@@ -692,8 +1051,19 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
             </div>
           )}
 
-          {/* ============ TAB 2: SCORING ============ */}
-          {activeTab === 'scoring' && (
+          {/* ============ MEDICAL STAFF TABS (Domains A, B, C & Scorecard) ============ */}
+          {isMedicalModel && (activeTab === 'domainA' || activeTab === 'domainB' || activeTab === 'domainC' || activeTab === 'summary') && (
+            <MedicalStaffEvaluationTabs
+              medicalData={medicalData}
+              onChange={setMedicalData}
+              activeTab={activeTab}
+              isEn={isEn}
+              profile={currentProfile}
+            />
+          )}
+
+          {/* ============ TAB 2: SCORING (STANDARD JOB-SPECIFIC MODEL) ============ */}
+          {!isMedicalModel && activeTab === 'scoring' && (
             <div className="space-y-6">
               
               {/* Section I: Knowledge & Performance */}
@@ -704,7 +1074,9 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                       I
                     </span>
                     <span className="font-bold text-sm">
-                      {isEn ? 'I. Professional Knowledge & Performance' : 'أولاً: المعرفة والأداء المهني'}
+                      {isEn
+                        ? (currentProfile.section1TitleEn || 'I. Professional Knowledge & Performance')
+                        : (currentProfile.section1TitleAr || 'أولاً: المعرفة والأداء المهني')}
                     </span>
                   </div>
                   <div className="flex items-center gap-3">
@@ -777,7 +1149,9 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                       II
                     </span>
                     <span className="font-bold text-sm">
-                      {isEn ? 'II. Work Style & Attitude' : 'ثانياً: الأسلوب في العمل'}
+                      {isEn
+                        ? (currentProfile.section2TitleEn || 'II. Work Style & Attitude')
+                        : (currentProfile.section2TitleAr || 'ثانياً: الأسلوب في العمل')}
                     </span>
                   </div>
                   <div className="flex items-center gap-3">
@@ -941,7 +1315,7 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                     <span>{isEn ? '💡 Quick Suggestions for Strengths (Click to insert):' : '💡 مقترحات سريعة لنقاط القوة (اضغط لإدراج النص مباشرة):'}</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {STRENGTH_SUGGESTIONS.map((item) => (
+                    {[...(currentProfile.customStrengths || []), ...STRENGTH_SUGGESTIONS].map((item) => (
                       <button
                         key={item.id}
                         type="button"
@@ -983,7 +1357,7 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                     <span>{isEn ? '💡 Quick Suggestions for Areas of Improvement (Click to insert):' : '💡 مقترحات سريعة لفرص التحسين والتطوير (اضغط للإدراج):'}</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {IMPROVEMENT_SUGGESTIONS.map((item) => (
+                    {[...(currentProfile.customImprovements || []), ...IMPROVEMENT_SUGGESTIONS].map((item) => (
                       <button
                         key={item.id}
                         type="button"
@@ -1006,59 +1380,132 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
                 ></textarea>
               </div>
 
-              {/* Evaluator Signature Details */}
-              <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4 rounded-xl">
-                <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-200 dark:border-slate-700">
+              {/* Evaluator & Department Head Signature Controls */}
+              <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4 rounded-xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
                   <h4 className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2 text-sm">
                     <i className="fas fa-signature text-blue-500"></i>
                     <span>
-                      {evaluatorRole === 'manager'
-                        ? (isEn ? 'Head of Department Approval & Signature' : 'اعتماد وتوقيع رئيس القسم')
-                        : (isEn ? 'Supervisor Approval & Signature' : 'اعتماد وتوقيع مشرف القسم')}
+                      {isEn ? 'Evaluator & Department Signatures (Screen & Print)' : 'إدارة توقيعات المشرف ومدير القسم (في النموذج وورقة الطباعة)'}
                     </span>
                   </h4>
 
-                  <span className="text-xs px-3 py-1 rounded-full font-bold bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                    <i className={evaluatorRole === 'manager' ? "fas fa-user-shield text-indigo-500" : "fas fa-user-tie text-blue-500"}></i>
-                    <span>
-                      {evaluatorRole === 'manager'
-                        ? (isEn ? 'Head of Department' : 'رئيس القسم')
-                        : (isEn ? 'Supervisor' : 'مشرف القسم')}
-                    </span>
-                  </span>
+                  {isMedicalModel && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className={`flex items-center gap-1.5 cursor-pointer font-bold text-xs px-3 py-1.5 rounded-lg border transition-all ${
+                        medicalData.includeSupervisorSignature !== false
+                          ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-400 text-blue-800 dark:text-blue-200'
+                          : 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 text-rose-700 dark:text-rose-300'
+                      }`}>
+                        <input
+                          type="checkbox"
+                          checked={medicalData.includeSupervisorSignature !== false}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setMedicalData({ ...medicalData, includeSupervisorSignature: checked });
+                            setSupervisorSigned(checked);
+                          }}
+                          className="w-4 h-4 rounded text-blue-600"
+                        />
+                        <span>{isEn ? 'Include Supervisor Sig.' : 'تضمين توقيع واسم المشرف'}</span>
+                      </label>
+
+                      <label className={`flex items-center gap-1.5 cursor-pointer font-bold text-xs px-3 py-1.5 rounded-lg border transition-all ${
+                        medicalData.includeHodSignature !== false
+                          ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-400 text-indigo-800 dark:text-indigo-200'
+                          : 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 text-rose-700 dark:text-rose-300'
+                      }`}>
+                        <input
+                          type="checkbox"
+                          checked={medicalData.includeHodSignature !== false}
+                          onChange={(e) => setMedicalData({ ...medicalData, includeHodSignature: e.target.checked })}
+                          className="w-4 h-4 rounded text-indigo-600"
+                        />
+                        <span>{isEn ? 'Include HOD / Manager Sig.' : 'تضمين توقيع واسم مدير القسم'}</span>
+                      </label>
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-xs">
-                      {evaluatorRole === 'manager'
-                        ? (isEn ? 'Head of Department Name:' : 'اسم رئيس القسم:')
-                        : (isEn ? 'Supervisor Name:' : 'اسم المشرف:')}
-                    </label>
-                    <input
-                      type="text"
-                      value={supervisorName}
-                      onChange={(e) => setSupervisorName(e.target.value)}
-                      placeholder={evaluatorRole === 'manager' ? (isEn ? 'Head of Department Name' : 'اسم رئيس القسم') : (isEn ? 'Supervisor Name' : 'اسم المشرف')}
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 text-slate-800 dark:text-slate-100 font-bold text-xs"
-                    />
-                  </div>
-                  <div className="flex items-center gap-3 pt-2 sm:pt-6">
-                    <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 dark:text-slate-200 text-xs">
+                {/* Supervisor Signature Box */}
+                {(!isMedicalModel || medicalData.includeSupervisorSignature !== false) ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white dark:bg-slate-900/70 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <div>
+                      <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-xs">
+                        {isEn ? 'Department Supervisor Name:' : 'اسم مشرف القسم:'}
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={supervisorSigned}
-                        onChange={(e) => setSupervisorSigned(e.target.checked)}
-                        className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
+                        type="text"
+                        value={supervisorName}
+                        onChange={(e) => setSupervisorName(e.target.value)}
+                        placeholder={isEn ? 'Supervisor Name' : 'اسم مشرف القسم'}
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 text-slate-800 dark:text-slate-100 font-bold text-xs"
                       />
-                      <span>
-                        {evaluatorRole === 'manager'
-                          ? (isEn ? 'Confirm Head of Department Approval & Signature' : 'تأكيد اعتماد وتوقيع رئيس القسم إلكترونياً')
-                          : (isEn ? 'Confirm Supervisor Approval & Signature' : 'تأكيد اعتماد وتوقيع المشرف إلكترونياً')}
-                      </span>
-                    </label>
+                    </div>
+                    <div className="flex items-center gap-3 pt-2 sm:pt-6">
+                      <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 dark:text-slate-200 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={supervisorSigned}
+                          onChange={(e) => setSupervisorSigned(e.target.checked)}
+                          className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>
+                          {isEn ? 'Confirm Supervisor Electronic Signature' : 'تأكيد اعتماد وتوقيع المشرف إلكترونياً'}
+                        </span>
+                      </label>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-dashed border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
+                    <i className="fas fa-eye-slash"></i>
+                    <span>
+                      {isEn
+                        ? 'Supervisor name & signature have been removed and will NOT appear on screen badges or printed sheets.'
+                        : 'تمت إزالة اسم وتوقيع المشرف — لن يظهر في التقييم أو في ورقة الطباعة نهائياً.'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Head of Department (HOD) Signature Box */}
+                {isMedicalModel && (
+                  medicalData.includeHodSignature !== false ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white dark:bg-slate-900/70 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                      <div>
+                        <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-xs">
+                          {isEn ? 'Head of Department (HOD) Name:' : 'اسم مدير القسم (Head of Department):'}
+                        </label>
+                        <input
+                          type="text"
+                          value={medicalData.hodName || ''}
+                          onChange={(e) => setMedicalData({ ...medicalData, hodName: e.target.value })}
+                          placeholder={isEn ? 'Head of Department Name' : 'اسم مدير / رئيس القسم'}
+                          className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 text-slate-800 dark:text-slate-100 font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-xs">
+                          {isEn ? 'HOD Approval Date:' : 'تاريخ اعتماد مدير القسم:'}
+                        </label>
+                        <input
+                          type="date"
+                          value={medicalData.hodDate || ''}
+                          onChange={(e) => setMedicalData({ ...medicalData, hodDate: e.target.value })}
+                          className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 text-slate-800 dark:text-slate-100 font-bold text-xs"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-dashed border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2">
+                      <i className="fas fa-eye-slash"></i>
+                      <span>
+                        {isEn
+                          ? 'Head of Department (HOD) name & signature have been removed from the printed form.'
+                          : 'تمت إزالة اسم وتوقيع مدير القسم — لن يظهر في ورقة الطباعة.'}
+                      </span>
+                    </div>
+                  )
+                )}
               </div>
             </div>
           )}

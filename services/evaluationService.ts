@@ -1,112 +1,100 @@
-import { AppraisalCriterion, AppraisalTrainingProgram, AnnualEvaluation } from '../types';
-import { db } from '../firebase';
-// @ts-ignore
-import { collection, doc, setDoc, getDocs, getDoc, updateDoc, deleteDoc, query, where, orderBy, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { AppraisalCriterion, MedicalCriterionItem, MedicalStaffEvaluationData } from '../types';
+import { getJobEvaluationProfile } from '../data/jobEvaluationProfiles';
 
-export const getDefaultSection1Criteria = (): AppraisalCriterion[] => [
-  {
-    id: 's1_1',
-    nameEn: 'Knowledge of job duties and responsibilities',
-    nameAr: 'المعرفة بواجبات ومسؤوليات العمل',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-  {
-    id: 's1_2',
-    nameEn: 'Ability to solve problems',
-    nameAr: 'القدرة على حل مشكلات العمل',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-  {
-    id: 's1_3',
-    nameEn: 'Application of knowledge',
-    nameAr: 'القدرة على تطبيق المعرفة في العمل',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-  {
-    id: 's1_4',
-    nameEn: 'Capability, Productivity, accuracy and effectiveness',
-    nameAr: 'القدرات ومدى الإنتاجية ودقة وكفاءة العمل',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-];
+export const getDefaultSection1Criteria = (): AppraisalCriterion[] =>
+  getJobEvaluationProfile('other').section1Criteria.map(c => ({ ...c }));
 
-export const getDefaultSection2Criteria = (): AppraisalCriterion[] => [
-  {
-    id: 's2_1',
-    nameEn: 'Acceptance of constructive criticisms',
-    nameAr: 'تقبل النقد البناء',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-  {
-    id: 's2_2',
-    nameEn: 'Effective communication skills',
-    nameAr: 'مهارات التواصل الفعال',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-  {
-    id: 's2_3',
-    nameEn: 'Team work spirit',
-    nameAr: 'روح العمل الجماعي',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-  {
-    id: 's2_4',
-    nameEn: 'Continuing education (active)',
-    nameAr: 'الاستمرارية في التعلم والتطوير',
-    score: 8,
-    maxScore: 10,
-    options: [2, 4, 6, 8, 10],
-  },
-];
+export const getDefaultSection2Criteria = (): AppraisalCriterion[] =>
+  getJobEvaluationProfile('other').section2Criteria.map(c => ({ ...c }));
 
-export const getDefaultSection3Criteria = (): AppraisalCriterion[] => [
-  {
-    id: 's3_1',
-    nameEn: 'Cultural Adjustment',
-    nameAr: 'التكيف مع البيئة المحلية',
-    score: 5,
-    maxScore: 5,
-    options: [1, 2, 3, 4, 5],
-  },
-  {
-    id: 's3_2',
-    nameEn: 'Loyalty to hospital',
-    nameAr: 'المسؤولية والإخلاص تجاه المستشفى',
-    score: 5,
-    maxScore: 5,
-    options: [1, 2, 3, 4, 5],
-  },
-  {
-    id: 's3_3',
-    nameEn: 'Behavior towards colleagues / Supervisors / Patients',
-    nameAr: 'التعامل مع الزملاء / المشرفين / المرضى',
-    score: 5,
-    maxScore: 5,
-    options: [1, 2, 3, 4, 5],
-  },
-  {
-    id: 's3_4',
-    nameEn: 'Attendance punctuality',
-    nameAr: 'المواظبة على الحضور والغياب والانضباط',
-    score: 5,
-    maxScore: 5,
-    options: [1, 2, 3, 4, 5],
-  },
-];
+export const getDefaultSection3Criteria = (): AppraisalCriterion[] =>
+  getJobEvaluationProfile('other').section3Criteria.map(c => ({ ...c }));
+
+export const getCriteriaForJobCategory = (category?: string) => {
+  const profile = getJobEvaluationProfile(category);
+  return {
+    profile,
+    section1: profile.section1Criteria.map(c => ({ ...c })),
+    section2: profile.section2Criteria.map(c => ({ ...c })),
+    section3: profile.section3Criteria.map(c => ({ ...c })),
+  };
+};
+
+export interface MedicalDomainStats {
+  count3: number;
+  count2: number;
+  count1: number;
+  countNA: number;
+  applicableCount: number;
+  rawPoints: number;
+  maxPoints: number;
+  percentage: number | null; // null when applicableCount === 0
+}
+
+export const calculateMedicalDomainStats = (items: MedicalCriterionItem[]): MedicalDomainStats => {
+  let count3 = 0;
+  let count2 = 0;
+  let count1 = 0;
+  let countNA = 0;
+
+  items.forEach(item => {
+    if (item.rating === 3) count3++;
+    else if (item.rating === 2) count2++;
+    else if (item.rating === 1) count1++;
+    else countNA++;
+  });
+
+  const applicableCount = count3 + count2 + count1;
+  const rawPoints = 3 * count3 + 2 * count2 + count1;
+  const maxPoints = applicableCount * 3;
+  const percentage =
+    applicableCount > 0 ? Math.round((rawPoints / maxPoints) * 1000) / 10 : null;
+
+  return {
+    count3,
+    count2,
+    count1,
+    countNA,
+    applicableCount,
+    rawPoints,
+    maxPoints,
+    percentage,
+  };
+};
+
+export const calculateMedicalOverall = (data: MedicalStaffEvaluationData) => {
+  const statsA = calculateMedicalDomainStats(data.domainACriteria || []);
+  const statsB = calculateMedicalDomainStats(data.domainBCriteria || []);
+  const statsC = calculateMedicalDomainStats(data.domainCCriteria || []);
+
+  const isNotFinal =
+    statsA.percentage === null ||
+    statsB.percentage === null ||
+    statsC.percentage === null;
+
+  const pctA = statsA.percentage ?? 0;
+  const pctB = statsB.percentage ?? 0;
+  const pctC = statsC.percentage ?? 0;
+
+  const weightedA = Math.round(pctA * 0.25 * 10) / 10;
+  const weightedB = Math.round(pctB * 0.55 * 10) / 10;
+  const weightedC = Math.round(pctC * 0.2 * 10) / 10;
+
+  const overallPercentage = isNotFinal
+    ? 0
+    : Math.round((pctA * 0.25 + pctB * 0.55 + pctC * 0.2) * 10) / 10;
+
+  return {
+    statsA,
+    statsB,
+    statsC,
+    weightedA,
+    weightedB,
+    weightedC,
+    isNotFinal,
+    overallPercentage,
+  };
+};
 
 export const calculateRatingGrade = (totalScore: number): 'excellent' | 'very_good' | 'good' | 'fair' | 'poor' => {
   if (totalScore >= 90) return 'excellent';
@@ -130,3 +118,4 @@ export const getRatingGradeLabel = (grade: 'excellent' | 'very_good' | 'good' | 
       return { label: isAr ? 'ضعيف (0 - 59)' : 'Poor (0 - 59)', color: 'text-rose-600 dark:text-rose-400', bg: 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800' };
   }
 };
+

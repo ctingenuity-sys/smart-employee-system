@@ -302,8 +302,13 @@ export interface PeerRecognition {
   fromUserId: string;
   fromUserName: string;
   toUserId: string;
-  type: 'hero' | 'thankyou' | 'teamplayer';
+  type: 'hero' | 'thankyou' | 'teamplayer' | string;
   message: string;
+  category?: string;
+  serialNumber?: string;
+  month?: string;
+  notifiedEmployee?: boolean;
+  certificateConfig?: any;
   createdAt: any;
 }
 
@@ -781,6 +786,106 @@ export interface DepartmentChatMessage {
 }
 
 // --- ANNUAL PERFORMANCE APPRAISAL FORM ---
+export type JobEvaluationCategory =
+  | 'doctor'
+  | 'radiologist'
+  | 'technologist'
+  | 'specialist'
+  | 'technician'
+  | 'usg'
+  | 'nurse'
+  | 'reception'
+  | 'rso'
+  | 'worker'
+  | 'supervisor'
+  | 'admin'
+  | 'maintenance'
+  | 'other';
+
+export type MedicalRatingValue = 3 | 2 | 1 | 'NA';
+
+export interface MedicalCriterionItem {
+  id: string;
+  code: string; // e.g., A01, B01, C01
+  nameEn: string;
+  nameAr: string;
+  rating: MedicalRatingValue;
+  evidence?: string;
+}
+
+export interface DevelopmentPlanRow {
+  id: string;
+  gapOrStrength: string;
+  actionRequired: string;
+  owner: string;
+  targetDate: string;
+  followUpKpi: string;
+}
+
+export interface MedicalStaffEvaluationData {
+  formTitleEn?: string;
+  formTitleAr?: string;
+  profileSubtitleEn?: string;
+  profileSubtitleAr?: string;
+  isClinicalMedicalProfile?: boolean;
+
+  specialty: string;
+  scfhsNumber: string;
+  evaluationPeriod: string;
+  evaluationPurpose: 'probation' | 'annual' | 'unplanned';
+  unplannedReason?: string;
+
+  domainATitleEn?: string;
+  domainATitleAr?: string;
+  domainACriteria: MedicalCriterionItem[];
+  domainAPercentage: number | null; // 0..100 or null if all N/A
+  domainAWeighted: number; // out of 25
+
+  domainBTitleEn?: string;
+  domainBTitleAr?: string;
+  domainBSubtitleEn?: string;
+  domainBSafeguardsEn?: string[];
+  domainBCriteria: MedicalCriterionItem[];
+  domainBPercentage: number | null; // 0..100 or null if all N/A
+  domainBWeighted: number; // out of 55
+  domainBJustification?: string;
+  clinicalReviewerName?: string;
+  clinicalReviewDate?: string;
+
+  domainCTitleEn?: string;
+  domainCTitleAr?: string;
+  domainCSubtitleEn?: string;
+  domainCSafeguardsEn?: string[];
+  domainCReviewerLabelEn?: string;
+  domainCCriteria: MedicalCriterionItem[];
+  domainCPercentage: number | null; // 0..100 or null if all N/A
+  domainCWeighted: number; // out of 20
+  vbhcRecommendations: ('recognition' | 'rewarding' | 'financial_incentives')[];
+  domainCSourcePeriod?: string;
+  domainCJustification?: string;
+  domainCHodName?: string;
+  insuranceDirectorName?: string;
+
+  isNotFinal: boolean;
+  overallPercentage: number;
+
+  performanceDecisions: string[]; // feedback, reappointment, improvement_plan, cme, proctoring, fppe, recognition, privileges_review, contract_revocation, other
+  otherDecisionText?: string;
+  developmentPlan: DevelopmentPlanRow[];
+
+  includeSupervisorSignature?: boolean;
+  includeHodSignature?: boolean;
+  hodName?: string;
+  hodSignature?: string;
+  hodDate?: string;
+  hrDirectorName?: string;
+  hrDirectorSignature?: string;
+  hrDirectorDate?: string;
+  medicalDirectorName?: string;
+  medicalDirectorSignature?: string;
+  medicalDirectorDate?: string;
+}
+
 export interface AppraisalCriterion {
   id: string;
   nameEn: string;
@@ -804,6 +909,12 @@ export interface AnnualEvaluation {
   employeeName: string;
   employeeNumber?: string;
   position?: string;
+  jobCategory?: JobEvaluationCategory | string;
+  jobCategoryLabelAr?: string;
+  jobCategoryLabelEn?: string;
+  evaluationModel?: 'standard' | 'medical_staff';
+  isNotFinal?: boolean;
+  medicalData?: MedicalStaffEvaluationData;
   departmentId?: string;
   departmentName?: string;
   currentContract?: string;

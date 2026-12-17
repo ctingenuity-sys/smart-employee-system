@@ -12,6 +12,8 @@ import Toast from '../../components/Toast';
 import { useNavigate } from 'react-router-dom';
 import DocumentScanner from '../../components/DocumentScanner';
 import RoomStickerModal from '../../components/rooms/RoomStickerModal';
+import BulkRoomStickersModal from '../../components/rooms/BulkRoomStickersModal';
+import BarcodeSecurityModal from '../../components/BarcodeSecurityModal';
 import * as XLSX from 'xlsx';
 
 export interface RoomReportItem {
@@ -51,6 +53,8 @@ const RoomReports: React.FC = () => {
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
     const [previewPdfUrl, setPreviewPdfUrl] = useState<{ url: string; title: string } | null>(null);
     const [selectedStickerRoom, setSelectedStickerRoom] = useState<RoomReportItem | null>(null);
+    const [isBulkStickersOpen, setIsBulkStickersOpen] = useState(false);
+    const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
     const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
     const [showScanner, setShowScanner] = useState(false);
 
@@ -420,7 +424,26 @@ const RoomReports: React.FC = () => {
                     </div>
 
                     {/* Right: Quick Action Buttons */}
-                    <div className="flex items-center gap-2.5 w-full md:w-auto justify-end">
+                    <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
+                        <button
+                            onClick={() => setIsSecurityModalOpen(true)}
+                            className="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-black transition-all flex items-center gap-2 border border-slate-200 dark:border-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+                            title={isAr ? 'تعيين أو تغيير رمز الدخول عند مسح الباركود (الافتراضي: 65421)' : 'Configure QR scan passcode (default: 65421)'}
+                        >
+                            <i className="fas fa-lock text-amber-500"></i>
+                            <span>{isAr ? 'رمز الباركود' : 'QR Passcode'}</span>
+                        </button>
+
+                        <button
+                            onClick={() => setIsBulkStickersOpen(true)}
+                            disabled={rooms.length === 0}
+                            className="px-3.5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-95 text-white text-xs font-black transition-all flex items-center gap-2 shadow-md shadow-amber-600/20 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                            title={isAr ? 'طباعة استيكرات جميع الغرف معاً على ورق A4 (مثل 3 استيكرات لكل ورقة) مع خطوط قص' : 'Bulk print room stickers on A4 sheets with cut guides'}
+                        >
+                            <i className="fas fa-layer-group"></i>
+                            <span>{isAr ? 'طباعة جميع الاستيكرات (A4)' : 'Print All Stickers (A4)'}</span>
+                        </button>
+
                         <button
                             onClick={() => {
                                 if (filteredRooms.length > 0) {
@@ -430,7 +453,7 @@ const RoomReports: React.FC = () => {
                                 }
                             }}
                             disabled={rooms.length === 0}
-                            className="px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-black transition-all flex items-center gap-2 border border-amber-200/80 dark:border-amber-800/80 disabled:opacity-50 cursor-pointer shadow-xs"
+                            className="px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-black transition-all flex items-center gap-2 border border-amber-200/80 dark:border-amber-800/80 disabled:opacity-50 cursor-pointer shadow-xs whitespace-nowrap shrink-0"
                             title={isAr ? 'طباعة ملصق وباركود المسح الإشعاعي للغرفة (مقاس كبير للأبواب)' : 'Print Room Barcode & Survey Sign'}
                         >
                             <i className="fas fa-qrcode text-amber-600 dark:text-amber-400"></i>
@@ -440,7 +463,7 @@ const RoomReports: React.FC = () => {
                         <button
                             onClick={handleExportExcel}
                             disabled={rooms.length === 0}
-                            className="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold transition-all flex items-center gap-2 border border-slate-200 dark:border-slate-700/80 disabled:opacity-50 cursor-pointer"
+                            className="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold transition-all flex items-center gap-2 border border-slate-200 dark:border-slate-700/80 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
                             title={isAr ? 'تصدير القائمة إلى ملف Excel' : 'Export list to Excel'}
                         >
                             <i className="fas fa-file-excel text-emerald-600 dark:text-emerald-400"></i>
@@ -449,7 +472,7 @@ const RoomReports: React.FC = () => {
 
                         <button
                             onClick={() => handleOpenModal()}
-                            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold transition-all flex items-center gap-2 shadow-md shadow-indigo-600/25 cursor-pointer"
+                            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold transition-all flex items-center gap-2 shadow-md shadow-indigo-600/25 cursor-pointer whitespace-nowrap shrink-0"
                         >
                             <i className="fas fa-plus"></i>
                             <span>{isAr ? 'إضافة غرفة جديدة' : 'Add Room'}</span>
@@ -1280,6 +1303,24 @@ const RoomReports: React.FC = () => {
                 onRoomUpdated={(updated) => {
                     setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
                 }}
+            />
+
+            {/* Bulk A4 Room Stickers Modal */}
+            <BulkRoomStickersModal
+                filteredRooms={filteredRooms}
+                allRooms={rooms}
+                isOpen={isBulkStickersOpen}
+                onClose={() => setIsBulkStickersOpen(false)}
+                isAr={isAr}
+                departmentName={currentDeptName}
+            />
+
+            {/* Barcode Access Passcode Settings Modal */}
+            <BarcodeSecurityModal
+                isOpen={isSecurityModalOpen}
+                onClose={() => setIsSecurityModalOpen(false)}
+                isAr={isAr}
+                onSaved={(msg) => setToast({ msg, type: 'success' })}
             />
         </div>
     );

@@ -110,6 +110,7 @@ const UserDashboard: React.FC = () => {
   const [announcementsLoading, setAnnouncementsLoading] = useState(true);
   const [openShiftsCount, setOpenShiftsCount] = useState(0);
   const [incomingCount, setIncomingCount] = useState(0);
+  const [myCertificatesCount, setMyCertificatesCount] = useState(0);
   const [currentSchedules, setCurrentSchedules] = useState<Schedule[]>([]);
   const [todayLogs, setTodayLogs] = useState<any[]>([]);
   const [allTodayLogs, setAllTodayLogs] = useState<AttendanceLog[]>([]); // For "Who's on shift" widget accuracy
@@ -281,6 +282,16 @@ const handleGenerateManualCode = () => {
         setPendingPenalties(snap.docs.map((d: any) => ({ ...d.data(), id: d.id } as Penalty)));
     }, (err) => console.warn("Penalties listener error:", err));
 
+    // 6.6 Appreciation Certificates Count
+    const qCerts = query(collection(db, 'peer_recognition'), where('toUserId', '==', currentUserId));
+    const unsubCerts = onSnapshot(qCerts, (snap: any) => {
+        const count = snap.docs.filter((d: any) => {
+            const data = d.data();
+            return data.category === 'certificate' && data.notifiedEmployee !== false && Boolean(data.certificateConfig);
+        }).length;
+        setMyCertificatesCount(count);
+    }, (err) => console.warn("Certificates count listener error:", err));
+
     // 7. Calculate Incoming Count (Real-time)
     let unsubSwaps: any;
     let unsubLeavesReliever: any;
@@ -344,6 +355,7 @@ const handleGenerateManualCode = () => {
         unsubLogs();
         unsubAllLogs();
         unsubPenalties();
+        unsubCerts();
         if (unsubSwaps) unsubSwaps();
         if (unsubLeavesReliever) unsubLeavesReliever();
         if (unsubLeavesSup) unsubLeavesSup();
@@ -616,10 +628,11 @@ const handleGenerateManualCode = () => {
       { 
           id: 'profile', 
           title: t('user.tab.profile'), 
-          subtitle: t('user.dashboard.menu.profile.subtitle'),
+          subtitle: myCertificatesCount > 0 ? (dir === 'rtl' ? `لديك ${myCertificatesCount} شهادة تقدير معتمدة` : `${myCertificatesCount} appreciation certificate(s)`) : t('user.dashboard.menu.profile.subtitle'),
           icon: 'fa-id-card', 
           gradient: 'from-cyan-500 to-blue-600', 
           path: '/user/profile',
+          badge: myCertificatesCount,
       },
       { 
           id: 'performance', // NEW ITEM

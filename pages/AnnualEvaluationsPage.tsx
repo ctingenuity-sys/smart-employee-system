@@ -7,6 +7,7 @@ import { db } from '../firebase';
 import { collection, query, where, onSnapshot, doc, deleteDoc, getDocs, orderBy } from 'firebase/firestore';
 import { AnnualEvaluation, UserRole, User } from '../types';
 import { getRatingGradeLabel } from '../services/evaluationService';
+import { JOB_PROFILE_OPTIONS, getJobEvaluationProfile, resolveEmployeeJobCategory } from '../data/jobEvaluationProfiles';
 import { EvaluationFormModal } from '../components/evaluation/EvaluationFormModal';
 import { EvaluationPrintView } from '../components/evaluation/EvaluationPrintView';
 import { EmployeeAcknowledgeModal } from '../components/evaluation/EmployeeAcknowledgeModal';
@@ -28,6 +29,7 @@ export const AnnualEvaluationsPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'published' | 'acknowledged'>('all');
   const [deptFilter, setDeptFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
   // Modals
   const [editingEvaluation, setEditingEvaluation] = useState<AnnualEvaluation | null>(null);
@@ -166,6 +168,13 @@ export const AnnualEvaluationsPage: React.FC = () => {
 
     // Department dropdown filter
     if (deptFilter !== 'all' && ev.departmentId !== deptFilter && ev.departmentName !== deptFilter) return false;
+
+    // Job Category filter
+    if (categoryFilter !== 'all') {
+      const matchedUser = allUsers.find(u => u.id === ev.employeeId || u.name === ev.employeeName);
+      const evCat = ev.jobCategory || resolveEmployeeJobCategory(matchedUser, ev.position);
+      if (evCat !== categoryFilter) return false;
+    }
 
     // Search filter
     if (searchTerm.trim()) {
@@ -353,25 +362,48 @@ export const AnnualEvaluationsPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-xs text-blue-100">
-                      {t('eval.conductedOn')} {myEvaluation.evaluationDate} • {t('eval.supervisor')} {myEvaluation.supervisorName}
+                      {t('eval.conductedOn')} {myEvaluation.evaluationDate}
+                      {myEvaluation.medicalData?.includeSupervisorSignature !== false && myEvaluation.supervisorName && (
+                        <> • {t('eval.supervisor')} {myEvaluation.supervisorName}</>
+                      )}
+                      {myEvaluation.medicalData?.includeHodSignature !== false && myEvaluation.medicalData?.hodName && (
+                        <> • {isEn ? 'HOD:' : 'مدير القسم:'} {myEvaluation.medicalData.hodName}</>
+                      )}
                     </p>
                   </div>
 
                   {/* Section Breakdown Mini Badges */}
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs w-full md:w-auto">
-                    <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
-                      <div className="text-blue-200 text-[11px] mb-1">{t('eval.sec1Knowledge')}</div>
-                      <div className="font-black text-lg">{myEvaluation.section1Score} <span className="text-xs font-normal opacity-70">/ 40</span></div>
+                  {myEvaluation.evaluationModel === 'medical_staff' ? (
+                    <div className="grid grid-cols-3 gap-2 text-center text-xs w-full md:w-auto">
+                      <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
+                        <div className="text-blue-200 text-[11px] mb-1">Domain A (25%)</div>
+                        <div className="font-black text-lg">{myEvaluation.section1Score} <span className="text-xs font-normal opacity-70">/ 25</span></div>
+                      </div>
+                      <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
+                        <div className="text-blue-200 text-[11px] mb-1">Domain B (55%)</div>
+                        <div className="font-black text-lg">{myEvaluation.section2Score} <span className="text-xs font-normal opacity-70">/ 55</span></div>
+                      </div>
+                      <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
+                        <div className="text-blue-200 text-[11px] mb-1">Domain C (20%)</div>
+                        <div className="font-black text-lg">{myEvaluation.section3Score} <span className="text-xs font-normal opacity-70">/ 20</span></div>
+                      </div>
                     </div>
-                    <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
-                      <div className="text-blue-200 text-[11px] mb-1">{t('eval.sec2WorkStyle')}</div>
-                      <div className="font-black text-lg">{myEvaluation.section2Score} <span className="text-xs font-normal opacity-70">/ 40</span></div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2 text-center text-xs w-full md:w-auto">
+                      <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
+                        <div className="text-blue-200 text-[11px] mb-1">{t('eval.sec1Knowledge')}</div>
+                        <div className="font-black text-lg">{myEvaluation.section1Score} <span className="text-xs font-normal opacity-70">/ 40</span></div>
+                      </div>
+                      <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
+                        <div className="text-blue-200 text-[11px] mb-1">{t('eval.sec2WorkStyle')}</div>
+                        <div className="font-black text-lg">{myEvaluation.section2Score} <span className="text-xs font-normal opacity-70">/ 40</span></div>
+                      </div>
+                      <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
+                        <div className="text-blue-200 text-[11px] mb-1">{t('eval.sec3Behaviour')}</div>
+                        <div className="font-black text-lg">{myEvaluation.section3Score} <span className="text-xs font-normal opacity-70">/ 20</span></div>
+                      </div>
                     </div>
-                    <div className="bg-white/10 backdrop-blur-sm p-3 rounded-xl border border-white/10">
-                      <div className="text-blue-200 text-[11px] mb-1">{t('eval.sec3Behaviour')}</div>
-                      <div className="font-black text-lg">{myEvaluation.section3Score} <span className="text-xs font-normal opacity-70">/ 20</span></div>
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Strengths & Weaknesses Cards */}
@@ -515,6 +547,20 @@ export const AnnualEvaluationsPage: React.FC = () => {
                   </select>
                 )}
 
+                {/* Job Category Filter */}
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none"
+                >
+                  <option value="all">{isEn ? 'All Job Categories' : 'كل الفئات الوظيفية'}</option>
+                  {JOB_PROFILE_OPTIONS.map((opt) => (
+                    <option key={opt.category} value={opt.category}>
+                      {isEn ? opt.labelEn : opt.labelAr}
+                    </option>
+                  ))}
+                </select>
+
                 {/* Status Filter */}
                 <select
                   value={statusFilter}
@@ -565,7 +611,11 @@ export const AnnualEvaluationsPage: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredEvaluations.map((ev) => {
                   const rating = getRatingGradeLabel(ev.ratingGrade, !isEn);
-                  const dynamicEmpNumber = allUsers.find(u => u.id === ev.employeeId || u.name === ev.employeeName)?.employeeNumber || ev.employeeNumber;
+                  const matchedUser = allUsers.find(u => u.id === ev.employeeId || u.name === ev.employeeName);
+                  const dynamicEmpNumber = matchedUser?.employeeNumber || ev.employeeNumber;
+                  const evCat = ev.jobCategory || resolveEmployeeJobCategory(matchedUser, ev.position);
+                  const evProfile = getJobEvaluationProfile(evCat);
+                  const isMed = ev.evaluationModel === 'medical_staff';
 
                   return (
                     <div
@@ -579,9 +629,12 @@ export const AnnualEvaluationsPage: React.FC = () => {
                             <h3 className="font-bold text-slate-900 dark:text-white text-sm group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
                               {ev.employeeName}
                             </h3>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5 flex-wrap">
                               {dynamicEmpNumber && <span>#{dynamicEmpNumber}</span>}
-                              {ev.position && <span>• {ev.position}</span>}
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 ${evProfile.badgeColor}`}>
+                                <i className={`fas ${evProfile.icon} text-[9px]`}></i>
+                                <span>{isEn ? (ev.jobCategoryLabelEn || evProfile.labelEn) : (ev.jobCategoryLabelAr || evProfile.labelAr)}</span>
+                              </span>
                             </div>
                             {(ev.departmentName || ev.departmentId) && (
                               <div className="text-[10px] text-slate-400 mt-0.5">
@@ -616,17 +669,23 @@ export const AnnualEvaluationsPage: React.FC = () => {
                           <div className="flex items-center gap-3">
                             <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-col items-center justify-center shadow-inner">
                               <span className="text-lg font-black text-slate-900 dark:text-white leading-none">
-                                {ev.totalScore}
+                                {ev.isNotFinal ? '—' : ev.totalScore}
                               </span>
                               <span className="text-[9px] text-slate-400">100</span>
                             </div>
                             <div>
-                              <span className={`text-xs font-black px-2 py-0.5 rounded-md border ${rating.bg} ${rating.color}`}>
-                                {rating.label}
-                              </span>
+                              {ev.isNotFinal ? (
+                                <span className="text-xs font-black px-2 py-0.5 rounded-md border bg-rose-50 text-rose-700 border-rose-300">
+                                  Not final
+                                </span>
+                              ) : (
+                                <span className={`text-xs font-black px-2 py-0.5 rounded-md border ${rating.bg} ${rating.color}`}>
+                                  {rating.label}
+                                </span>
+                              )}
                               <div className="text-[10px] text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
                                 <span>{ev.evaluationDate}</span>
-                                {ev.supervisorName && (
+                                {ev.medicalData?.includeSupervisorSignature !== false && ev.supervisorName && (
                                   <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
                                     <i className={ev.evaluatorRole === 'manager' ? "fas fa-user-shield text-indigo-500 text-[9px]" : "fas fa-user-tie text-blue-500 text-[9px]"}></i>
                                     <span>
@@ -636,15 +695,29 @@ export const AnnualEvaluationsPage: React.FC = () => {
                                     </span>
                                   </span>
                                 )}
+                                {ev.medicalData?.includeHodSignature !== false && ev.medicalData?.hodName && (
+                                  <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                                    <i className="fas fa-user-shield text-[9px]"></i>
+                                    <span>{isEn ? `HOD: ${ev.medicalData.hodName}` : `مدير القسم: ${ev.medicalData.hodName}`}</span>
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
 
-                          <div className={`${isEn ? 'text-right' : 'text-left'} text-[10px] text-slate-500 space-y-0.5`}>
-                            <div>{isEn ? 'Knowl: ' : 'أداء: '}<span className="font-bold text-slate-700 dark:text-slate-300">{ev.section1Score}/40</span></div>
-                            <div>{isEn ? 'Style: ' : 'سلوك: '}<span className="font-bold text-slate-700 dark:text-slate-300">{ev.section2Score}/40</span></div>
-                            <div>{isEn ? 'Behav: ' : 'شخصي: '}<span className="font-bold text-slate-700 dark:text-slate-300">{ev.section3Score}/20</span></div>
-                          </div>
+                          {isMed ? (
+                            <div className={`${isEn ? 'text-right' : 'text-left'} text-[10px] text-slate-500 space-y-0.5`}>
+                              <div>Dom A: <span className="font-bold text-slate-700 dark:text-slate-300">{ev.section1Score}/25</span></div>
+                              <div>Dom B: <span className="font-bold text-slate-700 dark:text-slate-300">{ev.section2Score}/55</span></div>
+                              <div>Dom C: <span className="font-bold text-slate-700 dark:text-slate-300">{ev.section3Score}/20</span></div>
+                            </div>
+                          ) : (
+                            <div className={`${isEn ? 'text-right' : 'text-left'} text-[10px] text-slate-500 space-y-0.5`}>
+                              <div>{isEn ? 'Knowl: ' : 'أداء: '}<span className="font-bold text-slate-700 dark:text-slate-300">{ev.section1Score}/40</span></div>
+                              <div>{isEn ? 'Style: ' : 'سلوك: '}<span className="font-bold text-slate-700 dark:text-slate-300">{ev.section2Score}/40</span></div>
+                              <div>{isEn ? 'Behav: ' : 'شخصي: '}<span className="font-bold text-slate-700 dark:text-slate-300">{ev.section3Score}/20</span></div>
+                            </div>
+                          )}
                         </div>
 
                         {/* Employee Feedback indicator */}

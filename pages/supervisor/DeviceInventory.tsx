@@ -30,6 +30,8 @@ import {
 import { DeviceCard } from '../../components/devices/DeviceCard';
 import { DeviceTableView } from '../../components/devices/DeviceTableView';
 import { DeviceDetailsModal } from '../../components/devices/DeviceDetailsModal';
+import { BulkDeviceStickersModal } from '../../components/devices/BulkDeviceStickersModal';
+import BarcodeSecurityModal from '../../components/BarcodeSecurityModal';
 
 const DeviceInventory: React.FC = () => {
   const { language, dir } = useLanguage();
@@ -53,6 +55,8 @@ const DeviceInventory: React.FC = () => {
   // Modals & Active Device
   const [inspectDevice, setInspectDevice] = useState<DeviceItem | null>(null);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const [isBulkStickersOpen, setIsBulkStickersOpen] = useState(false);
+  const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
   // Form State
@@ -539,6 +543,35 @@ const DeviceInventory: React.FC = () => {
                 <span>{isAr ? 'جدول المراجعة' : 'Table'}</span>
               </button>
             </div>
+
+            {/* Barcode Passcode Settings Button */}
+            <button
+              onClick={() => setIsSecurityModalOpen(true)}
+              className={`px-3.5 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 transition-all shadow-xs whitespace-nowrap shrink-0 ${
+                isDark
+                  ? 'bg-slate-900/80 hover:bg-slate-800 border-slate-800 text-amber-300'
+                  : 'bg-white hover:bg-amber-50 border-slate-200 text-amber-700'
+              }`}
+              title={isAr ? 'تعيين أو تغيير رمز الدخول عند مسح الباركود (الافتراضي: 65421)' : 'Configure QR scan passcode (default: 65421)'}
+            >
+              <i className="fas fa-lock text-amber-500"></i>
+              <span>{isAr ? 'رمز الباركود' : 'QR Passcode'}</span>
+            </button>
+
+            {/* Bulk Print Stickers Button */}
+            <button
+              onClick={() => setIsBulkStickersOpen(true)}
+              disabled={devices.length === 0}
+              className={`px-4 py-2 rounded-2xl border text-xs font-bold flex items-center gap-2 transition-all shadow-xs disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                isDark
+                  ? 'bg-slate-900/80 hover:bg-slate-800 border-slate-800 text-cyan-300'
+                  : 'bg-white hover:bg-cyan-50 border-slate-200 text-cyan-700'
+              }`}
+              title={isAr ? 'طباعة جميع استيكرات الأجهزة على ورق A4' : 'Bulk Print Device Stickers (A4)'}
+            >
+              <i className="fas fa-tags text-cyan-500"></i>
+              <span>{isAr ? 'طباعة جميع الاستيكرات (A4)' : 'Print Stickers (A4)'}</span>
+            </button>
 
             {/* Export Button */}
             <button
@@ -1154,6 +1187,23 @@ const DeviceInventory: React.FC = () => {
           isAr={isAr}
         />
       )}
+
+      {/* Bulk A4 Device Stickers Modal */}
+      <BulkDeviceStickersModal
+        filteredDevices={filteredDevices}
+        allDevices={devices}
+        isOpen={isBulkStickersOpen}
+        onClose={() => setIsBulkStickersOpen(false)}
+        isAr={isAr}
+      />
+
+      {/* Barcode Access Passcode Settings Modal */}
+      <BarcodeSecurityModal
+        isOpen={isSecurityModalOpen}
+        onClose={() => setIsSecurityModalOpen(false)}
+        isAr={isAr}
+        onSaved={(msg) => setToast({ msg, type: 'success' })}
+      />
 
       {/* Add / Edit Device Form Modal */}
       {isFormModalOpen && (

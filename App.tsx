@@ -244,7 +244,7 @@ const AppRoutes: React.FC = () => {
           <Route path="/user/market" element={<ProtectedRoute allowedRoles={[UserRole.USER]} requiredPermission="market"><UserMarket /></ProtectedRoute>} />
           <Route path="/user/incoming" element={<ProtectedRoute allowedRoles={[UserRole.USER]} requiredPermission="incoming"><UserIncoming /></ProtectedRoute>} />
           <Route path="/user/history" element={<ProtectedRoute allowedRoles={[UserRole.USER]} requiredPermission="history"><UserHistory /></ProtectedRoute>} />
-          <Route path="/user/profile" element={<ProtectedRoute allowedRoles={[UserRole.USER]} requiredPermission="profile"><UserProfile /></ProtectedRoute>} />
+          <Route path="/user/profile" element={<ProtectedRoute allowedRoles={[UserRole.USER, UserRole.DOCTOR]} requiredPermission="profile"><UserProfile /></ProtectedRoute>} />
           <Route path="/user/performance" element={<ProtectedRoute allowedRoles={[UserRole.USER]} requiredPermission="performance"><UserPerformance /></ProtectedRoute>} />
           <Route path="/user/penalties" element={<ProtectedRoute allowedRoles={[UserRole.USER]} requiredPermission="profile"><UserPenalties /></ProtectedRoute>} />
 
@@ -276,7 +276,7 @@ const AppRoutes: React.FC = () => {
           {/* Annual Employee Evaluations Routes */}
           <Route path="/evaluations" element={<ProtectedRoute><AnnualEvaluationsPage /></ProtectedRoute>} />
           <Route path="/supervisor/evaluations" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]}><AnnualEvaluationsPage /></ProtectedRoute>} />
-          <Route path="/user/evaluations" element={<ProtectedRoute allowedRoles={[UserRole.USER]}><AnnualEvaluationsPage /></ProtectedRoute>} />
+          <Route path="/user/evaluations" element={<ProtectedRoute allowedRoles={[UserRole.USER, UserRole.DOCTOR]}><AnnualEvaluationsPage /></ProtectedRoute>} />
 
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>

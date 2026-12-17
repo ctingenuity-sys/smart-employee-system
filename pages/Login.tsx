@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { auth } from '../firebase';
 // @ts-ignore
-import { signInWithEmailAndPassword } from "firebase/auth";
+import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
 import { useLanguage } from '../contexts/LanguageContext';
 
 const Login: React.FC = () => {
@@ -10,11 +10,14 @@ const Login: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [resetMessage, setResetMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resetSending, setResetSending] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setResetMessage('');
     
     const cleanEmail = email.trim();
     const cleanPassword = password.trim();
@@ -52,15 +55,57 @@ const Login: React.FC = () => {
     }
 
     if (!signedIn && lastError) {
-      console.error("Login Error:", lastError);
       if (lastError.code === 'auth/invalid-credential' || lastError.code === 'auth/user-not-found' || lastError.code === 'auth/wrong-password') {
-        setError(t('login.error'));
+        console.warn("Invalid login credentials attempt:", lastError.code);
+        setError(
+          language === 'ar'
+            ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة. تأكد من كلمة المرور أو اضغط "نسيت كلمة المرور؟" لاستلام رابط تعيين جديد.'
+            : 'Invalid email or password. Please verify your password or click "Forgot password?" to reset it.'
+        );
       } else if (lastError.code === 'auth/too-many-requests') {
-        setError('Too many failed attempts. Please try again later.');
+        console.warn("Login rate limited:", lastError.code);
+        setError(
+          language === 'ar'
+            ? 'محاولات تسجيل دخول متكررة. يرجى الانتظار قليلاً أو إعادة تعيين كلمة المرور.'
+            : 'Too many failed attempts. Please try again later or reset your password.'
+        );
       } else {
+        console.warn("Login issue:", lastError.code || lastError.message);
         setError('Error: ' + lastError.message);
       }
       setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setError('');
+    setResetMessage('');
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError(
+        language === 'ar'
+          ? 'يرجى كتابة بريدك الإلكتروني أولاً ثم الضغط على "نسيت كلمة المرور؟".'
+          : 'Please enter your email address first, then click "Forgot password?".'
+      );
+      return;
+    }
+
+    setResetSending(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setResetMessage(
+        language === 'ar'
+          ? `تم إرسال رابط إعادة تعيين كلمة المرور إلى ${cleanEmail}. تفقد البريد الوارد أو الرسائل غير المرغوب فيها (Spam) ثم سجل الدخول بكلمتك الجديدة.`
+          : `Password reset link sent to ${cleanEmail}. Check your inbox or Spam folder to set a new password.`
+      );
+    } catch (err: any) {
+      setError(
+        language === 'ar'
+          ? 'تعذر إرسال رابط إعادة التعيين. تأكد من صحة البريد الإلكتروني أو تواصل مع الإدارة.'
+          : 'Could not send reset email. Please verify your email or contact administration.'
+      );
+    } finally {
+      setResetSending(false);
     }
   };
 
@@ -97,7 +142,7 @@ const Login: React.FC = () => {
           <p className="text-blue-200">{t('login.subtitle')}</p>
         </div>
 
-        <form onSubmit={handleLogin} className="space-y-6">
+        <form onSubmit={handleLogin} className="space-y-5">
           <div className="relative">
             <i className={`fas fa-envelope absolute ${iconPosition} top-3.5 text-blue-300`}></i>
             <input
@@ -110,21 +155,41 @@ const Login: React.FC = () => {
             />
           </div>
 
-          <div className="relative">
-            <i className={`fas fa-lock absolute ${iconPosition} top-3.5 text-blue-300`}></i>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={t('login.password')}
-              className={`w-full bg-white/90 rounded-xl py-3 ${inputPadding} focus:ring-4 focus:ring-blue-500/30 text-slate-800 font-bold`}
-              required
-            />
+          <div className="space-y-2">
+            <div className="relative">
+              <i className={`fas fa-lock absolute ${iconPosition} top-3.5 text-blue-300`}></i>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={t('login.password')}
+                className={`w-full bg-white/90 rounded-xl py-3 ${inputPadding} focus:ring-4 focus:ring-blue-500/30 text-slate-800 font-bold`}
+                required
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                disabled={resetSending}
+                className="text-xs text-blue-200 hover:text-white font-bold underline underline-offset-4 transition-colors disabled:opacity-60"
+              >
+                {resetSending
+                  ? (language === 'ar' ? 'جاري إرسال الرابط...' : 'Sending link...')
+                  : (language === 'ar' ? 'نسيت كلمة المرور؟' : 'Forgot password?')}
+              </button>
+            </div>
           </div>
 
           {error && (
-            <div className="bg-red-500/20 border border-red-500/50 text-red-100 p-3 rounded-lg text-sm text-center font-bold animate-pulse">
+            <div className="bg-red-500/20 border border-red-500/50 text-red-100 p-3 rounded-lg text-sm text-center font-bold">
               {error}
+            </div>
+          )}
+
+          {resetMessage && (
+            <div className="bg-emerald-500/20 border border-emerald-400/50 text-emerald-100 p-3 rounded-lg text-xs text-center font-bold leading-relaxed">
+              {resetMessage}
             </div>
           )}
 

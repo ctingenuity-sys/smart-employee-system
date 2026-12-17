@@ -498,6 +498,10 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
                     {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{t('user.tab.schedule')}</span>}
                   </Link>
               )}
+              <Link to="/user/profile" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/user/profile')}`} title={language === 'ar' ? 'ملفي وشهادات التقدير' : 'Profile & Certificates'}>
+                <i className="fas fa-certificate w-5 text-center text-amber-400"></i>
+                {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'ملفي وشهادات التقدير' : 'Profile & Certificates'}</span>}
+              </Link>
               <Link to="/evaluations" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/evaluations')}`} title="تقييمي السنوي">
                 <i className="fas fa-award w-5 text-center text-amber-400"></i>
                 {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'تقييمي السنوي' : 'My Annual Evaluation'}</span>}
@@ -518,6 +522,14 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
               <Link to="/doctor" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/doctor')}`} title={t('doc.station')}>
                 <i className="fas fa-user-md w-5 text-center"></i>
                 {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{t('doc.station')}</span>}
+              </Link>
+              <Link to="/user/profile" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/user/profile')}`} title={language === 'ar' ? 'ملفي وشهادات التقدير' : 'Profile & Certificates'}>
+                <i className="fas fa-certificate w-5 text-center text-amber-400"></i>
+                {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'ملفي وشهادات التقدير' : 'Profile & Certificates'}</span>}
+              </Link>
+              <Link to="/evaluations" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/evaluations')}`} title={language === 'ar' ? 'تقييمي السنوي' : 'My Annual Evaluation'}>
+                <i className="fas fa-award w-5 text-center text-amber-400"></i>
+                {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'تقييمي السنوي' : 'My Annual Evaluation'}</span>}
               </Link>
             </>
           )}

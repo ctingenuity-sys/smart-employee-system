@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { db, auth } from '../firebase';
 import { db as certDb } from '../firebaseData';
 // @ts-ignore
@@ -7,11 +7,18 @@ import { collection, query, where, getDocs, addDoc, Timestamp, getCountFromServe
 import { ActionLog, PeerRecognition, User } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDepartment } from '../contexts/DepartmentContext';
+import { useAuth } from '../contexts/AuthContext';
 import Toast from '../components/Toast';
 import Modal from '../components/Modal';
 // @ts-ignore
 import { useNavigate } from 'react-router-dom';
 import { appointmentsDb } from '../firebaseAppointments';
+import {
+    CertificateTemplate,
+    CertificateConfig,
+    CERTIFICATE_THEMES,
+} from '../components/certificates/CertificateTemplate';
+import { cleanSignatureImage } from '../utils/signatureCleaner';
 
 // Helper for safe dates
 const safeDate = (val: any) => {
@@ -22,8 +29,10 @@ const safeDate = (val: any) => {
 };
 
 const UserProfile: React.FC = () => {
-    const { t, dir } = useLanguage();
+    const { t, dir, language } = useLanguage();
+    const isAr = language === 'ar';
     const { selectedDepartmentId } = useDepartment();
+    const { role } = useAuth();
     const navigate = useNavigate();
     const currentUserId = auth.currentUser?.uid;
     const currentUserName = localStorage.getItem('username') || 'User';
@@ -54,6 +63,13 @@ const UserProfile: React.FC = () => {
     const [isKudosModalOpen, setIsKudosModalOpen] = useState(false);
     const [kudosForm, setKudosForm] = useState({ toUserId: '', type: 'thankyou' as 'hero'|'thankyou'|'teamplayer', message: '' });
     const [toast, setToast] = useState<{msg: string, type: 'success' | 'info' | 'error'} | null>(null);
+
+    // Certificate Viewer / Export State
+    const [selectedAwardCert, setSelectedAwardCert] = useState<PeerRecognition | null>(null);
+    const [certModalScale, setCertModalScale] = useState(0.62);
+    const [isDownloadingCert, setIsDownloadingCert] = useState(false);
+    const certPreviewWrapperRef = useRef<HTMLDivElement>(null);
+    const certHiddenCaptureRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         if (!currentUserId) return;
@@ -106,7 +122,7 @@ const UserProfile: React.FC = () => {
     }, [users]);
 
     useEffect(() => {
-        if (!currentUserId || !selectedDepartmentId) return;
+        if (!currentUserId) return;
 
         const qKudos = query(collection(db, 'peer_recognition'), where('toUserId', '==', currentUserId));
         getDocs(qKudos).then((snap) => {
@@ -122,10 +138,12 @@ const UserProfile: React.FC = () => {
             setMyActions(fetchedActions);
         });
 
-        const qUsers = query(collection(db, 'users'), where('departmentId', '==', selectedDepartmentId));
-        getDocs(qUsers).then((snap) => {
-            setUsers(snap.docs.map(d => ({ ...d.data(), id: d.id } as User)));
-        });
+        if (selectedDepartmentId) {
+            const qUsers = query(collection(db, 'users'), where('departmentId', '==', selectedDepartmentId));
+            getDocs(qUsers).then((snap) => {
+                setUsers(snap.docs.map(d => ({ ...d.data(), id: d.id } as User)));
+            });
+        }
 
         const fetchUserCerts = async () => {
             try {
@@ -229,18 +247,149 @@ const UserProfile: React.FC = () => {
         }
     };
 
+    const myAwardCertificates = useMemo(
+        () =>
+            myKudos.filter(
+                (k) => k.category === 'certificate' && k.notifiedEmployee !== false && Boolean(k.certificateConfig)
+            ),
+        [myKudos]
+    );
+
+    const myPeerKudos = useMemo(
+        () => myKudos.filter((k) => k.category !== 'certificate'),
+        [myKudos]
+    );
+
+    useEffect(() => {
+        if (!selectedAwardCert) return;
+        const el = certPreviewWrapperRef.current;
+        if (!el) return;
+        const update = () => {
+            const availW = Math.max(260, el.clientWidth - 20);
+            setCertModalScale(Math.min(0.85, availW / 1122));
+        };
+        update();
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [selectedAwardCert]);
+
+    const handlePrintAwardCert = () => {
+        const sourceEl = document.getElementById('user-award-print-source');
+        if (!sourceEl) return;
+        let iframe = document.getElementById('user-award-print-iframe') as HTMLIFrameElement;
+        if (!iframe) {
+            iframe = document.createElement('iframe');
+            iframe.id = 'user-award-print-iframe';
+            iframe.style.position = 'fixed';
+            iframe.style.right = '0';
+            iframe.style.bottom = '0';
+            iframe.style.width = '0px';
+            iframe.style.height = '0px';
+            iframe.style.border = 'none';
+            iframe.style.zIndex = '-9999';
+            document.body.appendChild(iframe);
+        }
+        const docWindow = iframe.contentWindow;
+        const printDoc = docWindow?.document || iframe.contentDocument;
+        if (!printDoc || !docWindow) {
+            window.print();
+            return;
+        }
+        const origin = window.location.origin;
+        const rawHtml = sourceEl.innerHTML.replace(/src="\//g, `src="${origin}/`);
+        printDoc.open();
+        printDoc.write(`
+            <!DOCTYPE html>
+            <html dir="rtl">
+            <head>
+              <meta charset="utf-8" />
+              <title>Appreciation Certificate</title>
+              <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;600;700;800&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
+              <style>
+                @page { size: A4 landscape; margin: 0; }
+                * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                html, body { margin: 0; padding: 0; background: #fff; }
+                .cert-print-page { width: 297mm; height: 210mm; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+                .cert-a4-sheet { width: 1122px !important; height: 794px !important; transform-origin: center center; }
+              </style>
+            </head>
+            <body>${rawHtml}</body>
+            </html>
+        `);
+        printDoc.close();
+        setTimeout(() => {
+            docWindow.focus();
+            docWindow.print();
+        }, 450);
+    };
+
+    const handleDownloadAwardPng = async () => {
+        const certCfg = selectedAwardCert?.certificateConfig as CertificateConfig | undefined;
+        const target = certHiddenCaptureRef.current?.querySelector('.cert-a4-sheet') as HTMLElement | null;
+        const html2canvasFn = (window as any).html2canvas;
+        if (!target || !html2canvasFn || !certCfg) {
+            setToast({ msg: isAr ? 'استخدم زر الطباعة (حفظ PDF) كبديل سريع' : 'Use Print (Save PDF)', type: 'info' });
+            return;
+        }
+        setIsDownloadingCert(true);
+        try {
+            const palettePrimary = CERTIFICATE_THEMES[certCfg.theme]?.primary || '#0F2547';
+            const sigUrls = [
+                certCfg.supervisorSignatureUrl,
+                certCfg.directorSignatureUrl,
+                ...(certCfg.extraSignatories || []).map((s) => s.signatureUrl),
+            ].filter((u): u is string => Boolean(u));
+
+            await Promise.all([
+                ...sigUrls.map((u) => cleanSignatureImage(u, palettePrimary)),
+                (document as any).fonts?.ready || Promise.resolve(),
+            ]);
+            await new Promise((res) => setTimeout(res, 120));
+
+            const imgs = Array.from(target.querySelectorAll('img'));
+            await Promise.all(
+                imgs.map((img) => {
+                    if (img.complete && typeof img.decode === 'function') {
+                        return img.decode().catch(() => {});
+                    }
+                    return Promise.resolve();
+                })
+            );
+
+            const canvas = await html2canvasFn(target, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: CERTIFICATE_THEMES[certCfg.theme]?.paperBg || '#ffffff',
+                logging: false,
+            });
+            const dataUrl = canvas.toDataURL('image/png');
+            const link = document.createElement('a');
+            link.download = `Certificate_${certCfg.serialNumber || selectedAwardCert?.id}.png`;
+            link.href = dataUrl;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setToast({ msg: isAr ? 'تم تحميل الشهادة كصورة عالية الدقة' : 'High-resolution PNG downloaded', type: 'success' });
+        } catch (e) {
+            setToast({ msg: isAr ? 'حدث خطأ أثناء التحميل' : 'PNG download error', type: 'error' });
+        } finally {
+            setIsDownloadingCert(false);
+        }
+    };
+
     return (
         <div className="max-w-5xl mx-auto px-4 py-8 animate-fade-in" dir={dir}>
             {toast && <Toast message={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
             
             <div className="flex items-center justify-between mb-8">
                 <div className="flex items-center gap-4">
-                    <button onClick={() => navigate('/user')} className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-300 transition-colors">
+                    <button onClick={() => navigate(role === 'doctor' ? '/doctor' : '/user')} className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-300 transition-colors">
                         <i className="fas fa-arrow-left rtl:rotate-180"></i>
                     </button>
                     <div>
-                        <h1 className="text-2xl font-black text-slate-800">{t('user.tab.profile')}</h1>
-                        <p className="text-xs text-slate-500 font-medium">الملف التعريفي والبيانات الوظيفية</p>
+                        <h1 className="text-2xl font-black text-slate-800">{isAr ? 'ملفي وشهادات التقدير' : t('user.tab.profile')}</h1>
+                        <p className="text-xs text-slate-500 font-medium">{isAr ? 'الملف التعريفي وشهادات التميز والبيانات الوظيفية' : 'Employee Profile, Awards & Credentials'}</p>
                     </div>
                 </div>
 
@@ -322,8 +471,12 @@ const UserProfile: React.FC = () => {
                         </div>
                     </div>
                     <div className="flex flex-wrap gap-4">
+                        <div className="bg-amber-500/20 border border-amber-400/30 px-4 py-2 rounded-xl text-center min-w-[85px]">
+                            <span className="block text-2xl font-black text-amber-300">{myAwardCertificates.length}</span>
+                            <span className="text-[10px] uppercase font-bold text-amber-100">{isAr ? 'شهادات تقدير' : 'Awards'}</span>
+                        </div>
                         <div className="bg-white/10 px-4 py-2 rounded-xl text-center min-w-[80px]">
-                            <span className="block text-2xl font-black text-emerald-400">{myKudos.length}</span>
+                            <span className="block text-2xl font-black text-emerald-400">{myPeerKudos.length}</span>
                             <span className="text-[10px] uppercase font-bold text-slate-300">Kudos</span>
                         </div>
                         <div className="bg-white/10 px-4 py-2 rounded-xl text-center min-w-[80px]">
@@ -336,6 +489,87 @@ const UserProfile: React.FC = () => {
                         </div>
                     </div>
                 </div>
+            </div>
+
+            {/* Official Appreciation & Excellence Certificates Showcase */}
+            <div className="bg-gradient-to-br from-amber-50/90 via-white to-orange-50/60 rounded-3xl p-6 shadow-sm border border-amber-200/80 mb-8">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div>
+                        <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
+                            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-sm">
+                                <i className="fas fa-award"></i>
+                            </span>
+                            <span>{isAr ? 'شهادات التقدير والتميز المعتمدة' : 'My Official Appreciation Certificates'}</span>
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                            {isAr
+                                ? 'الشهادات الرسمية الصادرة لك من إدارة القسم والمستشفى — يمكنك عرضها وطباعتها أو تحميلها كصورة'
+                                : 'Official commendation certificates issued by your department — view, print A4, or download PNG'}
+                        </p>
+                    </div>
+                    <span className="px-3 py-1 rounded-full bg-amber-500/15 text-amber-800 text-xs font-black">
+                        {myAwardCertificates.length} {isAr ? 'شهادة' : 'Certificates'}
+                    </span>
+                </div>
+
+                {myAwardCertificates.length === 0 ? (
+                    <div className="bg-white/80 rounded-2xl border border-dashed border-amber-200 py-8 px-4 text-center">
+                        <i className="fas fa-certificate text-3xl text-amber-300 mb-2"></i>
+                        <p className="text-sm font-bold text-slate-500">
+                            {isAr ? 'لا توجد شهادات تقدير مرسلة لحسابك حتى الآن' : 'No appreciation certificates issued yet'}
+                        </p>
+                    </div>
+                ) : (
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {myAwardCertificates.map((cert) => {
+                            const cfg = cert.certificateConfig as CertificateConfig;
+                            const themeColors = CERTIFICATE_THEMES[cfg.theme] || CERTIFICATE_THEMES.royal_gold;
+                            return (
+                                <div
+                                    key={cert.id}
+                                    className="bg-white rounded-2xl border border-amber-200/90 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 relative overflow-hidden"
+                                >
+                                    <div
+                                        className="h-1.5 w-full absolute top-0 left-0 right-0"
+                                        style={{ backgroundColor: themeColors.primary }}
+                                    />
+                                    <div className="pt-1 space-y-1.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span
+                                                className="text-[10px] font-black px-2 py-0.5 rounded-full"
+                                                style={{ backgroundColor: themeColors.badgeBg, color: themeColors.badgeText }}
+                                            >
+                                                {cfg.monthLabelAr || cert.month || '-'}
+                                            </span>
+                                            <span className="text-[10px] font-mono text-slate-400">
+                                                {cert.serialNumber || cfg.serialNumber}
+                                            </span>
+                                        </div>
+                                        <h4 className="font-black text-sm text-slate-800 leading-snug">
+                                            {isAr ? cfg.titleAr : cfg.titleEn || cfg.titleAr}
+                                        </h4>
+                                        <p className="text-xs text-slate-500 line-clamp-2">
+                                            {isAr ? cfg.subtitleAr : cfg.subtitleEn || cfg.subtitleAr}
+                                        </p>
+                                        <div className="text-[11px] text-slate-500 flex items-center gap-1.5 pt-1">
+                                            <i className="fas fa-user-tie text-amber-500"></i>
+                                            <span className="truncate">{cert.fromUserName || cfg.supervisorName}</span>
+                                        </div>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedAwardCert(cert)}
+                                        className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-xs shadow-sm flex items-center justify-center gap-2 transition-all"
+                                    >
+                                        <i className="fas fa-eye"></i>
+                                        <span>{isAr ? 'عرض الشهادة / طباعة وتحميل' : 'View / Print & Download'}</span>
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
 
             <div className="flex justify-end gap-4 mb-6">
@@ -354,12 +588,12 @@ const UserProfile: React.FC = () => {
                         <i className="fas fa-award text-amber-500"></i> {t('kudos.received')}
                     </h3>
                     <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
-                        {myKudos.length === 0 ? (
+                        {myPeerKudos.length === 0 ? (
                             <p className="text-center text-slate-400 py-8 text-sm bg-slate-50 rounded-xl border border-dashed border-slate-200">
                                 No kudos yet. Be a hero today!
                             </p>
                         ) : (
-                            myKudos.map(k => (
+                            myPeerKudos.map(k => (
                                 <div key={k.id} className="bg-gradient-to-br from-amber-50 to-orange-50 p-4 rounded-xl border border-amber-100 relative overflow-hidden group hover:shadow-md transition-all">
                                     <div className="absolute top-0 right-0 p-2 opacity-10 group-hover:opacity-20 transition-opacity">
                                         <i className={`fas ${k.type === 'hero' ? 'fa-medal' : k.type === 'teamplayer' ? 'fa-users' : 'fa-thumbs-up'} text-4xl text-amber-600`}></i>
@@ -582,6 +816,98 @@ const UserProfile: React.FC = () => {
                     </div>
                 </form>
             </Modal>
+
+            {/* Full Visual Appreciation Certificate Viewer / Print / Download Modal */}
+            {selectedAwardCert?.certificateConfig && (
+                <div className="fixed inset-0 z-[9995] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden">
+                        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+                            <div>
+                                <h3 className="text-base font-black text-slate-800">
+                                    {isAr
+                                        ? selectedAwardCert.certificateConfig.titleAr
+                                        : selectedAwardCert.certificateConfig.titleEn || selectedAwardCert.certificateConfig.titleAr}
+                                </h3>
+                                <p className="text-[11px] font-mono text-slate-500">
+                                    {selectedAwardCert.serialNumber || selectedAwardCert.certificateConfig.serialNumber}
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={handlePrintAwardCert}
+                                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5"
+                                >
+                                    <i className="fas fa-print"></i>
+                                    <span>{isAr ? 'طباعة / حفظ PDF' : 'Print / PDF'}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadAwardPng}
+                                    disabled={isDownloadingCert}
+                                    className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                    {isDownloadingCert ? (
+                                        <i className="fas fa-spinner fa-spin"></i>
+                                    ) : (
+                                        <i className="fas fa-download"></i>
+                                    )}
+                                    <span>{isAr ? 'تحميل صورة PNG' : 'Download PNG'}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedAwardCert(null)}
+                                    className="w-9 h-9 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 flex items-center justify-center"
+                                >
+                                    <i className="fas fa-times"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div
+                            ref={certPreviewWrapperRef}
+                            className="flex-1 overflow-auto p-4 bg-slate-200/70 flex items-center justify-center"
+                        >
+                            <div
+                                style={{
+                                    width: `${Math.round(1122 * certModalScale)}px`,
+                                    height: `${Math.round(794 * certModalScale)}px`,
+                                    position: 'relative',
+                                    flexShrink: 0,
+                                }}
+                            >
+                                <div
+                                    style={{
+                                        position: 'absolute',
+                                        top: 0,
+                                        left: 0,
+                                        width: '1122px',
+                                        height: '794px',
+                                        transform: `scale(${certModalScale})`,
+                                        transformOrigin: 'top left',
+                                        boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
+                                    }}
+                                >
+                                    <CertificateTemplate config={selectedAwardCert.certificateConfig as CertificateConfig} />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Hidden full-res source for isolated A4 print & html2canvas PNG export */}
+                        <div
+                            ref={certHiddenCaptureRef}
+                            aria-hidden="true"
+                            style={{ position: 'fixed', left: '-99999px', top: 0, pointerEvents: 'none', opacity: 1, zIndex: -1 }}
+                        >
+                            <div id="user-award-print-source">
+                                <div className="cert-print-page">
+                                    <CertificateTemplate config={selectedAwardCert.certificateConfig as CertificateConfig} />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

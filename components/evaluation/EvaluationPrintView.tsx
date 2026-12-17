@@ -2,6 +2,8 @@ import React, { useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { AnnualEvaluation, User } from '../../types';
 import { getRatingGradeLabel } from '../../services/evaluationService';
+import { getJobEvaluationProfile } from '../../data/jobEvaluationProfiles';
+import { MedicalStaffPrintPages } from './MedicalStaffPrintPages';
 import { useDepartment } from '../../contexts/DepartmentContext';
 
 interface EvaluationPrintViewProps {
@@ -45,6 +47,12 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
     return found ? found.name : raw;
   }, [departments, evaluation.departmentName, evaluation.departmentId]);
 
+  const isMedicalPrint = evaluation.evaluationModel === 'medical_staff' && Boolean(evaluation.medicalData);
+  const jobProfile = useMemo(
+    () => getJobEvaluationProfile(evaluation.jobCategory),
+    [evaluation.jobCategory]
+  );
+
   const handlePrintA4 = () => {
     const paperElement = document.getElementById('annual-evaluation-paper-printable');
     if (!paperElement) {
@@ -81,7 +89,7 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
     doc.open();
     doc.write(`
       <!DOCTYPE html>
-      <html lang="ar" dir="rtl">
+      <html lang="${isMedicalPrint ? 'en' : 'ar'}" dir="${isMedicalPrint ? 'ltr' : 'rtl'}">
       <head>
         <meta charset="utf-8">
         <title>نموذج تقييم أداء الموظف السنوي - ${evaluation.employeeName || ''}</title>
@@ -227,11 +235,18 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
             <span className="font-bold text-slate-700 text-sm">معاينة طباعة نموذج التقييم السنوي المعتمد</span>
-            {evaluation.supervisorName && (
+            {evaluation.medicalData?.includeSupervisorSignature !== false && evaluation.supervisorName && (
               <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200 flex items-center gap-1">
                 <i className={isHeadOfDept ? "fas fa-user-shield text-indigo-500 text-[10px]" : "fas fa-user-tie text-blue-500 text-[10px]"}></i>
                 <span>{isHeadOfDept ? 'المعتمد (رئيس القسم):' : 'المعتمد (مشرف القسم):'}</span>
                 <span className="text-slate-900 font-extrabold">{evaluation.supervisorName}</span>
+              </span>
+            )}
+            {evaluation.medicalData?.includeHodSignature !== false && evaluation.medicalData?.hodName && (
+              <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 flex items-center gap-1">
+                <i className="fas fa-user-shield text-indigo-600 text-[10px]"></i>
+                <span>مدير القسم (HOD):</span>
+                <span className="text-indigo-950 font-extrabold">{evaluation.medicalData.hodName}</span>
               </span>
             )}
           </div>
@@ -256,6 +271,13 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
 
         {/* Printable Area Wrapper */}
         <div id="annual-evaluation-paper-printable">
+          {isMedicalPrint ? (
+            <MedicalStaffPrintPages
+              evaluation={evaluation}
+              resolvedDeptName={resolvedDeptName}
+            />
+          ) : (
+          <>
           {/* ================= PAGE 1 ================= */}
           <div className="eval-page-1 relative pt-0 mt-0">
           {/* Header */}
@@ -295,6 +317,9 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
             </h1>
             <h2 className="text-xs font-bold text-slate-800" dir="rtl">
               نموذج تقييم أداء الموظف السنوي ({evaluation.evaluationYear || new Date().getFullYear()})
+              {evaluation.jobCategory && evaluation.jobCategory !== 'other'
+                ? ` — ${evaluation.jobCategoryLabelAr || jobProfile.labelAr}`
+                : ''}
             </h2>
           </div>
 
@@ -355,8 +380,8 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
           {/* Section I: Knowledge and Performance */}
           <div className="mb-3.5 border border-slate-800 text-[11px]">
             <div className="bg-slate-800 text-white font-bold py-1.5 px-2 flex justify-between items-center text-xs">
-              <span>Section I: Knowledge and Performance (Total 40)</span>
-              <span dir="rtl">المعرفة وأداء العمل: (الدرجة القصوى 40)</span>
+              <span>{jobProfile.section1TitleEn || 'Section I: Knowledge and Performance'} (Total 40)</span>
+              <span dir="rtl">{jobProfile.section1TitleAr || 'المعرفة وأداء العمل:'} (الدرجة القصوى 40)</span>
             </div>
             <table className="w-full text-center border-collapse">
               <thead>
@@ -402,8 +427,8 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
           {/* Section II: Professional conduct and attitudes */}
           <div className="mb-3.5 border border-slate-800 text-[11px]">
             <div className="bg-slate-800 text-white font-bold py-1.5 px-2 flex justify-between items-center text-xs">
-              <span>Section II: Professional conduct and attitudes (Total 40)</span>
-              <span dir="rtl">الأسلوب في العمل: (الدرجة القصوى 40)</span>
+              <span>{jobProfile.section2TitleEn || 'Section II: Professional conduct and attitudes'} (Total 40)</span>
+              <span dir="rtl">{jobProfile.section2TitleAr || 'الأسلوب في العمل:'} (الدرجة القصوى 40)</span>
             </div>
             <table className="w-full text-center border-collapse">
               <thead>
@@ -550,36 +575,38 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
           </div>
 
           {/* Evaluator Signature (Supervisor or Head of Department) */}
-          <div className="mb-4 border border-slate-800 p-3 text-xs bg-slate-50">
-            <div className="font-bold mb-2.5 flex justify-between border-b border-slate-300 pb-1.5 text-slate-900 text-xs">
-              <span>
-                {isHeadOfDept ? 'Head of Dept. Signature & Approval:' : 'Supervisor Signature & Approval:'}
-              </span>
-              <span dir="rtl">
-                {isHeadOfDept ? 'اعتماد وتوقيع رئيس القسم:' : 'اعتماد وتوقيع مشرف القسم:'}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-4">
-              <div>
-                <span className="text-slate-600 block text-[11px]">الاسم / Name:</span>
-                <span className="font-bold text-slate-900 text-[13px]">{evaluation.supervisorName || '—'}</span>
+          {evaluation.medicalData?.includeSupervisorSignature !== false && (
+            <div className="mb-4 border border-slate-800 p-3 text-xs bg-slate-50">
+              <div className="font-bold mb-2.5 flex justify-between border-b border-slate-300 pb-1.5 text-slate-900 text-xs">
+                <span>
+                  {isHeadOfDept ? 'Head of Dept. Signature & Approval:' : 'Supervisor Signature & Approval:'}
+                </span>
+                <span dir="rtl">
+                  {isHeadOfDept ? 'اعتماد وتوقيع رئيس القسم:' : 'اعتماد وتوقيع مشرف القسم:'}
+                </span>
               </div>
-              <div>
-                <span className="text-slate-600 block text-[11px]">التاريخ / Date:</span>
-                <span className="font-bold text-slate-900 text-[13px]">{evaluation.supervisorSignatureDate || evaluation.evaluationDate || '—'}</span>
-              </div>
-              <div>
-                <span className="text-slate-600 block text-[11px]">التوقيع / Signature:</span>
-                <div className="border-b border-slate-600 pb-1 font-serif italic text-blue-900 font-bold text-sm">
-                  {evaluation.supervisorSigned 
-                    ? (isHeadOfDept 
-                        ? `✓ Approved (Head of Dept: ${evaluation.supervisorName})` 
-                        : `✓ Approved (Supervisor: ${evaluation.supervisorName})`) 
-                    : '______________________'}
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <span className="text-slate-600 block text-[11px]">الاسم / Name:</span>
+                  <span className="font-bold text-slate-900 text-[13px]">{evaluation.supervisorName || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-600 block text-[11px]">التاريخ / Date:</span>
+                  <span className="font-bold text-slate-900 text-[13px]">{evaluation.supervisorSignatureDate || evaluation.evaluationDate || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-600 block text-[11px]">التوقيع / Signature:</span>
+                  <div className="border-b border-slate-600 pb-1 font-serif italic text-blue-900 font-bold text-sm">
+                    {evaluation.supervisorSigned 
+                      ? (isHeadOfDept 
+                          ? `✓ Approved (Head of Dept: ${evaluation.supervisorName})` 
+                          : `✓ Approved (Supervisor: ${evaluation.supervisorName})`) 
+                      : '______________________'}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Employee Acknowledgement for Evaluation Results */}
           <div className="mb-4 border-2 border-slate-800 p-3 bg-white text-xs">
@@ -691,6 +718,8 @@ export const EvaluationPrintView: React.FC<EvaluationPrintViewProps> = ({ evalua
             <div className="text-right">Al Jedaani Hospital Management System</div>
           </div>
         </div>
+          </>
+          )}
 
         </div>
 

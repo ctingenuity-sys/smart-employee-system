@@ -5,7 +5,7 @@ import { db as certDb } from '../../firebaseData';
 // @ts-ignore
 import { collection, updateDoc, deleteDoc, setDoc, doc, Timestamp, query, where, getDocs, writeBatch, limit, orderBy, addDoc, serverTimestamp, arrayUnion, arrayRemove, onSnapshot } from 'firebase/firestore';
 // @ts-ignore
-import { createUserWithEmailAndPassword, getAuth, signOut } from 'firebase/auth';
+import { createUserWithEmailAndPassword, getAuth, signOut, sendPasswordResetEmail } from 'firebase/auth';
 // @ts-ignore
 import { initializeApp, deleteApp } from 'firebase/app';
 import { User, LocationCheckRequest, UserDocument } from '../../types';
@@ -402,7 +402,97 @@ const SupervisorEmployees: React.FC = () => {
     // Modal States
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [editForm, setEditForm] = useState<Partial<User>>({});
+    const [adminNewPassword, setAdminNewPassword] = useState('');
+    const [editPasswordBusy, setEditPasswordBusy] = useState(false);
+    const [editShowPassword, setEditShowPassword] = useState(false);
     const [isAddingUser, setIsAddingUser] = useState(false);
+
+    // Bulk Admin Password Center State
+    const [isBulkPasswordModalOpen, setIsBulkPasswordModalOpen] = useState(false);
+    const [bulkPasswordDeptFilter, setBulkPasswordDeptFilter] = useState<string>('all');
+    const [bulkPasswordSearch, setBulkPasswordSearch] = useState<string>('');
+    const [bulkSelectedUserIds, setBulkSelectedUserIds] = useState<string[]>([]);
+    const [bulkPasswordMode, setBulkPasswordMode] = useState<'reset_link' | 'direct_set'>('reset_link');
+    const [bulkUnifiedPassword, setBulkUnifiedPassword] = useState<string>('');
+    const [bulkShowPassword, setBulkShowPassword] = useState<boolean>(false);
+    const [bulkNotifyInApp, setBulkNotifyInApp] = useState<boolean>(true);
+    const [bulkProcessing, setBulkProcessing] = useState<boolean>(false);
+    const [bulkStatusReport, setBulkStatusReport] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
+
+    // Bulk Email Editor State
+    const [originalEditEmail, setOriginalEditEmail] = useState<string>('');
+    const [isBulkEmailModalOpen, setIsBulkEmailModalOpen] = useState<boolean>(false);
+    const [bulkEmailEdits, setBulkEmailEdits] = useState<Record<string, string>>({});
+    const [bulkEmailDeptFilter, setBulkEmailDeptFilter] = useState<string>('all');
+    const [bulkEmailSearch, setBulkEmailSearch] = useState<string>('');
+    const [bulkEmailShowOnlyChanged, setBulkEmailShowOnlyChanged] = useState<boolean>(false);
+    const [bulkEmailNotifyInApp, setBulkEmailNotifyInApp] = useState<boolean>(true);
+    const [bulkEmailProcessing, setBulkEmailProcessing] = useState<boolean>(false);
+    const [bulkEmailReport, setBulkEmailReport] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
+
+    const resolveNotificationDeptId = useCallback((targetUser?: Partial<User> | null) => {
+        if (targetUser?.departmentId) return targetUser.departmentId;
+        if (Array.isArray(targetUser?.departments) && targetUser.departments.length > 0) {
+            return targetUser.departments[0];
+        }
+        return effectiveDepartmentId || departments[0]?.id || 'legacy_radiology';
+    }, [effectiveDepartmentId, departments]);
+
+    const writePasswordNotification = useCallback(async (
+        targetUser: Partial<User>,
+        title: string,
+        message: string
+    ) => {
+        if (!targetUser.id) return;
+        const senderName = localStorage.getItem('username') || 'Admin';
+        await addDoc(collection(mainDb, 'notifications'), {
+            userId: targetUser.id,
+            departmentId: resolveNotificationDeptId(targetUser),
+            title,
+            message,
+            type: 'warning',
+            readBy: [],
+            link: '/profile',
+            createdBy: senderName,
+            createdAt: serverTimestamp(),
+        });
+    }, [resolveNotificationDeptId]);
+
+    const callAdminSetPasswordsApi = useCallback(async (updates: Array<{ uid: string; newPassword: string }>) => {
+        const current = auth.currentUser;
+        if (!current) {
+            throw new Error('يجب تسجيل الدخول بحساب الأدمن أولاً.');
+        }
+        const idToken = await current.getIdToken();
+        const resp = await fetch('/api/admin/set-passwords', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ updates }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        return { status: resp.status, ok: resp.ok && Boolean(data?.ok), data };
+    }, []);
+
+    const callAdminUpdateEmailsApi = useCallback(async (updates: Array<{ uid: string; newEmail: string }>) => {
+        const current = auth.currentUser;
+        if (!current) {
+            throw new Error('يجب تسجيل الدخول بحساب الأدمن أولاً.');
+        }
+        const idToken = await current.getIdToken();
+        const resp = await fetch('/api/admin/update-emails', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ updates }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        return { status: resp.status, ok: resp.ok && Boolean(data?.ok), data };
+    }, []);
     
     // Add User Form State
     const [newUserName, setNewUserName] = useState('');
@@ -639,14 +729,46 @@ const SupervisorEmployees: React.FC = () => {
         if (editForm.role === 'admin' && authRole?.toLowerCase() !== UserRole.ADMIN.toLowerCase()) {
             return setToast({ msg: 'Only Admins can set Admins', type: 'error' });
         }
+
+        const cleanNewEmail = (editForm.email || '').trim().toLowerCase();
+        const cleanOldEmail = (originalEditEmail || '').trim().toLowerCase();
+        const emailChanged = Boolean(cleanNewEmail) && cleanNewEmail !== cleanOldEmail;
+
+        if (emailChanged) {
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            if (!emailRegex.test(cleanNewEmail)) {
+                return setToast({ msg: 'صيغة البريد الإلكتروني غير صالحة.', type: 'error' });
+            }
+        }
         
         try {
             const isInd = editForm.isIndividualAccount || (editForm.role === 'cath_lab') || false;
+            let authEmailSynced = false;
+            let authSyncWarning = '';
+
+            if (emailChanged && authRole?.toLowerCase() === UserRole.ADMIN.toLowerCase()) {
+                try {
+                    const authRes = await callAdminUpdateEmailsApi([{ uid: editForm.id, newEmail: cleanNewEmail }]);
+                    const itemResult = authRes.data?.results?.[0];
+                    if (authRes.ok && itemResult?.ok) {
+                        authEmailSynced = true;
+                    } else if (authRes.data?.code === 'SERVICE_ACCOUNT_MISSING') {
+                        authSyncWarning = 'تم تحديث الإيميل في قاعدة البيانات (Firestore). لمزامنة الدخول نفسه بالبريد الجديد يلزم إضافة مفتاح الخدمة على الخادم.';
+                    } else if (itemResult?.error || authRes.data?.error) {
+                        return setToast({
+                            msg: 'تعذر تحديث الإيميل في نظام الدخول: ' + (itemResult?.error || authRes.data?.error),
+                            type: 'error',
+                        });
+                    }
+                } catch {
+                    authSyncWarning = 'تم تحديث الإيميل في قاعدة البيانات فقط.';
+                }
+            }
 
             // 1. Update Main DB (Profile)
             await updateDoc(doc(mainDb, 'users', editForm.id), {
                 name: editForm.name || '',
-                email: editForm.email || '', 
+                email: cleanNewEmail || '', 
                 role: editForm.role || 'user',
                 departmentId: editForm.departmentId || null,
                 supervisorId: editForm.supervisorId || null,
@@ -671,10 +793,15 @@ const SupervisorEmployees: React.FC = () => {
             }, { merge: true });
 
             // Update local state
-            console.log('Updating user:', editForm.id, 'with:', editForm);
-            setUsers(prev => prev.map(u => u.id === editForm.id ? { ...u, ...editForm, isIndividualAccount: isInd, excludeFromCount: isInd } : u));
+            setUsers(prev => prev.map(u => u.id === editForm.id ? { ...u, ...editForm, email: cleanNewEmail || u.email, isIndividualAccount: isInd, excludeFromCount: isInd } : u));
 
-            setToast({ msg: 'User Updated Successfully', type: 'success' });
+            if (authEmailSynced) {
+                setToast({ msg: 'تم تحديث بيانات الموظف ومزامنة البريد الإلكتروني في قاعدة البيانات ونظام الدخول بنجاح.', type: 'success' });
+            } else if (authSyncWarning) {
+                setToast({ msg: authSyncWarning, type: 'info' });
+            } else {
+                setToast({ msg: 'تم تحديث بيانات الموظف بنجاح', type: 'success' });
+            }
             setIsEditModalOpen(false);
         } catch (e: any) {
             console.error(e);
@@ -1149,7 +1276,8 @@ const SupervisorEmployees: React.FC = () => {
         const perms = user.permissions && user.permissions.length > 0 
             ? user.permissions 
             : ALL_PERMISSIONS.map(p => p.key);
-            
+
+        setOriginalEditEmail(user.email || '');
         setEditForm({ 
             ...user, 
             employeeNumber: user.employeeNumber || '',
@@ -1286,12 +1414,14 @@ const SupervisorEmployees: React.FC = () => {
     const getDocumentLink = (user: User, cat: string, label: string) => {
         const docItem = user.documents?.find(d => d.category === cat);
         if (docItem && docItem.url) {
+            const resolvedExpiry = docItem.expiryDate || (cat === 'nrrc' ? user.nrrcExpiry : cat === 'license' ? user.licenseExpiry : cat === 'registration' ? user.registrationExpiry : undefined);
+            const docWithExpiry = resolvedExpiry ? { ...docItem, expiryDate: resolvedExpiry } : docItem;
             return (
                 <a 
                     href={docItem.url} 
                     target="_blank" 
                     rel="noreferrer" 
-                    className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-[10px] ${getDocumentButtonStyle(docItem)}`}
+                    className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-[10px] ${getDocumentButtonStyle(docWithExpiry)}`}
                     title={`View ${label}`}
                 >
                     <i className={`fas ${docItem.type === 'link' ? 'fa-link' : 'fa-file-pdf'}`}></i> {label}
@@ -1450,6 +1580,40 @@ const SupervisorEmployees: React.FC = () => {
                             <i className="fas fa-project-diagram mr-2"></i> Visual View
                         </button>
                     </div>
+                    {authRole?.toLowerCase() === UserRole.ADMIN.toLowerCase() && (
+                        <>
+                            <button 
+                                onClick={() => {
+                                    const map: Record<string, string> = {};
+                                    users.forEach(u => {
+                                        map[u.id] = u.email || '';
+                                    });
+                                    setBulkEmailEdits(map);
+                                    setBulkEmailReport(null);
+                                    setBulkEmailSearch('');
+                                    setBulkEmailDeptFilter('all');
+                                    setBulkEmailShowOnlyChanged(false);
+                                    setIsBulkEmailModalOpen(true);
+                                }}
+                                className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-bold shadow-lg hover:bg-emerald-700 transition-all text-xs flex items-center gap-2 cursor-pointer"
+                            >
+                                <i className="fas fa-envelope-open"></i>
+                                <span>{dir === 'rtl' ? 'تعديل الإيميلات للجميع' : 'Bulk Emails'}</span>
+                            </button>
+                            <button 
+                                onClick={() => {
+                                    const initialIds = users.filter(u => u.id !== currentAdminId && Boolean(u.email)).map(u => u.id);
+                                    setBulkSelectedUserIds(initialIds);
+                                    setBulkStatusReport(null);
+                                    setIsBulkPasswordModalOpen(true);
+                                }}
+                                className="bg-amber-600 text-white px-4 py-2 rounded-xl font-bold shadow-lg hover:bg-amber-700 transition-all text-xs flex items-center gap-2 cursor-pointer"
+                            >
+                                <i className="fas fa-key"></i>
+                                <span>{dir === 'rtl' ? 'كلمات المرور للجميع' : 'Bulk Passwords'}</span>
+                            </button>
+                        </>
+                    )}
                     <button 
                         onClick={handleResetAllDevices}
                         className="bg-red-600 text-white px-4 py-2 rounded-xl font-bold shadow-lg hover:bg-red-700 transition-all text-xs flex items-center gap-2"
@@ -1956,6 +2120,111 @@ const SupervisorEmployees: React.FC = () => {
             <Modal isOpen={isEditModalOpen} onClose={() => setIsEditModalOpen(false)} title="تعديل بيانات الموظف">
                 <div className="space-y-4 max-h-[80vh] overflow-y-auto p-1">
                     
+                    {/* Admin Password Management Section */}
+                    {authRole?.toLowerCase() === UserRole.ADMIN.toLowerCase() && (
+                        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-3">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <label className="text-xs font-black text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                                    <i className="fas fa-key"></i>
+                                    <span>إدارة كلمة مرور الموظف وإرسال إشعار</span>
+                                </label>
+                                <button
+                                    type="button"
+                                    disabled={editPasswordBusy || !editForm.email}
+                                    onClick={async () => {
+                                        if (!editForm.email) {
+                                            setToast({ msg: 'لا يوجد بريد إلكتروني مسجل لهذا الموظف.', type: 'error' });
+                                            return;
+                                        }
+                                        setEditPasswordBusy(true);
+                                        try {
+                                            await sendPasswordResetEmail(auth, editForm.email);
+                                            await writePasswordNotification(
+                                                editForm,
+                                                'رابط إعادة تعيين كلمة المرور',
+                                                `أرسل المسؤول الإداري رابط إعادة تعيين كلمة المرور إلى بريدك (${editForm.email}). يرجى فتح الرابط لاختيار كلمة مرور جديدة، مع التنويه أن كلمة مرورك القديمة تظل فعالة حتى إتمام التغيير.`
+                                            );
+                                            setToast({ msg: `تم إرسال رابط التعيين الرسمي وإشعار للموظف ${editForm.name}.`, type: 'success' });
+                                        } catch (err: any) {
+                                            setToast({ msg: 'تعذر إرسال الرابط: ' + (err?.message || 'خطأ غير معروف'), type: 'error' });
+                                        } finally {
+                                            setEditPasswordBusy(false);
+                                        }
+                                    }}
+                                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-[11px] font-bold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
+                                >
+                                    <i className="fas fa-envelope-open-text"></i>
+                                    <span>إرسال رابط تعيين + إشعار</span>
+                                </button>
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                                يمكنك إرسال رابط إعادة تعيين رسمي مباشرة لبريد الموظف مع إشعار فوري، أو تعيين كلمة مرور جديدة مباشرة (يتطلب تفعيل مفتاح الخدمة على الخادم).
+                            </p>
+                            <div className="flex gap-2">
+                                <div className="relative flex-1">
+                                    <input 
+                                        type={editShowPassword ? 'text' : 'password'}
+                                        placeholder="تعيين كلمة مرور جديدة مباشرة (6 أحرف على الأقل)"
+                                        value={adminNewPassword}
+                                        onChange={e => setAdminNewPassword(e.target.value)}
+                                        className={`w-full ${isDark ? 'bg-slate-700 border-slate-600 text-white' : 'bg-white border-amber-300 text-slate-800'} border rounded-xl p-2.5 pl-9 text-xs font-bold outline-none`}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditShowPassword(v => !v)}
+                                        className="absolute left-2.5 top-2.5 text-slate-400 hover:text-slate-600 text-xs"
+                                        tabIndex={-1}
+                                    >
+                                        <i className={`fas ${editShowPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                                    </button>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={editPasswordBusy || !adminNewPassword || adminNewPassword.length < 6}
+                                    onClick={async () => {
+                                        if (!editForm.id) return;
+                                        if (!adminNewPassword || adminNewPassword.length < 6) {
+                                            setToast({ msg: 'يجب أن تكون كلمة المرور 6 أحرف على الأقل.', type: 'error' });
+                                            return;
+                                        }
+                                        setEditPasswordBusy(true);
+                                        try {
+                                            const res = await callAdminSetPasswordsApi([{ uid: editForm.id, newPassword: adminNewPassword }]);
+                                            const itemResult = res.data?.results?.[0];
+                                            if (res.ok && itemResult?.ok) {
+                                                await writePasswordNotification(
+                                                    editForm,
+                                                    'تم تحديث كلمة المرور بواسطة الإدارة',
+                                                    `قام المسؤول الإداري بتحديث كلمة المرور الخاصة بحسابك. يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة المستلمة من الإدارة، ويفضل تحديثها من ملفك الشخصي.`
+                                                );
+                                                setToast({ msg: `تم تغيير كلمة المرور فعلياً وإرسال إشعار للموظف ${editForm.name}.`, type: 'success' });
+                                                setAdminNewPassword('');
+                                            } else if (res.data?.code === 'SERVICE_ACCOUNT_MISSING') {
+                                                setToast({
+                                                    msg: 'التغيير المباشر غير مفعل على الخادم (مفتاح الخدمة غير مضاف). استخدم زر "إرسال رابط تعيين + إشعار" ليصل للموظف رابط رسمي يغيّر به كلمة المرور فوراً.',
+                                                    type: 'info',
+                                                });
+                                            } else {
+                                                setToast({
+                                                    msg: 'تعذر تحديث كلمة المرور: ' + (itemResult?.error || res.data?.error || 'خطأ في الخادم'),
+                                                    type: 'error',
+                                                });
+                                            }
+                                        } catch (err: any) {
+                                            setToast({ msg: 'حدث خطأ: ' + err.message, type: 'error' });
+                                        } finally {
+                                            setEditPasswordBusy(false);
+                                        }
+                                    }}
+                                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow transition-all shrink-0 flex items-center gap-1.5 cursor-pointer"
+                                >
+                                    {editPasswordBusy ? <i className="fas fa-spinner fa-spin"></i> : <i className="fas fa-shield-alt"></i>}
+                                    <span>تعيين مباشر وإشعار</span>
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Basic Info Section */}
                     <div className={`${isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-slate-50 border-slate-200'} p-4 rounded-xl border space-y-4`}>
                         <div className="grid grid-cols-2 gap-4">
@@ -2051,7 +2320,9 @@ const SupervisorEmployees: React.FC = () => {
                                     value={editForm.email || ''} 
                                     onChange={e => setEditForm({...editForm, email: e.target.value})} 
                                 />
-                                <p className="text-[9px] text-amber-500 mt-1">* تحديث البريد هنا لتصحيح السجلات فقط.</p>
+                                <p className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-1 font-semibold">
+                                    * يتم حفظ البريد الجديد في قاعدة البيانات ومزامنته مع حساب الدخول عند الحفظ.
+                                </p>
                             </div>
                             <div>
                                 <label className={`text-xs font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block mb-1`}>رقم الهاتف</label>
@@ -2147,14 +2418,48 @@ const SupervisorEmployees: React.FC = () => {
                                     <i className="fas fa-camera"></i>
                                 </button>
                             </div>
+
+                            {editForm.jobCategory === 'rso' && (
+                                <div className="flex items-center gap-1">
+                                    <label className="cursor-pointer bg-white text-purple-700 px-3 py-1 rounded-lg text-[10px] font-bold border border-purple-200 hover:bg-purple-50 transition-colors flex items-center gap-1">
+                                        <i className="fas fa-radiation"></i> + NRRC Certificate
+                                        <input type="file" accept="application/pdf" className="hidden" onChange={(e) => handleFileUpload(e, 'nrrc')} disabled={isUploading} />
+                                    </label>
+                                    <button 
+                                        type="button"
+                                        onClick={() => { setScannerCategory('nrrc'); setShowScanner(true); }}
+                                        className="cursor-pointer bg-white text-purple-700 px-2 py-1 rounded-lg text-[10px] font-bold border border-purple-200 hover:bg-purple-50 transition-colors flex items-center"
+                                        title="Scan NRRC Certificate"
+                                    >
+                                        <i className="fas fa-camera"></i>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setLinkData({
+                                                name: 'NRRC Certificate',
+                                                url: '',
+                                                category: 'nrrc',
+                                                expiryDate: editForm.nrrcExpiry || tempExpiryDate || ''
+                                            });
+                                            setIsLinkModalOpen(true);
+                                            setIsEditModalOpen(false);
+                                        }}
+                                        className="cursor-pointer bg-purple-600 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold hover:bg-purple-700 transition-colors flex items-center gap-1"
+                                        title="Add NRRC Link / QR"
+                                    >
+                                        <i className="fas fa-link"></i> NRRC Link
+                                    </button>
+                                </div>
+                            )}
                         </div>
                         
                         <div className="space-y-2">
                             {editForm.documents?.map((doc, idx) => (
                                 <div key={idx} className="flex justify-between items-center bg-white p-2 rounded-lg border border-blue-200 text-xs">
                                     <div className="flex items-center gap-2 overflow-hidden">
-                                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${doc.category === 'registration' ? 'bg-blue-100 text-blue-700' : doc.category === 'license' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-                                            {doc.category || 'General'}
+                                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${doc.category === 'registration' ? 'bg-blue-100 text-blue-700' : doc.category === 'license' ? 'bg-emerald-100 text-emerald-700' : doc.category === 'nrrc' ? 'bg-purple-100 text-purple-700' : 'bg-slate-100 text-slate-600'}`}>
+                                            {doc.category === 'nrrc' ? 'NRRC' : (doc.category || 'General')}
                                         </span>
                                         {/* Handle Link vs File */}
                                         <a href={doc.url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline flex items-center gap-1 font-bold truncate max-w-[150px]">
@@ -2250,6 +2555,7 @@ const SupervisorEmployees: React.FC = () => {
                         >
                             <option value="registration">Registration</option>
                             <option value="license">License</option>
+                            <option value="nrrc">NRRC Certificate (RSO)</option>
                             <option value="general">General / Other</option>
                         </select>
                     </div>
@@ -2648,6 +2954,625 @@ const SupervisorEmployees: React.FC = () => {
                     </button>
                 </div>
             </Modal>
+
+            {/* Admin Bulk Password Management Modal */}
+            {authRole?.toLowerCase() === UserRole.ADMIN.toLowerCase() && (
+                <Modal
+                    isOpen={isBulkPasswordModalOpen}
+                    onClose={() => !bulkProcessing && setIsBulkPasswordModalOpen(false)}
+                    title="إدارة وتغيير كلمات المرور لجميع الموظفين"
+                >
+                    {(() => {
+                        const eligibleUsers = users.filter((u) => {
+                            if (u.id === currentAdminId) return false;
+                            if (bulkPasswordDeptFilter !== 'all' && !isUserInDepartment(u, bulkPasswordDeptFilter)) return false;
+                            if (bulkPasswordSearch.trim()) {
+                                const q = bulkPasswordSearch.trim().toLowerCase();
+                                return (
+                                    (u.name || '').toLowerCase().includes(q) ||
+                                    (u.email || '').toLowerCase().includes(q) ||
+                                    (u.employeeNumber || '').toLowerCase().includes(q)
+                                );
+                            }
+                            return true;
+                        });
+
+                        const selectedEligibleCount = eligibleUsers.filter(u => bulkSelectedUserIds.includes(u.id)).length;
+                        const allEligibleSelected = eligibleUsers.length > 0 && selectedEligibleCount === eligibleUsers.length;
+
+                        const toggleSelectAllEligible = () => {
+                            const eligibleIds = eligibleUsers.map(u => u.id);
+                            if (allEligibleSelected) {
+                                setBulkSelectedUserIds(prev => prev.filter(id => !eligibleIds.includes(id)));
+                            } else {
+                                setBulkSelectedUserIds(prev => Array.from(new Set([...prev, ...eligibleIds])));
+                            }
+                        };
+
+                        const handleExecuteBulkPasswordAction = async () => {
+                            const targets = users.filter(u => bulkSelectedUserIds.includes(u.id));
+                            if (targets.length === 0) {
+                                setBulkStatusReport({ type: 'warning', text: 'يرجى تحديد موظف واحد على الأقل.' });
+                                return;
+                            }
+                            if (bulkPasswordMode === 'direct_set' && (!bulkUnifiedPassword || bulkUnifiedPassword.length < 6)) {
+                                setBulkStatusReport({ type: 'warning', text: 'يجب إدخال كلمة مرور موحدة لا تقل عن 6 أحرف للتعيين المباشر.' });
+                                return;
+                            }
+
+                            setBulkProcessing(true);
+                            setBulkStatusReport(null);
+
+                            try {
+                                if (bulkPasswordMode === 'reset_link') {
+                                    let sentCount = 0;
+                                    let noEmailCount = 0;
+                                    let failedCount = 0;
+
+                                    for (const target of targets) {
+                                        if (!target.email || !target.email.includes('@')) {
+                                            noEmailCount++;
+                                            continue;
+                                        }
+                                        try {
+                                            await sendPasswordResetEmail(auth, target.email);
+                                            if (bulkNotifyInApp) {
+                                                await writePasswordNotification(
+                                                    target,
+                                                    'طلب إعادة تعيين كلمة المرور من الإدارة',
+                                                    `أرسلت الإدارة رابط إعادة تعيين كلمة المرور إلى بريدك (${target.email}). يرجى فتح الرابط وتعيين كلمة مرور جديدة خاصة بك.`
+                                                );
+                                            }
+                                            sentCount++;
+                                        } catch {
+                                            failedCount++;
+                                        }
+                                    }
+
+                                    setBulkStatusReport({
+                                        type: sentCount > 0 && failedCount === 0 ? 'success' : 'warning',
+                                        text: `تم إرسال رابط التعيين${bulkNotifyInApp ? ' والإشعار' : ''} لعدد ${sentCount} موظف.${noEmailCount ? ` (${noEmailCount} بدون بريد صالح)` : ''}${failedCount ? ` (${failedCount} تعذر الإرسال)` : ''}`,
+                                    });
+                                } else {
+                                    const res = await callAdminSetPasswordsApi(
+                                        targets.map(u => ({ uid: u.id, newPassword: bulkUnifiedPassword }))
+                                    );
+                                    if (!res.ok) {
+                                        if (res.data?.code === 'SERVICE_ACCOUNT_MISSING') {
+                                            setBulkStatusReport({
+                                                type: 'warning',
+                                                text: 'التغيير المباشر على الخادم غير مفعل حالياً لعدم توفر بيانات حساب الخدمة. يمكنك التبديل إلى خيار "إرسال رابط إعادة تعيين رسمي + إشعار" أعلاه لتنفيذ التغيير لجميع الموظفين فوراً وبأمان.',
+                                            });
+                                        } else {
+                                            setBulkStatusReport({
+                                                type: 'error',
+                                                text: res.data?.error || 'تعذر تنفيذ التحديث المباشر على الخادم.',
+                                            });
+                                        }
+                                        return;
+                                    }
+
+                                    const results: Array<{ uid: string; ok: boolean }> = res.data?.results || [];
+                                    let updatedCount = 0;
+                                    let failedCount = 0;
+                                    for (const item of results) {
+                                        if (item.ok) {
+                                            updatedCount++;
+                                            if (bulkNotifyInApp) {
+                                                const u = targets.find(tUser => tUser.id === item.uid);
+                                                if (u) {
+                                                    await writePasswordNotification(
+                                                        u,
+                                                        'تم تحديث كلمة المرور بواسطة الإدارة',
+                                                        `قام المسؤول الإداري بتحديث كلمة المرور الخاصة بحسابك. يمكنك تسجيل الدخول الآن بكلمة المرور الجديدة المبلغة من الإدارة وتغييرها من ملفك الشخصي.`
+                                                    );
+                                                }
+                                            }
+                                        } else {
+                                            failedCount++;
+                                        }
+                                    }
+
+                                    setBulkStatusReport({
+                                        type: updatedCount > 0 && failedCount === 0 ? 'success' : 'warning',
+                                        text: `تم تحديث كلمة المرور مباشرة لعدد ${updatedCount} موظف${bulkNotifyInApp ? ' مع إرسال الإشعارات' : ''}.${failedCount ? ` (${failedCount} فشل)` : ''}`,
+                                    });
+                                    if (updatedCount > 0) setBulkUnifiedPassword('');
+                                }
+                            } catch (err: any) {
+                                setBulkStatusReport({ type: 'error', text: err?.message || 'حدث خطأ أثناء التنفيذ.' });
+                            } finally {
+                                setBulkProcessing(false);
+                            }
+                        };
+
+                        return (
+                            <div className="space-y-4 max-h-[82vh] overflow-y-auto p-1" dir="rtl">
+                                {/* Mode Switcher */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setBulkPasswordMode('reset_link')}
+                                        className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                                            bulkPasswordMode === 'reset_link'
+                                                ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 ring-2 ring-blue-500/20'
+                                                : (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')
+                                        }`}
+                                    >
+                                        <div className="font-black text-xs text-blue-700 dark:text-blue-300 flex items-center gap-2">
+                                            <i className="fas fa-envelope-open-text"></i>
+                                            <span>رابط إعادة تعيين رسمي + إشعار (موصى به)</span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                            يرسل رابطاً آمناً لبريد كل موظف لتعيين كلمته مع إشعار فوري داخل التطبيق.
+                                        </p>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setBulkPasswordMode('direct_set')}
+                                        className={`p-3 rounded-xl border text-right transition-all cursor-pointer ${
+                                            bulkPasswordMode === 'direct_set'
+                                                ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-500 ring-2 ring-amber-500/20'
+                                                : (isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200')
+                                        }`}
+                                    >
+                                        <div className="font-black text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
+                                            <i className="fas fa-user-lock"></i>
+                                            <span>تعيين كلمة مرور موحدة مباشرة + إشعار</span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                            يفرض كلمة مرور جديدة موحدة عبر الخادم للمحددين ويرسل لهم إشعاراً فورياً.
+                                        </p>
+                                    </button>
+                                </div>
+
+                                {/* Direct Password Input when direct_set */}
+                                {bulkPasswordMode === 'direct_set' && (
+                                    <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2">
+                                        <label className="text-xs font-bold text-amber-900 dark:text-amber-300 block">
+                                            كلمة المرور الموحدة الجديدة (6 أحرف على الأقل)
+                                        </label>
+                                        <div className="relative">
+                                            <input
+                                                type={bulkShowPassword ? 'text' : 'password'}
+                                                value={bulkUnifiedPassword}
+                                                onChange={(e) => setBulkUnifiedPassword(e.target.value)}
+                                                placeholder="أدخل كلمة المرور الجديدة للمحددين..."
+                                                className={`w-full ${isDark ? 'bg-slate-800 border-slate-600 text-white' : 'bg-white border-amber-300 text-slate-800'} border rounded-xl p-2.5 pl-9 text-xs font-bold outline-none`}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => setBulkShowPassword(v => !v)}
+                                                className="absolute left-3 top-2.5 text-slate-400 hover:text-slate-600 text-xs"
+                                            >
+                                                <i className={`fas ${bulkShowPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Notify Toggle */}
+                                <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${isDark ? 'bg-slate-800/70 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                                    <div className="flex items-center gap-2 text-xs font-bold">
+                                        <i className="fas fa-bell text-amber-500"></i>
+                                        <span>إرسال إشعار داخل التطبيق لكل موظف مشمول بالتغيير</span>
+                                    </div>
+                                    <input
+                                        type="checkbox"
+                                        checked={bulkNotifyInApp}
+                                        onChange={(e) => setBulkNotifyInApp(e.target.checked)}
+                                        className="w-4 h-4 accent-blue-600 rounded"
+                                    />
+                                </label>
+
+                                {/* Filter + Select All Bar */}
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                        type="text"
+                                        value={bulkPasswordSearch}
+                                        onChange={(e) => setBulkPasswordSearch(e.target.value)}
+                                        placeholder="بحث بالاسم أو البريد أو الرقم الوظيفي..."
+                                        className={`flex-1 min-w-[180px] ${isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'} border rounded-xl px-3 py-2 text-xs font-bold outline-none`}
+                                    />
+                                    <select
+                                        value={bulkPasswordDeptFilter}
+                                        onChange={(e) => setBulkPasswordDeptFilter(e.target.value)}
+                                        className={`${isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'} border rounded-xl px-3 py-2 text-xs font-bold outline-none`}
+                                    >
+                                        <option value="all">جميع الأقسام</option>
+                                        {departments.map(d => (
+                                            <option key={d.id} value={d.id}>{d.name}</option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        onClick={toggleSelectAllEligible}
+                                        className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold cursor-pointer"
+                                    >
+                                        {allEligibleSelected ? 'إلغاء تحديد الكل' : `تحديد الكل (${eligibleUsers.length})`}
+                                    </button>
+                                </div>
+
+                                {/* Employee Checklist */}
+                                <div className={`border rounded-xl max-h-60 overflow-y-auto divide-y ${isDark ? 'border-slate-700 divide-slate-800 bg-slate-900/50' : 'border-slate-200 divide-slate-100 bg-white'}`}>
+                                    {eligibleUsers.length === 0 ? (
+                                        <div className="p-6 text-center text-xs text-slate-400 font-bold">
+                                            لا يوجد موظفون مطابقون للبحث.
+                                        </div>
+                                    ) : (
+                                        eligibleUsers.map(emp => {
+                                            const checked = bulkSelectedUserIds.includes(emp.id);
+                                            const deptName = departments.find(d => d.id === emp.departmentId)?.name || '—';
+                                            return (
+                                                <label
+                                                    key={emp.id}
+                                                    className={`flex items-center justify-between p-2.5 px-3 cursor-pointer transition-colors ${checked ? (isDark ? 'bg-blue-950/30' : 'bg-blue-50/70') : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}
+                                                >
+                                                    <div className="flex items-center gap-3 min-w-0">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => {
+                                                                setBulkSelectedUserIds(prev =>
+                                                                    prev.includes(emp.id)
+                                                                        ? prev.filter(id => id !== emp.id)
+                                                                        : [...prev, emp.id]
+                                                                );
+                                                            }}
+                                                            className="w-4 h-4 accent-blue-600 rounded shrink-0"
+                                                        />
+                                                        <div className="min-w-0">
+                                                            <div className="text-xs font-black truncate">{emp.name}</div>
+                                                            <div className="text-[10px] text-slate-500 truncate">
+                                                                {emp.email || 'بدون بريد'} • {deptName}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                                                        {emp.role}
+                                                    </span>
+                                                </label>
+                                            );
+                                        })
+                                    )}
+                                </div>
+
+                                {bulkStatusReport && (
+                                    <div
+                                        className={`p-3 rounded-xl text-xs font-bold leading-relaxed border ${
+                                            bulkStatusReport.type === 'success'
+                                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                                                : bulkStatusReport.type === 'warning'
+                                                ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300'
+                                                : 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300'
+                                        }`}
+                                    >
+                                        {bulkStatusReport.text}
+                                    </div>
+                                )}
+
+                                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+                                    <span className="text-xs font-bold text-slate-500">
+                                        المحدد حالياً: <strong className="text-blue-600">{bulkSelectedUserIds.length}</strong> موظف
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={bulkProcessing}
+                                            onClick={() => setIsBulkPasswordModalOpen(false)}
+                                            className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                        >
+                                            إغلاق
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={bulkProcessing || bulkSelectedUserIds.length === 0}
+                                            onClick={handleExecuteBulkPasswordAction}
+                                            className="px-5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 disabled:opacity-50 text-white shadow-md flex items-center gap-2 cursor-pointer"
+                                        >
+                                            {bulkProcessing ? <i className="fas fa-spinner fa-spin"></i> : <i className="fas fa-paper-plane"></i>}
+                                            <span>
+                                                {bulkPasswordMode === 'reset_link'
+                                                    ? `إرسال رابط تعيين + إشعار (${bulkSelectedUserIds.length})`
+                                                    : `تعيين كلمة المرور وإشعار (${bulkSelectedUserIds.length})`}
+                                            </span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+                </Modal>
+            )}
+
+            {/* Admin Bulk Email Management Modal */}
+            {authRole?.toLowerCase() === UserRole.ADMIN.toLowerCase() && (
+                <Modal
+                    isOpen={isBulkEmailModalOpen}
+                    onClose={() => !bulkEmailProcessing && setIsBulkEmailModalOpen(false)}
+                    title="تعديل وتحديث البريد الإلكتروني للموظفين (قاعدة البيانات + الدخول)"
+                >
+                    {(() => {
+                        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+                        const changedEntries = users
+                            .map(u => {
+                                const draft = (bulkEmailEdits[u.id] ?? u.email ?? '').trim().toLowerCase();
+                                const orig = (u.email || '').trim().toLowerCase();
+                                return { user: u, newEmail: draft, oldEmail: orig, isChanged: draft !== orig };
+                            })
+                            .filter(entry => entry.isChanged);
+
+                        const visibleUsers = users.filter(u => {
+                            if (bulkEmailDeptFilter !== 'all' && !isUserInDepartment(u, bulkEmailDeptFilter)) return false;
+                            if (bulkEmailShowOnlyChanged) {
+                                const draft = (bulkEmailEdits[u.id] ?? u.email ?? '').trim().toLowerCase();
+                                const orig = (u.email || '').trim().toLowerCase();
+                                if (draft === orig) return false;
+                            }
+                            if (bulkEmailSearch.trim()) {
+                                const q = bulkEmailSearch.trim().toLowerCase();
+                                return (
+                                    (u.name || '').toLowerCase().includes(q) ||
+                                    (u.email || '').toLowerCase().includes(q) ||
+                                    (bulkEmailEdits[u.id] || '').toLowerCase().includes(q) ||
+                                    (u.employeeNumber || '').toLowerCase().includes(q)
+                                );
+                            }
+                            return true;
+                        });
+
+                        const handleSaveBulkEmails = async (allowFirestoreOnlyFallback = false) => {
+                            if (changedEntries.length === 0) {
+                                setBulkEmailReport({ type: 'warning', text: 'لم تقم بتعديل أي بريد إلكتروني بعد.' });
+                                return;
+                            }
+                            const invalid = changedEntries.find(item => !emailRegex.test(item.newEmail));
+                            if (invalid) {
+                                setBulkEmailReport({
+                                    type: 'error',
+                                    text: `البريد الإلكتروني غير صالح للموظف (${invalid.user.name}): ${invalid.newEmail || 'فارغ'}`,
+                                });
+                                return;
+                            }
+
+                            setBulkEmailProcessing(true);
+                            setBulkEmailReport(null);
+
+                            try {
+                                let authUpdatedIds = new Set<string>();
+                                let authErrorMap: Record<string, string> = {};
+                                let firestoreOnlyMode = allowFirestoreOnlyFallback;
+
+                                if (!allowFirestoreOnlyFallback) {
+                                    const res = await callAdminUpdateEmailsApi(
+                                        changedEntries.map(item => ({ uid: item.user.id, newEmail: item.newEmail }))
+                                    );
+                                    if (!res.ok) {
+                                        if (res.data?.code === 'SERVICE_ACCOUNT_MISSING') {
+                                            setBulkEmailReport({
+                                                type: 'warning',
+                                                text: 'مفتاح الخدمة على الخادم غير مضاف لتحديث إيميلات تسجيل الدخول (Firebase Auth) مباشرة. يمكنك الضغط على "حفظ في قاعدة البيانات فقط" لتحديث جدول الموظفين فوراً، أو إضافة مفتاح الخدمة لتحديث الدخول أيضاً.',
+                                            });
+                                            return;
+                                        }
+                                        setBulkEmailReport({
+                                            type: 'error',
+                                            text: res.data?.error || 'تعذر تحديث الإيميلات عبر الخادم.',
+                                        });
+                                        return;
+                                    }
+
+                                    const results: Array<{ uid: string; ok: boolean; error?: string }> = res.data?.results || [];
+                                    for (const r of results) {
+                                        if (r.ok) authUpdatedIds.add(r.uid);
+                                        else if (r.error) authErrorMap[r.uid] = r.error;
+                                    }
+                                } else {
+                                    changedEntries.forEach(e => authUpdatedIds.add(e.user.id));
+                                }
+
+                                let savedDbCount = 0;
+                                const failedAuthNames: string[] = [];
+
+                                for (const item of changedEntries) {
+                                    if (!authUpdatedIds.has(item.user.id)) {
+                                        failedAuthNames.push(`${item.user.name} (${authErrorMap[item.user.id] || 'خطأ'})`);
+                                        continue;
+                                    }
+                                    await updateDoc(doc(mainDb, 'users', item.user.id), {
+                                        email: item.newEmail,
+                                    });
+                                    savedDbCount++;
+
+                                    if (bulkEmailNotifyInApp) {
+                                        await writePasswordNotification(
+                                            item.user,
+                                            'تم تحديث بريدك الإلكتروني',
+                                            firestoreOnlyMode
+                                                ? `قامت الإدارة بتحديث البريد الإلكتروني المسجل في ملفك إلى (${item.newEmail}).`
+                                                : `قامت الإدارة بتحديث بريدك الإلكتروني في النظام إلى (${item.newEmail}). يرجى استخدام هذا البريد عند تسجيل الدخول مستقبلاً.`
+                                        );
+                                    }
+                                }
+
+                                setUsers(prev =>
+                                    prev.map(u => {
+                                        if (!authUpdatedIds.has(u.id)) return u;
+                                        const match = changedEntries.find(c => c.user.id === u.id);
+                                        return match ? { ...u, email: match.newEmail } : u;
+                                    })
+                                );
+
+                                setBulkEmailReport({
+                                    type: failedAuthNames.length === 0 ? 'success' : 'warning',
+                                    text: firestoreOnlyMode
+                                        ? `تم تحديث البريد في قاعدة البيانات (Firestore) لعدد ${savedDbCount} موظف${bulkEmailNotifyInApp ? ' وإرسال إشعار لهم' : ''}.`
+                                        : `تم تحديث البريد الإلكتروني في قاعدة البيانات ونظام الدخول لعدد ${savedDbCount} موظف بنجاح.${failedAuthNames.length ? ` تعذر تحديث: ${failedAuthNames.join('، ')}` : ''}`,
+                                });
+                            } catch (err: any) {
+                                setBulkEmailReport({
+                                    type: 'error',
+                                    text: err?.message || 'حدث خطأ أثناء حفظ الإيميلات.',
+                                });
+                            } finally {
+                                setBulkEmailProcessing(false);
+                            }
+                        };
+
+                        return (
+                            <div className="space-y-4 max-h-[82vh] overflow-y-auto p-1" dir="rtl">
+                                <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                                    <i className="fas fa-info-circle ml-1.5 text-emerald-600"></i>
+                                    عدّل البريد الإلكتروني مباشرة أمام كل موظف لاستبدال الإيميلات الوهمية بإيميلاتهم الحقيقية. سيتم التحديث في قاعدة البيانات ومزامنته مع حساب الدخول.
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                        type="text"
+                                        value={bulkEmailSearch}
+                                        onChange={(e) => setBulkEmailSearch(e.target.value)}
+                                        placeholder="بحث بالاسم أو الإيميل الحالي أو الرقم الوظيفي..."
+                                        className={`flex-1 min-w-[200px] ${isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'} border rounded-xl px-3 py-2 text-xs font-bold outline-none`}
+                                    />
+                                    <select
+                                        value={bulkEmailDeptFilter}
+                                        onChange={(e) => setBulkEmailDeptFilter(e.target.value)}
+                                        className={`${isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'} border rounded-xl px-3 py-2 text-xs font-bold outline-none`}
+                                    >
+                                        <option value="all">جميع الأقسام</option>
+                                        {departments.map(d => (
+                                            <option key={d.id} value={d.id}>{d.name}</option>
+                                        ))}
+                                    </select>
+                                    <label className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${isDark ? 'bg-slate-800 border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                                        <input
+                                            type="checkbox"
+                                            checked={bulkEmailShowOnlyChanged}
+                                            onChange={(e) => setBulkEmailShowOnlyChanged(e.target.checked)}
+                                            className="accent-emerald-600"
+                                        />
+                                        <span>المعدّلة فقط ({changedEntries.length})</span>
+                                    </label>
+                                </div>
+
+                                <label className={`flex items-center justify-between p-2.5 px-3 rounded-xl border cursor-pointer ${isDark ? 'bg-slate-800/70 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                                    <div className="flex items-center gap-2 text-xs font-bold">
+                                        <i className="fas fa-bell text-emerald-500"></i>
+                                        <span>إرسال إشعار داخل التطبيق للموظفين بعد تعديل بريدهم الإلكتروني</span>
+                                    </div>
+                                    <input
+                                        type="checkbox"
+                                        checked={bulkEmailNotifyInApp}
+                                        onChange={(e) => setBulkEmailNotifyInApp(e.target.checked)}
+                                        className="w-4 h-4 accent-emerald-600 rounded"
+                                    />
+                                </label>
+
+                                <div className={`border rounded-xl max-h-72 overflow-y-auto divide-y ${isDark ? 'border-slate-700 divide-slate-800 bg-slate-900/50' : 'border-slate-200 divide-slate-100 bg-white'}`}>
+                                    {visibleUsers.length === 0 ? (
+                                        <div className="p-6 text-center text-xs text-slate-400 font-bold">
+                                            لا توجد نتائج مطابقة.
+                                        </div>
+                                    ) : (
+                                        visibleUsers.map(emp => {
+                                            const draftVal = bulkEmailEdits[emp.id] ?? emp.email ?? '';
+                                            const isChanged = draftVal.trim().toLowerCase() !== (emp.email || '').trim().toLowerCase();
+                                            const deptName = departments.find(d => d.id === emp.departmentId)?.name || '—';
+                                            return (
+                                                <div
+                                                    key={emp.id}
+                                                    className={`p-2.5 px-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center ${isChanged ? (isDark ? 'bg-emerald-950/25' : 'bg-emerald-50/70') : ''}`}
+                                                >
+                                                    <div className="sm:col-span-5 min-w-0">
+                                                        <div className="text-xs font-black truncate flex items-center gap-1.5">
+                                                            <span>{emp.name}</span>
+                                                            {isChanged && (
+                                                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">معدّل</span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-500 truncate">
+                                                            الحالي: <span dir="ltr">{emp.email || '—'}</span> • {deptName}
+                                                        </div>
+                                                    </div>
+                                                    <div className="sm:col-span-7">
+                                                        <input
+                                                            type="email"
+                                                            dir="ltr"
+                                                            value={draftVal}
+                                                            onChange={(e) =>
+                                                                setBulkEmailEdits(prev => ({
+                                                                    ...prev,
+                                                                    [emp.id]: e.target.value,
+                                                                }))
+                                                            }
+                                                            placeholder="name@hospital.com"
+                                                            className={`w-full border rounded-lg px-2.5 py-1.5 text-xs font-bold outline-none ${
+                                                                isChanged
+                                                                    ? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-white dark:bg-slate-800 text-emerald-900 dark:text-emerald-200'
+                                                                    : (isDark ? 'bg-slate-800 border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-700')
+                                                            }`}
+                                                        />
+                                                    </div>
+                                                </div>
+                                            );
+                                        })
+                                    )}
+                                </div>
+
+                                {bulkEmailReport && (
+                                    <div
+                                        className={`p-3 rounded-xl text-xs font-bold leading-relaxed border ${
+                                            bulkEmailReport.type === 'success'
+                                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                                                : bulkEmailReport.type === 'warning'
+                                                ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300'
+                                                : 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300'
+                                        }`}
+                                    >
+                                        <div>{bulkEmailReport.text}</div>
+                                        {bulkEmailReport.type === 'warning' && changedEntries.length > 0 && (
+                                            <button
+                                                type="button"
+                                                disabled={bulkEmailProcessing}
+                                                onClick={() => handleSaveBulkEmails(true)}
+                                                className="mt-2 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-bold cursor-pointer"
+                                            >
+                                                حفظ الإيميلات المعدّلة في قاعدة البيانات (Firestore) الآن
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+                                    <span className="text-xs font-bold text-slate-500">
+                                        التعديلات المعلقة: <strong className="text-emerald-600">{changedEntries.length}</strong> موظف
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={bulkEmailProcessing}
+                                            onClick={() => setIsBulkEmailModalOpen(false)}
+                                            className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                        >
+                                            إغلاق
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={bulkEmailProcessing || changedEntries.length === 0}
+                                            onClick={() => handleSaveBulkEmails(false)}
+                                            className="px-5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white shadow-md flex items-center gap-2 cursor-pointer"
+                                        >
+                                            {bulkEmailProcessing ? <i className="fas fa-spinner fa-spin"></i> : <i className="fas fa-save"></i>}
+                                            <span>حفظ وتحديث الإيميلات ({changedEntries.length})</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+                </Modal>
+            )}
 
             {showScanner && (
                 <DocumentScanner 

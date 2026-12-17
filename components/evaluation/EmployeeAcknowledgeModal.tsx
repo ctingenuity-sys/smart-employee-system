@@ -113,20 +113,37 @@ export const EmployeeAcknowledgeModal: React.FC<EmployeeAcknowledgeModalProps> =
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center text-[10px] w-full sm:w-auto">
-              <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
-                <span className="text-slate-500 block">{isEn ? 'Knowledge' : 'المعرفة والأداء'}</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section1Score} / 40</span>
+            {evaluation.evaluationModel === 'medical_staff' ? (
+              <div className="grid grid-cols-3 gap-2 text-center text-[10px] w-full sm:w-auto">
+                <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 block">Domain A (25%)</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section1Score} / 25</span>
+                </div>
+                <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 block">Domain B (55%)</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section2Score} / 55</span>
+                </div>
+                <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 block">Domain C (20%)</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section3Score} / 20</span>
+                </div>
               </div>
-              <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
-                <span className="text-slate-500 block">{isEn ? 'Work Style' : 'الأسلوب بالعمل'}</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section2Score} / 40</span>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 text-center text-[10px] w-full sm:w-auto">
+                <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 block">{isEn ? 'Knowledge' : 'المعرفة والأداء'}</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section1Score} / 40</span>
+                </div>
+                <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 block">{isEn ? 'Work Style' : 'الأسلوب بالعمل'}</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section2Score} / 40</span>
+                </div>
+                <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-500 block">{isEn ? 'Behaviour' : 'السلوك الشخصي'}</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section3Score} / 20</span>
+                </div>
               </div>
-              <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
-                <span className="text-slate-500 block">{isEn ? 'Behaviour' : 'السلوك الشخصي'}</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{evaluation.section3Score} / 20</span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Strengths and Improvements overview */}

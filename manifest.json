@@ -6,6 +6,9 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "launch_handler": {
+    "client_mode": ["navigate-new", "navigate-existing"]
+  },
   "orientation": "portrait-primary",
   "background_color": "#0f172a",
   "theme_color": "#1e293b",

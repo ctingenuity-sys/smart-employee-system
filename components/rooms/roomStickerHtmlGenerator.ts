@@ -29,7 +29,7 @@ function escapeHtml(value: string | undefined | null): string {
 export function getRoomPublicUrl(roomId: string | undefined | null): string {
   const origin = typeof window !== 'undefined' && window.location.origin ? window.location.origin : '';
   if (!origin || !roomId) return '';
-  return `${origin}/#/public/report/${encodeURIComponent(roomId)}/survey`;
+  return `${origin}/public/report/${encodeURIComponent(roomId)}/survey`;
 }
 
 export async function generateRoomQrDataUrl(

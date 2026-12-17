@@ -205,6 +205,74 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/public/report-stream', async (req: Request, res: Response) => {
+    try {
+      const rawUrl = typeof req.query?.url === 'string' ? req.query.url.trim() : '';
+      if (!rawUrl || rawUrl.length > 2048) {
+        return res.status(400).json({ error: 'Invalid report URL.' });
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return res.status(400).json({ error: 'Malformed URL.' });
+      }
+
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+        return res.status(403).json({ error: 'Protocol not allowed.' });
+      }
+
+      const host = parsed.hostname.toLowerCase();
+      const isAllowedHost =
+        host === 'firebasestorage.googleapis.com' ||
+        host === 'storage.googleapis.com' ||
+        host.endsWith('.firebasestorage.app') ||
+        host.endsWith('.appspot.com') ||
+        host.endsWith('.supabase.co');
+
+      if (!isAllowedHost) {
+        return res.status(403).json({ error: 'Host not permitted for report streaming.' });
+      }
+
+      const upstream = await fetch(parsed.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!upstream.ok) {
+        return res.status(upstream.status >= 400 ? upstream.status : 502).json({
+          error: 'Unable to retrieve report document.',
+        });
+      }
+
+      const contentType = (upstream.headers.get('content-type') || 'application/pdf').split(';')[0].trim().toLowerCase();
+      const isAllowedMime =
+        contentType === 'application/pdf' ||
+        contentType === 'application/octet-stream' ||
+        contentType.startsWith('image/');
+
+      if (!isAllowedMime) {
+        return res.status(415).json({ error: 'Unsupported document type.' });
+      }
+
+      const arrayBuffer = await upstream.arrayBuffer();
+      if (arrayBuffer.byteLength > 25 * 1024 * 1024) {
+        return res.status(413).json({ error: 'Report exceeds maximum view size.' });
+      }
+
+      res.setHeader('Content-Type', contentType === 'application/octet-stream' ? 'application/pdf' : contentType);
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Cache-Control', 'no-store, private');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      return res.send(Buffer.from(arrayBuffer));
+    } catch (err: any) {
+      return res.status(502).json({ error: err?.message || 'Report stream unavailable.' });
+    }
+  });
+
   app.use('/api/attendance', createBiometricAttendanceRouter());
 
   app.post('/api/admin/set-passwords', async (req: Request, res: Response) => {

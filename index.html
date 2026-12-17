@@ -31,11 +31,29 @@
           }
         } catch (e) {}
 
-        // Forward public direct deep-links or any route without hash to HashRouter
+        // Forward public direct deep-links or any route without hash to HashRouter without triggering a PWA start_url reload
         try {
-          var p = window.location.pathname;
-          if (p && !p.startsWith('/__') && !p.endsWith('.html') && p !== '/' && (!window.location.hash || window.location.hash === '#/')) {
-            window.location.replace('/#' + p + window.location.search);
+          var p = window.location.pathname || '';
+          var s = window.location.search || '';
+          var h = window.location.hash || '';
+          if (p && !p.startsWith('/__') && !p.endsWith('.html') && p !== '/' && (!h || h === '#/')) {
+            if (window.history && typeof window.history.replaceState === 'function') {
+              window.history.replaceState(null, '', '/#' + p + s);
+            } else {
+              window.location.replace('/#' + p + s);
+            }
+          } else if (s && (!h || h === '#/')) {
+            var sp = new URLSearchParams(s);
+            var qDev = sp.get('deviceId') || sp.get('reportId') || sp.get('roomId');
+            var qType = sp.get('report') || sp.get('type');
+            if (qDev) {
+              var targetRoute = '/public/report/' + encodeURIComponent(qDev) + (qType ? '/' + encodeURIComponent(qType) : '');
+              if (window.history && typeof window.history.replaceState === 'function') {
+                window.history.replaceState(null, '', '/#' + targetRoute);
+              } else {
+                window.location.replace('/#' + targetRoute);
+              }
+            }
           }
         } catch (e) {}
 
@@ -282,6 +300,32 @@
         
         .print\:block { display: block !important; }
         .print\:hidden { display: none !important; }
+
+        body.view-only-no-print #root,
+        body.view-only-no-print * {
+          display: none !important;
+          visibility: hidden !important;
+        }
+        body.view-only-no-print::after {
+          content: "الطباعة غير مصرح بها — هذا التقرير مخصص للمشاهدة فقط";
+          display: block !important;
+          visibility: visible !important;
+          padding: 48px 24px;
+          text-align: center;
+          font-size: 18px;
+          font-weight: 800;
+          color: #0f172a;
+        }
+      }
+
+      /* View-only report canvas & callout protection (prevents long-press save / text copy on mobile & desktop) */
+      .view-only-protected,
+      .view-only-protected * {
+        -webkit-user-select: none !important;
+        -moz-user-select: none !important;
+        user-select: none !important;
+        -webkit-touch-callout: none !important;
+        -webkit-user-drag: none !important;
       }
     </style>
 

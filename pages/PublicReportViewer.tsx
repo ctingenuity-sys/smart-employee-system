@@ -16,10 +16,9 @@ import {
   verifyBarcodePasscode,
 } from '../utils/barcodeSecurity';
 
-// Import PDF.js for bulletproof mobile canvas rendering
+// Import PDF.js for strictly view-only canvas rendering
 import * as pdfjsLib from 'pdfjs-dist';
 
-// Setup local PDF.js worker (fast, no external CDN dependency)
 if (typeof window !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
 }
@@ -52,7 +51,7 @@ export const PublicReportViewer: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const deviceId = paramDeviceId || searchParams.get('deviceId') || '';
+  const deviceId = paramDeviceId || searchParams.get('deviceId') || searchParams.get('reportId') || '';
   const reportType = (
     paramReportType ||
     searchParams.get('report') ||
@@ -79,20 +78,62 @@ export const PublicReportViewer: React.FC = () => {
   const [rawReportUrl, setRawReportUrl] = useState<string>('');
   const [activeReportType, setActiveReportType] = useState<string>(reportType);
   const [error, setError] = useState<string>('');
-  const [isCopied, setIsCopied] = useState(false);
 
-  // PDF.js State
+  // View-Only Canvas Rendering State (PDF.js + Protected Image Canvas)
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
-  const [pdfFallbackIframe, setPdfFallbackIframe] = useState<boolean>(false);
+  const [documentRenderError, setDocumentRenderError] = useState<string>('');
   const [scale, setScale] = useState<number>(1.2);
   const [isImage, setIsImage] = useState<boolean>(false);
-  const [blobUrl, setBlobUrl] = useState<string>('');
+  const [loadedImageElement, setLoadedImageElement] = useState<HTMLImageElement | null>(null);
+  const [protectionToast, setProtectionToast] = useState<string>('');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
+  const imageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pinInputRef = useRef<HTMLInputElement>(null);
+
+  const showBlockedNotice = useCallback((msg: string) => {
+    setProtectionToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!protectionToast) return;
+    const t = window.setTimeout(() => setProtectionToast(''), 2800);
+    return () => window.clearTimeout(t);
+  }, [protectionToast]);
+
+  // Enforce strict View-Only protection: block Print, Save, Context Menu, and View Source shortcuts
+  useEffect(() => {
+    document.body.classList.add('view-only-no-print');
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = (e.key || '').toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && (key === 'p' || key === 's' || key === 'u')) {
+        e.preventDefault();
+        e.stopPropagation();
+        showBlockedNotice('الطباعة والحفظ غير مسموح بهما — التقرير للمشاهدة فقط');
+      } else if (e.key === 'PrintScreen') {
+        e.preventDefault();
+        showBlockedNotice('تم تفعيل وضع المشاهدة المحمية فقط');
+      }
+    };
+
+    const handleBeforePrint = (e: Event) => {
+      e.preventDefault?.();
+      showBlockedNotice('الطباعة غير مصرح بها — هذا التقرير للمشاهدة فقط');
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('beforeprint', handleBeforePrint);
+
+    return () => {
+      document.body.classList.remove('view-only-no-print');
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('beforeprint', handleBeforePrint);
+    };
+  }, [showBlockedNotice]);
 
   // 0. Check Barcode Security Configuration BEFORE fetching any record
   useEffect(() => {
@@ -153,7 +194,6 @@ export const PublicReportViewer: React.FC = () => {
         let resolvedTargetUrl = '';
         let resolvedType = reportType;
 
-        // 1. If not explicitly requested as survey, check inventory_devices first
         if (!isSurveyRequested) {
           const deviceDocRef = doc(db, 'inventory_devices', deviceId);
           const deviceSnap = await getDoc(deviceDocRef);
@@ -162,7 +202,6 @@ export const PublicReportViewer: React.FC = () => {
           }
         }
 
-        // 2. If not found in devices or is explicitly a room survey, check room_reports
         if (!foundData) {
           const roomDocRef = doc(db, 'room_reports', deviceId);
           const roomSnap = await getDoc(roomDocRef);
@@ -188,7 +227,6 @@ export const PublicReportViewer: React.FC = () => {
           }
         }
 
-        // 3. Fallback: If still not found, try devices even if survey was requested
         if (!foundData && isSurveyRequested) {
           const deviceDocRef = doc(db, 'inventory_devices', deviceId);
           const deviceSnap = await getDoc(deviceDocRef);
@@ -208,7 +246,6 @@ export const PublicReportViewer: React.FC = () => {
         if (!isMounted) return;
         setDevice(foundData);
 
-        // Determine target report URL
         if (foundData.isRoomSurvey) {
           resolvedType = 'survey';
           resolvedTargetUrl = foundData.maintUrl || '';
@@ -224,7 +261,6 @@ export const PublicReportViewer: React.FC = () => {
             resolvedType = 'qa';
           }
         } else {
-          // Default: PPM (or fallback to QA if only QA exists)
           if (foundData.maintUrl) {
             resolvedTargetUrl = foundData.maintUrl;
             resolvedType = 'ppm';
@@ -253,18 +289,19 @@ export const PublicReportViewer: React.FC = () => {
     };
   }, [deviceId, reportType, isUnlocked, securityChecking]);
 
-  // 2. Process and Load PDF document using PDF.js or Image handler (with smart iframe fallback)
+  // 2. Load PDF or Image strictly for Canvas Rendering (NO raw <iframe> / <img> / downloadable blob links)
   useEffect(() => {
     if (!isUnlocked) return;
     let isMounted = true;
-    let localBlobUrl: string | null = null;
+    let tempObjectUrl: string | null = null;
+
+    setDocumentRenderError('');
 
     if (!rawReportUrl) {
       setPdfDoc(null);
       setNumPages(0);
       setIsImage(false);
-      setBlobUrl('');
-      setPdfFallbackIframe(false);
+      setLoadedImageElement(null);
       return;
     }
 
@@ -276,60 +313,106 @@ export const PublicReportViewer: React.FC = () => {
       setIsImage(true);
       setPdfDoc(null);
       setNumPages(0);
-      setPdfFallbackIframe(false);
-      setBlobUrl(rawReportUrl);
-      return;
+      setPdfLoading(true);
+      setLoadedImageElement(null);
+
+      const loadProtectedImage = async () => {
+        try {
+          const loadImg = (srcUrl: string, useCors: boolean) =>
+            new Promise<HTMLImageElement>((resolve, reject) => {
+              const img = new Image();
+              if (useCors) img.crossOrigin = 'anonymous';
+              img.onload = () => resolve(img);
+              img.onerror = () => reject(new Error('Image load failed'));
+              img.src = srcUrl;
+            });
+
+          let imgEl: HTMLImageElement;
+          if (rawReportUrl.startsWith('data:')) {
+            imgEl = await loadImg(rawReportUrl, false);
+          } else {
+            try {
+              imgEl = await loadImg(rawReportUrl, true);
+            } catch {
+              const proxyResp = await fetch(
+                `/api/public/report-stream?url=${encodeURIComponent(rawReportUrl)}`
+              );
+              if (!proxyResp.ok) throw new Error('Proxy image fetch failed');
+              const blob = await proxyResp.blob();
+              tempObjectUrl = URL.createObjectURL(blob);
+              imgEl = await loadImg(tempObjectUrl, false);
+            }
+          }
+
+          if (!isMounted) return;
+          setLoadedImageElement(imgEl);
+        } catch (err) {
+          console.warn('View-only image load error:', err);
+          if (isMounted) {
+            setDocumentRenderError('تعذر عرض صورة التقرير في وضع المشاهدة المحمية.');
+          }
+        } finally {
+          if (tempObjectUrl) {
+            URL.revokeObjectURL(tempObjectUrl);
+            tempObjectUrl = null;
+          }
+          if (isMounted) setPdfLoading(false);
+        }
+      };
+
+      loadProtectedImage();
+      return () => {
+        isMounted = false;
+        if (tempObjectUrl) URL.revokeObjectURL(tempObjectUrl);
+      };
     }
 
     setIsImage(false);
+    setLoadedImageElement(null);
     setPdfLoading(true);
-    setPdfFallbackIframe(false);
 
     const loadPdfDocument = async () => {
       try {
-        let loadingTask: any;
+        let loadedPdf: pdfjsLib.PDFDocumentProxy;
 
-        // If Base64 data URL
         if (rawReportUrl.startsWith('data:')) {
           const parts = rawReportUrl.split(',');
-          const mimeMatch = parts[0].match(/:(.*?);/);
-          const mimeType = mimeMatch ? mimeMatch[1] : 'application/pdf';
-          const base64Data = parts[1];
-
+          const base64Data = parts[1] || '';
           const byteCharacters = atob(base64Data);
           const byteNumbers = new Uint8Array(byteCharacters.length);
           for (let i = 0; i < byteCharacters.length; i++) {
             byteNumbers[i] = byteCharacters.charCodeAt(i);
           }
-
-          // Create blob URL so mobile browsers can open & download instantaneously
-          const blob = new Blob([byteNumbers], { type: mimeType });
-          localBlobUrl = URL.createObjectURL(blob);
-          if (isMounted) setBlobUrl(localBlobUrl);
-
-          loadingTask = pdfjsLib.getDocument({ data: byteNumbers });
+          loadedPdf = await pdfjsLib.getDocument({ data: byteNumbers }).promise;
         } else {
-          // Remote HTTP/HTTPS URL
-          localBlobUrl = rawReportUrl;
-          if (isMounted) setBlobUrl(rawReportUrl);
-          loadingTask = pdfjsLib.getDocument({
-            url: rawReportUrl,
-            withCredentials: false,
-          });
+          try {
+            loadedPdf = await pdfjsLib.getDocument({
+              url: rawReportUrl,
+              withCredentials: false,
+            }).promise;
+          } catch {
+            // CORS-safe fallback via server read-only stream so PDF renders purely on Canvas without exposing native browser PDF download/print controls
+            const proxyResp = await fetch(
+              `/api/public/report-stream?url=${encodeURIComponent(rawReportUrl)}`
+            );
+            if (!proxyResp.ok) {
+              throw new Error(`Proxy returned ${proxyResp.status}`);
+            }
+            const buffer = await proxyResp.arrayBuffer();
+            const bytes = new Uint8Array(buffer);
+            loadedPdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+          }
         }
 
-        const loadedPdf = await loadingTask.promise;
         if (!isMounted) return;
-
         setPdfDoc(loadedPdf);
         setNumPages(loadedPdf.numPages);
       } catch (err: any) {
-        console.warn('PDF.js direct render fallback to embedded frame:', err);
+        console.warn('Protected PDF canvas render error:', err);
         if (isMounted) {
-          // Seamless fallback: embed native PDF iframe instead of a dead error screen
           setPdfDoc(null);
           setNumPages(0);
-          setPdfFallbackIframe(true);
+          setDocumentRenderError('تعذر تحميل ملف التقرير للعرض المحمي. يرجى التأكد من اتصال الشبكة والمحاولة مجدداً.');
         }
       } finally {
         if (isMounted) setPdfLoading(false);
@@ -340,13 +423,10 @@ export const PublicReportViewer: React.FC = () => {
 
     return () => {
       isMounted = false;
-      if (localBlobUrl && localBlobUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(localBlobUrl);
-      }
     };
   }, [rawReportUrl, isUnlocked]);
 
-  // 3. Render all pages of PDF to HTML5 canvases with High-DPI support
+  // 3a. Render all pages of PDF to HTML5 canvases with High-DPI support
   const renderAllPages = useCallback(async () => {
     if (!pdfDoc || numPages === 0) return;
 
@@ -389,17 +469,48 @@ export const PublicReportViewer: React.FC = () => {
     }
   }, [pdfDoc, numPages, scale]);
 
+  // 3b. Render protected Image onto HTML5 Canvas (prevents mobile long-press "Save Image")
+  const renderProtectedImageCanvas = useCallback(() => {
+    if (!loadedImageElement || !imageCanvasRef.current) return;
+    const canvas = imageCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const pixelRatio = window.devicePixelRatio || 1.5;
+    const maxContainerWidth = containerRef.current
+      ? Math.max(260, containerRef.current.clientWidth - 32)
+      : 820;
+    const targetDisplayWidth = Math.min(
+      Math.floor(maxContainerWidth * (scale / 1.2)),
+      loadedImageElement.naturalWidth * (scale / 1.2)
+    );
+    const aspectRatio = loadedImageElement.naturalHeight / Math.max(1, loadedImageElement.naturalWidth);
+    const displayWidth = Math.max(240, Math.floor(targetDisplayWidth));
+    const displayHeight = Math.max(180, Math.floor(displayWidth * aspectRatio));
+
+    canvas.width = Math.floor(displayWidth * pixelRatio);
+    canvas.height = Math.floor(displayHeight * pixelRatio);
+    canvas.style.width = `${displayWidth}px`;
+    canvas.style.height = `${displayHeight}px`;
+
+    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    ctx.clearRect(0, 0, displayWidth, displayHeight);
+    ctx.drawImage(loadedImageElement, 0, 0, displayWidth, displayHeight);
+  }, [loadedImageElement, scale]);
+
   useEffect(() => {
     renderAllPages();
-  }, [renderAllPages]);
+    renderProtectedImageCanvas();
+  }, [renderAllPages, renderProtectedImageCanvas]);
 
   useEffect(() => {
     const handleResize = () => {
       renderAllPages();
+      renderProtectedImageCanvas();
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [renderAllPages]);
+  }, [renderAllPages, renderProtectedImageCanvas]);
 
   // Passcode Unlock Submit
   const handleUnlockSubmit = (e: React.FormEvent) => {
@@ -432,6 +543,7 @@ export const PublicReportViewer: React.FC = () => {
     setRawReportUrl('');
     setPdfDoc(null);
     setNumPages(0);
+    setLoadedImageElement(null);
     setIsUnlocked(false);
   };
 
@@ -454,41 +566,6 @@ export const PublicReportViewer: React.FC = () => {
     : device?.qualDate;
   const daysLeft = dueDate ? getDaysRemaining(dueDate) : null;
   const complianceInfo = device ? getDeviceComplianceStatus(device as any) : null;
-  const directTargetUrl = blobUrl || rawReportUrl;
-
-  // Actions
-  const handleDownload = () => {
-    if (!directTargetUrl) return;
-    const a = document.createElement('a');
-    a.href = directTargetUrl;
-    const cleanDevName = (device?.name || 'Device').replace(/[^a-zA-Z0-9_\u0600-\u06FF-]/g, '_');
-    a.download = isRoomSurvey
-      ? `Radiation_Survey_Room_${device?.roomNumber || 'Room'}.pdf`
-      : `${isPpm ? 'PPM_Report' : 'QA_Report'}_${cleanDevName}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
-  const handleOpenDirect = () => {
-    if (!directTargetUrl) return;
-    const win = window.open(directTargetUrl, '_blank', 'noopener,noreferrer');
-    if (!win) {
-      window.location.href = directTargetUrl;
-    }
-  };
-
-  const handlePrint = () => {
-    window.print();
-  };
-
-  const handleShare = () => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href);
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 2500);
-    }
-  };
 
   const handleSwitchReport = (type: 'ppm' | 'qa') => {
     if (!deviceId) return;
@@ -499,7 +576,6 @@ export const PublicReportViewer: React.FC = () => {
   const handleZoomOut = () => setScale((prev) => Math.max(prev - 0.25, 0.7));
   const handleResetZoom = () => setScale(1.2);
 
-  // Determine neutral scan category label for the Lock Screen (without exposing record details)
   const scanLabelAr =
     reportType === 'survey' || reportType === 'room'
       ? 'تقرير المسح الإشعاعي للغرفة (Radiation Survey Room)'
@@ -525,11 +601,11 @@ export const PublicReportViewer: React.FC = () => {
   if (!isUnlocked) {
     return (
       <div
-        className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6"
+        className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6 view-only-protected"
         dir="rtl"
+        onContextMenu={(e) => e.preventDefault()}
       >
         <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-          {/* Lock Icon & Heading */}
           <div className="text-center space-y-3">
             <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto text-2xl">
               <i className="fas fa-lock"></i>
@@ -602,7 +678,7 @@ export const PublicReportViewer: React.FC = () => {
           </form>
 
           <div className="pt-3 border-t border-slate-800 text-center text-[11px] text-slate-500">
-            <span>حماية تقارير الأجهزة الطبية والمسح الإشعاعي للغرف</span>
+            <span>حماية تقارير الأجهزة الطبية والمسح الإشعاعي — للمشاهدة فقط</span>
           </div>
         </div>
       </div>
@@ -617,7 +693,7 @@ export const PublicReportViewer: React.FC = () => {
           <Loading />
         </div>
         <h2 className="text-xl font-bold tracking-tight">جاري تجهيز وفتح التقرير...</h2>
-        <p className="text-xs text-slate-400 mt-2">يتم تحضير ملف الـ PDF للعرض السريع</p>
+        <p className="text-xs text-slate-400 mt-2">يتم تحضير العرض المحمي (للمشاهدة فقط)</p>
       </div>
     );
   }
@@ -646,8 +722,20 @@ export const PublicReportViewer: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans" dir="rtl">
-      {/* Compact Sticky Top Toolbar (<= 15% mobile height) */}
+    <div
+      className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans view-only-protected select-none"
+      dir="rtl"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        showBlockedNotice('النسخ والحفظ غير متاحين — للمشاهدة فقط');
+      }}
+      onCopy={(e) => {
+        e.preventDefault();
+        showBlockedNotice('نسخ المحتوى غير مسموح — للمشاهدة فقط');
+      }}
+      onDragStart={(e) => e.preventDefault()}
+    >
+      {/* Compact Sticky Top Toolbar */}
       <header className="sticky top-0 z-50 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 shadow-lg px-3 py-2.5 sm:px-6 print:hidden">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
           {/* Document Brand & Title */}
@@ -665,7 +753,7 @@ export const PublicReportViewer: React.FC = () => {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs sm:text-sm font-black text-white truncate max-w-[170px] sm:max-w-[300px]">
+                <span className="text-xs sm:text-sm font-black text-white truncate max-w-[160px] sm:max-w-[300px]">
                   {isRoomSurvey ? `غرفة ${device.roomNumber}` : device.name || 'Medical Device'}
                 </span>
                 <span className="text-[11px] font-mono text-slate-400 hidden sm:inline">
@@ -674,60 +762,55 @@ export const PublicReportViewer: React.FC = () => {
                     : `· غرفة ${device.roomNumber || device.room || 'غير محدد'}`}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 truncate max-w-[210px] sm:max-w-md">
+              <p className="text-[11px] text-slate-400 truncate max-w-[200px] sm:max-w-md">
                 {reportTitleAr}
               </p>
             </div>
           </div>
 
-          {/* Viewer Actions */}
+          {/* View-Only Controls (Zoom + Security Lock, NO Print/Download/Save) */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {numPages > 0 && !isImage && (
-              <div className="hidden md:flex items-center bg-slate-800 rounded-xl border border-slate-700 px-1 py-0.5 text-xs">
+            {((numPages > 0 && !isImage) || (isImage && loadedImageElement)) && (
+              <div className="flex items-center bg-slate-800 rounded-xl border border-slate-700 px-1 py-0.5 text-xs">
                 <button
+                  type="button"
                   onClick={handleZoomOut}
-                  className="w-8 h-8 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-700 rounded-lg transition"
+                  className="w-9 h-9 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-700 rounded-lg transition cursor-pointer"
                   title="تصغير"
+                  aria-label="تصغير"
                 >
                   <i className="fas fa-minus text-[10px]"></i>
                 </button>
                 <button
+                  type="button"
                   onClick={handleResetZoom}
-                  className="px-2 h-8 flex items-center justify-center font-mono text-[11px] tabular-nums text-slate-300 hover:text-white"
+                  className="px-2 h-9 flex items-center justify-center font-mono text-[11px] tabular-nums text-slate-300 hover:text-white cursor-pointer"
                   title="إعادة ضبط الحجم"
                 >
                   {Math.round(scale * 100)}%
                 </button>
                 <button
+                  type="button"
                   onClick={handleZoomIn}
-                  className="w-8 h-8 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-700 rounded-lg transition"
+                  className="w-9 h-9 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-700 rounded-lg transition cursor-pointer"
                   title="تكبير"
+                  aria-label="تكبير"
                 >
                   <i className="fas fa-plus text-[10px]"></i>
                 </button>
               </div>
             )}
 
-            <button
-              onClick={handlePrint}
-              className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-xs transition"
-              title="طباعة التقرير"
-            >
-              <i className="fas fa-print"></i>
-            </button>
-
-            <button
-              onClick={handleShare}
-              className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-xs transition"
-              title="نسخ رابط التقرير"
-            >
-              <i className={`fas ${isCopied ? 'fa-check text-emerald-400' : 'fa-share-alt'}`}></i>
-            </button>
+            <div className="hidden sm:flex items-center gap-1.5 px-3 h-10 rounded-xl bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 text-xs font-bold whitespace-nowrap">
+              <i className="fas fa-eye"></i>
+              <span>للمشاهدة فقط</span>
+            </div>
 
             {securityConfig.enabled && (
               <button
+                type="button"
                 onClick={handleLockSession}
-                className="px-3 h-10 rounded-xl bg-slate-800 hover:bg-amber-950/60 border border-slate-700 hover:border-amber-600/50 text-amber-400 flex items-center justify-center gap-1.5 text-xs font-bold transition whitespace-nowrap shrink-0"
+                className="px-3 h-10 rounded-xl bg-slate-800 hover:bg-amber-950/60 border border-slate-700 hover:border-amber-600/50 text-amber-400 flex items-center justify-center gap-1.5 text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
                 title="قفل التقرير"
               >
                 <i className="fas fa-lock"></i>
@@ -738,17 +821,25 @@ export const PublicReportViewer: React.FC = () => {
         </div>
       </header>
 
+      {/* Blocked Action Toast */}
+      {protectionToast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] px-4 py-2.5 rounded-2xl bg-amber-950/95 border border-amber-500/60 text-amber-200 text-xs font-bold shadow-2xl flex items-center gap-2 whitespace-nowrap pointer-events-none">
+          <i className="fas fa-shield-alt text-amber-400"></i>
+          <span>{protectionToast}</span>
+        </div>
+      )}
+
       {/* Main Content */}
       <main
         ref={containerRef}
-        className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-6 flex flex-col items-center bg-slate-950 space-y-4"
+        className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-6 flex flex-col items-center bg-slate-950 space-y-4 print:hidden"
       >
-        {/* Easy-Access Report Info & One-Tap Action Bar (Mobile & Desktop) */}
-        <section className="w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-3 print:hidden">
+        {/* Report Metadata & View-Only Notice Bar (No Download / No Print / No External Raw File Links) */}
+        <section className="w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
               <span>
-                {isRoomSurvey ? 'الغرفة:' : 'الغرفة:'}{' '}
+                الغرفة:{' '}
                 <strong className="text-white font-mono">{device.roomNumber || device.room || 'غير محدد'}</strong>
               </span>
               <span aria-hidden="true" className="text-slate-600">·</span>
@@ -787,16 +878,18 @@ export const PublicReportViewer: React.FC = () => {
             {!isRoomSurvey && (
               <div className="flex items-center gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800">
                 <button
+                  type="button"
                   onClick={() => handleSwitchReport('ppm')}
-                  className={`px-3 min-h-[36px] rounded-lg text-xs font-black transition-all whitespace-nowrap shrink-0 ${
+                  className={`px-3 min-h-[36px] rounded-lg text-xs font-black transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     isPpm ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   تقرير PPM
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleSwitchReport('qa')}
-                  className={`px-3 min-h-[36px] rounded-lg text-xs font-black transition-all whitespace-nowrap shrink-0 ${
+                  className={`px-3 min-h-[36px] rounded-lg text-xs font-black transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     !isPpm ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -806,29 +899,17 @@ export const PublicReportViewer: React.FC = () => {
             )}
           </div>
 
-          {/* 1-Tap Large Open / Download Buttons (Fastest way on phones!) */}
-          {rawReportUrl && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={handleOpenDirect}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md shadow-emerald-950/50 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <i className="fas fa-file-pdf text-base"></i>
-                <span>فتح التقرير كاملاً الآن (PDF)</span>
-                <i className="fas fa-external-link-alt text-[11px] opacity-80"></i>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownload}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-[0.98] text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md shadow-sky-950/50 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <i className="fas fa-download text-sm"></i>
-                <span>تحميل نسخة على الجهاز</span>
-              </button>
-            </div>
-          )}
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
+            <span className="flex items-center gap-1.5 text-emerald-300 font-bold">
+              <i className="fas fa-shield-alt"></i>
+              <span>عرض آمن — للمشاهدة فقط (التحميل والحفظ والطباعة معطّلة)</span>
+            </span>
+            {numPages > 0 && !isImage && (
+              <span className="font-mono text-slate-400 tabular-nums shrink-0">
+                {numPages} {numPages === 1 ? 'صفحة' : 'صفحات'}
+              </span>
+            )}
+          </div>
         </section>
 
         {/* Case 1: Empty / No document attached yet */}
@@ -908,8 +989,9 @@ export const PublicReportViewer: React.FC = () => {
             {!isRoomSurvey && (
               <div className="pt-2 flex justify-center">
                 <button
+                  type="button"
                   onClick={() => handleSwitchReport(isPpm ? 'qa' : 'ppm')}
-                  className="min-h-[44px] px-5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition"
+                  className="min-h-[44px] px-5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
                 >
                   عرض {isPpm ? 'تقرير الـ QA' : 'تقرير الـ PPM'} بدلاً من ذلك
                 </button>
@@ -918,43 +1000,63 @@ export const PublicReportViewer: React.FC = () => {
           </div>
         )}
 
-        {/* Case 2: Loading PDF pages */}
+        {/* Case 2: Loading Document */}
         {pdfLoading && (
           <div className="my-auto flex flex-col items-center justify-center p-8 space-y-3">
             <div className="w-12 h-12 rounded-xl bg-sky-500/10 flex items-center justify-center text-sky-400 text-xl animate-spin">
               <i className="fas fa-spinner"></i>
             </div>
-            <p className="text-sm font-bold text-slate-200">جاري تجهيز صفحات المستند...</p>
-            <span className="text-xs text-slate-500">يمكنك أيضاً الضغط على الزر الأخضر أعلاه للفتح الفوري</span>
+            <p className="text-sm font-bold text-slate-200">جاري تجهيز صفحات المستند للعرض الآمن...</p>
           </div>
         )}
 
-        {/* Case 3: Remote PDF Fallback (Embedded Iframe when browser CORS blocks PDF.js XHR) */}
-        {pdfFallbackIframe && rawReportUrl && !isImage && (
-          <div className="w-full max-w-5xl flex-1 flex flex-col space-y-3">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl h-[75vh] min-h-[480px]">
-              <iframe
-                src={rawReportUrl}
-                title={reportTitleAr}
-                className="w-full h-full bg-white"
+        {/* Case 3: Protected Render Error */}
+        {!pdfLoading && documentRenderError && rawReportUrl && (
+          <div className="max-w-md w-full bg-slate-900 border border-rose-900/60 rounded-3xl p-6 text-center space-y-3 shadow-xl">
+            <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto text-xl">
+              <i className="fas fa-file-shield"></i>
+            </div>
+            <h3 className="text-sm font-bold text-white">{documentRenderError}</h3>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-[44px] px-5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        )}
+
+        {/* Case 4: Document is an Image Rendered on Protected Canvas (No <img> tag to prevent Long-Press Save) */}
+        {isImage && !pdfLoading && loadedImageElement && (
+          <div className="max-w-4xl w-full flex flex-col items-center my-auto p-2">
+            <div
+              className="relative bg-slate-900 rounded-2xl shadow-2xl border border-slate-800 overflow-hidden flex items-center justify-center max-w-full"
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <canvas
+                ref={imageCanvasRef}
+                className="block max-w-full h-auto pointer-events-none"
               />
+              {/* Protective overlay blocks mobile long-press & desktop save-canvas actions */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 z-10 pointer-events-auto flex items-center justify-center overflow-hidden"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  showBlockedNotice('حفظ الصورة غير مسموح — للمشاهدة فقط');
+                }}
+              >
+                <span className="text-slate-400/15 font-black text-2xl sm:text-4xl -rotate-24 select-none pointer-events-none whitespace-nowrap">
+                  VIEW ONLY · للمشاهدة فقط
+                </span>
+              </div>
             </div>
           </div>
         )}
 
-        {/* Case 4: Document is an Image (JPG/PNG) */}
-        {isImage && rawReportUrl && (
-          <div className="max-w-4xl w-full flex flex-col items-center my-auto p-2">
-            <img
-              src={directTargetUrl}
-              alt={reportTitleAr}
-              className="max-w-full max-h-[82vh] object-contain rounded-2xl shadow-2xl border border-slate-800 bg-black"
-            />
-          </div>
-        )}
-
-        {/* Case 5: PDF Document Pages Rendered via HTML5 Canvas */}
-        {!isImage && !pdfFallbackIframe && numPages > 0 && (
+        {/* Case 5: PDF Document Pages Rendered Strictly via Protected HTML5 Canvas */}
+        {!isImage && !pdfLoading && numPages > 0 && (
           <div className="w-full flex flex-col items-center space-y-5 max-w-5xl">
             {Array.from({ length: numPages }).map((_, idx) => {
               const pageNumber = idx + 1;
@@ -966,15 +1068,34 @@ export const PublicReportViewer: React.FC = () => {
                   <div className="w-full flex items-center justify-between max-w-[850px] px-2 mb-1.5 text-[11px] text-slate-400 font-mono tabular-nums">
                     <span>صفحة {pageNumber} من {numPages}</span>
                     <span className="text-[10px] text-slate-500 hidden sm:inline">
-                      {device.name} · {isRoomSurvey ? 'مسح إشعاعي' : isPpm ? 'PPM' : 'QA'}
+                      {device.name} · {isRoomSurvey ? 'مسح إشعاعي' : isPpm ? 'PPM' : 'QA'} · للمشاهدة فقط
                     </span>
                   </div>
 
-                  <div className="relative bg-white rounded-xl shadow-2xl shadow-black/80 overflow-hidden border border-slate-700/50 flex items-center justify-center max-w-full">
+                  <div
+                    className="relative bg-white rounded-xl shadow-2xl shadow-black/80 overflow-hidden border border-slate-700/50 flex items-center justify-center max-w-full"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      showBlockedNotice('حفظ الصفحة غير مسموح — للمشاهدة فقط');
+                    }}
+                  >
                     <canvas
                       ref={(el) => (canvasRefs.current[idx] = el)}
-                      className="block max-w-full h-auto"
+                      className="block max-w-full h-auto pointer-events-none"
                     />
+                    {/* Protective surface overlay prevents long-press Save Image / Save Canvas */}
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 z-10 pointer-events-auto flex items-center justify-center overflow-hidden"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        showBlockedNotice('حفظ أو طباعة التقرير غير مسموح — للمشاهدة فقط');
+                      }}
+                    >
+                      <span className="text-slate-900/[0.06] font-black text-2xl sm:text-4xl -rotate-24 select-none pointer-events-none whitespace-nowrap">
+                        VIEW ONLY · للمشاهدة فقط
+                      </span>
+                    </div>
                   </div>
                 </div>
               );

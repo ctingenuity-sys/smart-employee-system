@@ -39,7 +39,7 @@ export const DeviceDetailsModal: React.FC<DeviceDetailsModalProps> = ({
       try {
         const origin = typeof window !== 'undefined' && window.location.origin ? window.location.origin : '';
         const payload = device.id && origin
-          ? `${origin}/#/public/device/${encodeURIComponent(device.id)}`
+          ? `${origin}/public/device/${encodeURIComponent(device.id)}`
           : `DEVICE:${device.name || 'Medical Device'} | SN:${device.serial || 'N/A'} | CAT:${device.category || ''} | PPM:${device.maintDate || 'N/A'}`;
 
         const dataUrl = await QRCode.toDataURL(payload, {

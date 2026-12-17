@@ -1,7 +1,7 @@
 
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect } from 'react';
 // @ts-ignore
-import { HashRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { HashRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { auth } from './firebase';
 import Loading from './components/Loading';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -151,6 +151,68 @@ const ProtectedRoute = ({ children, allowedRoles, requiredPermission }: Protecte
     );
 };
 
+const resolvePublicRouteFromUrl = (rawUrl: string): string | null => {
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    if (parsed.origin !== window.location.origin) return null;
+    if (parsed.hash && parsed.hash.startsWith('#/public')) {
+      return parsed.hash.slice(1);
+    }
+    if (parsed.hash && parsed.hash.startsWith('#/ticket/')) {
+      return parsed.hash.slice(1);
+    }
+    if (parsed.pathname && (parsed.pathname.startsWith('/public') || parsed.pathname.startsWith('/ticket/'))) {
+      return `${parsed.pathname}${parsed.search || ''}`;
+    }
+    const qDev = parsed.searchParams.get('deviceId') || parsed.searchParams.get('reportId') || parsed.searchParams.get('roomId');
+    const qType = parsed.searchParams.get('report') || parsed.searchParams.get('type');
+    if (qDev) {
+      return `/public/report/${encodeURIComponent(qDev)}${qType ? `/${encodeURIComponent(qType)}` : ''}`;
+    }
+  } catch {}
+  return null;
+};
+
+const DeepLinkLaunchHandler: React.FC = () => {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    // 1. Check current window URL on mount in case pathname or query carries a public report link
+    const directTarget = resolvePublicRouteFromUrl(window.location.href);
+    if (directTarget) {
+      const currentHashPath = window.location.hash.replace(/^#/, '');
+      if (currentHashPath !== directTarget) {
+        navigate(directTarget, { replace: true });
+      }
+    }
+
+    // 2. Listen to Web App Launch Handler (PWA launchQueue) when Android/Chrome opens a scanned link into an installed PWA
+    const w = window as any;
+    if (w.launchQueue && typeof w.launchQueue.setConsumer === 'function') {
+      try {
+        w.launchQueue.setConsumer((launchParams: any) => {
+          if (launchParams?.targetURL) {
+            const targetRoute = resolvePublicRouteFromUrl(launchParams.targetURL);
+            if (targetRoute) {
+              navigate(targetRoute, { replace: true });
+            }
+          }
+        });
+      } catch {}
+    }
+  }, [navigate]);
+
+  return null;
+};
+
+const RootEntryRedirect: React.FC = () => {
+  const directTarget = typeof window !== 'undefined' ? resolvePublicRouteFromUrl(window.location.href) : null;
+  if (directTarget) {
+    return <Navigate to={directTarget} replace />;
+  }
+  return <Navigate to="/login" replace />;
+};
+
 const AppRoutes: React.FC = () => {
   const { user, role } = useAuth();
   const normalizedRole = role?.toLowerCase();
@@ -158,9 +220,10 @@ const AppRoutes: React.FC = () => {
   return (
     <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <ErrorBoundary>
+        <DeepLinkLaunchHandler />
         <ReloadPrompt />
         <Routes>
-          <Route path="/" element={<Navigate to="/login" replace />} />
+          <Route path="/" element={<RootEntryRedirect />} />
           {/* Public Routes */}
           <Route path="/ticket/:id" element={<Suspense fallback={<Loading />}><PatientTicket /></Suspense>} />
           <Route path="/public/report/:deviceId/:reportType" element={<Suspense fallback={<Loading />}><PublicReportViewer /></Suspense>} />

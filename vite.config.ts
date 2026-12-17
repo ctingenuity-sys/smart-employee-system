@@ -89,6 +89,9 @@ export default defineConfig({
         display: "standalone",
         start_url: "/",
         scope: "/",
+        launch_handler: {
+          client_mode: ["navigate-new", "navigate-existing"]
+        } as any,
         icons: [
           {
             src: "/app-icon-3d.png",

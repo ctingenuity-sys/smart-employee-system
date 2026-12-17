@@ -88,6 +88,17 @@ export const PublicReportViewer: React.FC = () => {
   const [isImage, setIsImage] = useState<boolean>(false);
   const [loadedImageElement, setLoadedImageElement] = useState<HTMLImageElement | null>(null);
   const [protectionToast, setProtectionToast] = useState<string>('');
+  const [privacyShieldActive, setPrivacyShieldActive] = useState<boolean>(false);
+  const [captureBlackoutUntil, setCaptureBlackoutUntil] = useState<number>(0);
+  const [sessionStamp] = useState<string>(() => {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+  });
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
@@ -104,9 +115,31 @@ export const PublicReportViewer: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [protectionToast]);
 
-  // Enforce strict View-Only protection: block Print, Save, Context Menu, and View Source shortcuts
+  // Clear temporary blackout timer after screenshot hotkey detection
+  useEffect(() => {
+    if (!captureBlackoutUntil) return;
+    const remaining = captureBlackoutUntil - Date.now();
+    if (remaining <= 0) {
+      setCaptureBlackoutUntil(0);
+      return;
+    }
+    const timer = window.setTimeout(() => setCaptureBlackoutUntil(0), remaining);
+    return () => window.clearTimeout(timer);
+  }, [captureBlackoutUntil]);
+
+  // Enforce strict View-Only & Anti-Screenshot defenses: block Print/Save/DevTools, hide on blur/background/app-switcher, blackout on PrintScreen/Snipping hotkeys
   useEffect(() => {
     document.body.classList.add('view-only-no-print');
+
+    const triggerCaptureBlackout = (msg: string) => {
+      setCaptureBlackoutUntil(Date.now() + 3000);
+      showBlockedNotice(msg);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText('').catch(() => {});
+        }
+      } catch {}
+    };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const key = (e.key || '').toLowerCase();
@@ -114,9 +147,38 @@ export const PublicReportViewer: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         showBlockedNotice('الطباعة والحفظ غير مسموح بهما — التقرير للمشاهدة فقط');
-      } else if (e.key === 'PrintScreen') {
+      } else if (
+        key === 'printscreen' ||
+        ((e.metaKey || e.ctrlKey) && e.shiftKey && ['s', '3', '4', '5'].includes(key))
+      ) {
         e.preventDefault();
-        showBlockedNotice('تم تفعيل وضع المشاهدة المحمية فقط');
+        e.stopPropagation();
+        triggerCaptureBlackout('تم رصد محاولة التقاط شاشة — تم إخفاء التقرير مؤقتاً');
+      } else if (
+        key === 'f12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c'].includes(key))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const key = (e.key || '').toLowerCase();
+      if (key === 'printscreen') {
+        triggerCaptureBlackout('التقاط الشاشة غير مصرح به — تم إخفاء المحتوى مؤقتاً');
+      }
+    };
+
+    const handleVisibilityOrBlur = () => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) {
+        setPrivacyShieldActive(true);
+      }
+    };
+
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        setPrivacyShieldActive(false);
       }
     };
 
@@ -126,11 +188,19 @@ export const PublicReportViewer: React.FC = () => {
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
+    window.addEventListener('blur', handleVisibilityOrBlur);
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrBlur);
     window.addEventListener('beforeprint', handleBeforePrint);
 
     return () => {
       document.body.classList.remove('view-only-no-print');
       window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
+      window.removeEventListener('blur', handleVisibilityOrBlur);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrBlur);
       window.removeEventListener('beforeprint', handleBeforePrint);
     };
   }, [showBlockedNotice]);
@@ -1038,18 +1108,26 @@ export const PublicReportViewer: React.FC = () => {
                 ref={imageCanvasRef}
                 className="block max-w-full h-auto pointer-events-none"
               />
-              {/* Protective overlay blocks mobile long-press & desktop save-canvas actions */}
+              {/* Protective overlay blocks mobile long-press & embeds dense forensic watermark grid */}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 z-10 pointer-events-auto flex items-center justify-center overflow-hidden"
+                className="absolute inset-0 z-10 pointer-events-auto overflow-hidden grid grid-cols-2 grid-rows-3 place-items-center gap-6 p-4"
                 onContextMenu={(e) => {
                   e.preventDefault();
                   showBlockedNotice('حفظ الصورة غير مسموح — للمشاهدة فقط');
                 }}
               >
-                <span className="text-slate-400/15 font-black text-2xl sm:text-4xl -rotate-24 select-none pointer-events-none whitespace-nowrap">
-                  VIEW ONLY · للمشاهدة فقط
-                </span>
+                {Array.from({ length: 6 }).map((_, wmIdx) => (
+                  <div
+                    key={`img-wm-${wmIdx}`}
+                    className="-rotate-24 select-none pointer-events-none text-center text-slate-300/20 font-black leading-tight"
+                  >
+                    <div className="text-xs sm:text-sm whitespace-nowrap">للمشاهدة فقط · VIEW ONLY</div>
+                    <div className="text-[10px] font-mono whitespace-nowrap">
+                      {isRoomSurvey ? `RM-${device.roomNumber || ''}` : device.serial || device.name || ''} · {sessionStamp}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
@@ -1083,18 +1161,26 @@ export const PublicReportViewer: React.FC = () => {
                       ref={(el) => (canvasRefs.current[idx] = el)}
                       className="block max-w-full h-auto pointer-events-none"
                     />
-                    {/* Protective surface overlay prevents long-press Save Image / Save Canvas */}
+                    {/* Protective surface overlay prevents long-press Save Image & stamps forensic tiled watermark */}
                     <div
                       aria-hidden="true"
-                      className="absolute inset-0 z-10 pointer-events-auto flex items-center justify-center overflow-hidden"
+                      className="absolute inset-0 z-10 pointer-events-auto overflow-hidden grid grid-cols-2 grid-rows-3 place-items-center gap-6 p-4"
                       onContextMenu={(e) => {
                         e.preventDefault();
                         showBlockedNotice('حفظ أو طباعة التقرير غير مسموح — للمشاهدة فقط');
                       }}
                     >
-                      <span className="text-slate-900/[0.06] font-black text-2xl sm:text-4xl -rotate-24 select-none pointer-events-none whitespace-nowrap">
-                        VIEW ONLY · للمشاهدة فقط
-                      </span>
+                      {Array.from({ length: 6 }).map((_, wmIdx) => (
+                        <div
+                          key={`pdf-wm-${pageNumber}-${wmIdx}`}
+                          className="-rotate-24 select-none pointer-events-none text-center text-slate-900/[0.08] font-black leading-tight"
+                        >
+                          <div className="text-xs sm:text-sm whitespace-nowrap">للمشاهدة فقط · VIEW ONLY</div>
+                          <div className="text-[10px] font-mono whitespace-nowrap">
+                            {isRoomSurvey ? `RM-${device.roomNumber || ''}` : device.serial || device.name || ''} · {sessionStamp}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -1103,6 +1189,31 @@ export const PublicReportViewer: React.FC = () => {
           </div>
         )}
       </main>
+
+      {/* Privacy Curtain on App Switch / Blur / Screenshot Hotkey */}
+      {(privacyShieldActive || captureBlackoutUntil > Date.now()) && (
+        <div
+          className="fixed inset-0 z-[120] bg-slate-950/98 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center space-y-4"
+          onClick={() => setPrivacyShieldActive(false)}
+        >
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-400 flex items-center justify-center text-2xl">
+            <i className="fas fa-user-shield"></i>
+          </div>
+          <h2 className="text-lg font-black text-white">تم إخفاء التقرير لحماية الخصوصية</h2>
+          <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+            تم حجب المحتوى تلقائياً عند مغادرة النافذة أو محاولة التقاط الشاشة.
+          </p>
+          {captureBlackoutUntil <= Date.now() && (
+            <button
+              type="button"
+              onClick={() => setPrivacyShieldActive(false)}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black transition cursor-pointer"
+            >
+              استئناف المشاهدة
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

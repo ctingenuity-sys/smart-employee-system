@@ -99,7 +99,20 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<{ uid: str
   return { uid: payload.sub, email: payload.email };
 }
 
-const EMAIL_REGEX = /^[^\s@<>()[\]\\.,;:\s@"]+@[^\s@<>()[\]\\.,;:\s@"]+\.[^\s@]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+function isValidEmailSyntax(email: string): boolean {
+  if (!email || email.length > 254) return false;
+  if (!EMAIL_REGEX.test(email)) return false;
+  const atIndex = email.indexOf('@');
+  if (atIndex <= 0) return false;
+  const local = email.slice(0, atIndex);
+  const tld = email.slice(email.lastIndexOf('.') + 1);
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (!tld || tld.length < 2) return false;
+  return true;
+}
 const VALID_CATEGORIES = new Set<EmailCategory>([
   'schedule',
   'swap',
@@ -160,7 +173,7 @@ function getSmtpConfig() {
     process.env.SMTP_FROM_NAME || 'نظام جدول قسم الأشعة - مستشفى الجدعاني',
     120
   );
-  const configured = Boolean(user && pass && EMAIL_REGEX.test(user));
+  const configured = Boolean(user && pass && isValidEmailSyntax(user));
   return { user, pass, host, port, fromName, configured };
 }
 
@@ -350,7 +363,7 @@ function createSmtpTransporter(cfg: ReturnType<typeof getSmtpConfig>) {
 
 function isLikelyFakeEmail(email: string): boolean {
   const low = email.toLowerCase().trim();
-  if (!EMAIL_REGEX.test(low)) return true;
+  if (!isValidEmailSyntax(low)) return true;
   if (
     low.endsWith('.local') ||
     low.endsWith('.test') ||

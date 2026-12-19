@@ -657,11 +657,12 @@ const SupervisorCertificates: React.FC = () => {
           const qLogs = query(
             collection(db, 'attendance_logs'),
             where('date', '>=', startOfMonth),
-            where('type', '==', 'IN')
+            where('date', '<', nextMonth)
           );
           const logsSnap = await getDocs(qLogs);
           logsSnap.docs.forEach((d) => {
             const data = d.data() as any;
+            if (data.type !== 'IN') return;
             if (!data.date || data.date < startOfMonth || data.date >= nextMonth) return;
             if (data.userId && countsByUid[data.userId]) {
               countsByUid[data.userId].punches += 1;
@@ -976,6 +977,22 @@ const SupervisorCertificates: React.FC = () => {
     }
   };
 
+  const resolveFreshEmployeeEmail = async (uid: string): Promise<string> => {
+    try {
+      const snap = await getDoc(doc(db, 'users', uid));
+      if (snap.exists()) {
+        const freshEmail = String(snap.data()?.email || '').trim().toLowerCase();
+        if (freshEmail) return freshEmail;
+      }
+    } catch {
+      // Fallback to in-memory staff list if direct read fails
+    }
+    const cached =
+      deptUsers.find(u => u.id === uid || (u as any).uid === uid) ||
+      allUsers.find(u => u.id === uid || (u as any).uid === uid);
+    return String(cached?.email || '').trim().toLowerCase();
+  };
+
   // Save Certificate Record to Firestore (optionally with or without sending employee notification)
   const handleSaveCertificate = async (sendNotification: boolean) => {
     if (!config.recipientName.trim()) {
@@ -1019,9 +1036,7 @@ const SupervisorCertificates: React.FC = () => {
 
       let emailNote = '';
       if (willNotify && sendCertEmail) {
-        const targetEmp = deptUsers.find(u => u.id === selectedUserId || (u as any).uid === selectedUserId)
-          || allUsers.find(u => u.id === selectedUserId || (u as any).uid === selectedUserId);
-        const targetEmail = (targetEmp?.email || '').trim();
+        const targetEmail = await resolveFreshEmployeeEmail(selectedUserId);
         if (targetEmail) {
           const emailRes = await sendOptionalEmail({
             category: 'certificate',
@@ -1041,7 +1056,13 @@ const SupervisorCertificates: React.FC = () => {
             actionPath: '/user/dashboard',
             actionLabel: isAr ? 'الدخول للنظام' : 'Open Portal',
           });
-          emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+          if (emailRes.ok && (emailRes.sent || 0) === 0) {
+            emailNote = isAr
+              ? ` (الإيميل المسجل غير صالح أو تجريبي: ${targetEmail})`
+              : ` (Stored email is invalid/placeholder: ${targetEmail})`;
+          } else {
+            emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+          }
         } else {
           emailNote = isAr ? ' (لا يوجد إيميل مسجل للموظف)' : ' (No email on file)';
         }
@@ -1084,9 +1105,7 @@ const SupervisorCertificates: React.FC = () => {
       setIssuedHistory((prev) => prev.map((item) => (item.id === rec.id ? { ...item, notifiedEmployee: true } : item)));
       let emailNote = '';
       if (sendCertEmail) {
-        const targetEmp = deptUsers.find(u => u.id === rec.toUserId || (u as any).uid === rec.toUserId)
-          || allUsers.find(u => u.id === rec.toUserId || (u as any).uid === rec.toUserId);
-        const targetEmail = (targetEmp?.email || '').trim();
+        const targetEmail = await resolveFreshEmployeeEmail(rec.toUserId);
         if (targetEmail) {
           const emailRes = await sendOptionalEmail({
             category: 'certificate',
@@ -1105,7 +1124,15 @@ const SupervisorCertificates: React.FC = () => {
             actionPath: '/user/dashboard',
             actionLabel: isAr ? 'الدخول للنظام' : 'Open Portal',
           });
-          emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+          if (emailRes.ok && (emailRes.sent || 0) === 0) {
+            emailNote = isAr
+              ? ` (الإيميل المسجل غير صالح أو تجريبي: ${targetEmail})`
+              : ` (Stored email is invalid/placeholder: ${targetEmail})`;
+          } else {
+            emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+          }
+        } else {
+          emailNote = isAr ? ' (لا يوجد إيميل مسجل للموظف)' : ' (No email on file)';
         }
       }
       setToast({ msg: (isAr ? `تم إرسال إشعار التهنئة إلى ${rec.toUserName} 🎉` : `Notification sent to ${rec.toUserName}`) + emailNote, type: 'success' });

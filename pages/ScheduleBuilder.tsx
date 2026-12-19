@@ -26,6 +26,7 @@ import Loading from '../components/Loading';
 import Toast from '../components/Toast';
 import Modal from '../components/Modal';
 import EmailSendToggle from '../components/EmailSendToggle';
+import EmailRecipientsModal, { getUniqueDeliverableEmails } from '../components/EmailRecipientsModal';
 import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 // @ts-ignore
 import { useNavigate } from 'react-router-dom';
@@ -467,6 +468,8 @@ const ScheduleBuilder: React.FC = () => {
     };
     const [mergeMode, setMergeMode] = useState(false); 
     const [sendScheduleEmail, setSendScheduleEmail] = useState(false);
+    const [customScheduleEmailRecipients, setCustomScheduleEmailRecipients] = useState<string[] | null>(null);
+    const [isScheduleRecipientsModalOpen, setIsScheduleRecipientsModalOpen] = useState(false);
     const [scheduleNote, setScheduleNote] = useState(''); 
     const [doctorScheduleNote, setDoctorScheduleNote] = useState('');
     const [ramadanScheduleNote, setRamadanScheduleNote] = useState('');
@@ -1330,28 +1333,35 @@ const ScheduleBuilder: React.FC = () => {
 
             let emailNote = '';
             if (sendScheduleEmail) {
-                const recipients = employees.map(e => (e.email || '').trim()).filter(Boolean);
                 const isAr = language === 'ar';
-                const emailRes = await sendOptionalEmail({
-                    category: 'schedule',
-                    recipients,
-                    subject: mergeMode
-                        ? (isAr ? `تحديث جدول المناوبات — ${publishMonth}` : `Schedule Updated — ${publishMonth}`)
-                        : (isAr ? `نشر جدول المناوبات الجديد — ${publishMonth}` : `New Schedule Published — ${publishMonth}`),
-                    title: mergeMode
-                        ? (isAr ? 'تم تحديث جدول المناوبات' : 'Duty Schedule Updated')
-                        : (isAr ? 'تم نشر جدول المناوبات' : 'Duty Schedule Published'),
-                    body: isAr
-                        ? `تم ${mergeMode ? 'دمج وتحديث' : 'نشر وتثبيت'} جدول المناوبات لشهر ${publishMonth}. يرجى الدخول إلى النظام للاطلاع على وردياتك ومواعيد عملك.`
-                        : `The duty schedule for ${publishMonth} has been ${mergeMode ? 'updated' : 'published'}. Please open the portal to view your shifts.`,
-                    details: [
-                        { label: isAr ? 'الشهر' : 'Month', value: publishMonth },
-                        { label: isAr ? 'العملية' : 'Action', value: mergeMode ? (isAr ? 'تحديث ودمج' : 'Merge & Update') : (isAr ? 'نشر رسمي' : 'Official Publish') },
-                    ],
-                    actionPath: '/user/schedule',
-                    actionLabel: isAr ? 'عرض جدولي الآن' : 'View My Schedule',
-                });
-                emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+                const allValidEmails = getUniqueDeliverableEmails(employees);
+                const recipients = customScheduleEmailRecipients === null
+                    ? allValidEmails
+                    : customScheduleEmailRecipients;
+                if (recipients.length === 0) {
+                    emailNote = isAr ? ' (لم يتم تحديد أي مستلم بإيميل صالح)' : ' (No valid email recipients selected)';
+                } else {
+                    const emailRes = await sendOptionalEmail({
+                        category: 'schedule',
+                        recipients,
+                        subject: mergeMode
+                            ? (isAr ? `تحديث جدول المناوبات — ${publishMonth}` : `Schedule Updated — ${publishMonth}`)
+                            : (isAr ? `نشر جدول المناوبات الجديد — ${publishMonth}` : `New Schedule Published — ${publishMonth}`),
+                        title: mergeMode
+                            ? (isAr ? 'تم تحديث جدول المناوبات' : 'Duty Schedule Updated')
+                            : (isAr ? 'تم نشر جدول المناوبات' : 'Duty Schedule Published'),
+                        body: isAr
+                            ? `تم ${mergeMode ? 'دمج وتحديث' : 'نشر وتثبيت'} جدول المناوبات لشهر ${publishMonth}. يرجى الدخول إلى النظام للاطلاع على وردياتك ومواعيد عملك.`
+                            : `The duty schedule for ${publishMonth} has been ${mergeMode ? 'updated' : 'published'}. Please open the portal to view your shifts.`,
+                        details: [
+                            { label: isAr ? 'الشهر' : 'Month', value: publishMonth },
+                            { label: isAr ? 'العملية' : 'Action', value: mergeMode ? (isAr ? 'تحديث ودمج' : 'Merge & Update') : (isAr ? 'نشر رسمي' : 'Official Publish') },
+                        ],
+                        actionPath: '/user/schedule',
+                        actionLabel: isAr ? 'عرض جدولي الآن' : 'View My Schedule',
+                    });
+                    emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+                }
             }
 
             setToast({
@@ -1474,6 +1484,28 @@ const ScheduleBuilder: React.FC = () => {
                             labelAr="إرسال بالإيميل"
                             labelEn="Email staff"
                         />
+
+                        {sendScheduleEmail && (() => {
+                            const validCount = getUniqueDeliverableEmails(employees).length;
+                            const chosenCount = customScheduleEmailRecipients === null
+                                ? validCount
+                                : customScheduleEmailRecipients.length;
+                            return (
+                                <button
+                                    type="button"
+                                    onClick={() => setIsScheduleRecipientsModalOpen(true)}
+                                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                                    title={language === 'ar' ? 'اختر الموظفين الذين ستصلهم رسالة الإيميل' : 'Choose which employees receive the email'}
+                                >
+                                    <i className="fas fa-user-check text-[10px]"></i>
+                                    <span>
+                                        {language === 'ar'
+                                            ? `المستلمون (${chosenCount}/${validCount})`
+                                            : `Recipients (${chosenCount}/${validCount})`}
+                                    </span>
+                                </button>
+                            );
+                        })()}
 
                         <button 
                             onClick={handlePublishSchedule} 
@@ -2022,6 +2054,21 @@ const ScheduleBuilder: React.FC = () => {
                     isDark={false}
                 />
             )}
+
+            <EmailRecipientsModal
+                isOpen={isScheduleRecipientsModalOpen}
+                onClose={() => setIsScheduleRecipientsModalOpen(false)}
+                users={employees}
+                selectedEmails={
+                    customScheduleEmailRecipients === null
+                        ? getUniqueDeliverableEmails(employees)
+                        : customScheduleEmailRecipients
+                }
+                onChangeSelectedEmails={setCustomScheduleEmailRecipients}
+                isAr={language === 'ar'}
+                titleAr="اختيار موظفي إرسال الجدول بالإيميل"
+                titleEn="Select Schedule Email Recipients"
+            />
 
         </div>
     );

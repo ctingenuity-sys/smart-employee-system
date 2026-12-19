@@ -8,6 +8,7 @@ import Toast from '../components/Toast';
 import Modal from '../components/Modal';
 import VoiceInput from '../components/VoiceInput';
 import EmailSendToggle from '../components/EmailSendToggle';
+import EmailRecipientsModal, { getUniqueDeliverableEmails } from '../components/EmailRecipientsModal';
 import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDepartment } from '../contexts/DepartmentContext';
@@ -112,6 +113,15 @@ const CommunicationPage: React.FC = () => {
     const [newAnnouncePriority, setNewAnnouncePriority] = useState<'normal' | 'urgent' | 'critical'>('normal');
     const [isPostingAnnounce, setIsPostingAnnounce] = useState(false);
     const [sendAnnounceEmail, setSendAnnounceEmail] = useState(false);
+    const [customAnnounceEmails, setCustomAnnounceEmails] = useState<string[] | null>(null);
+    const [isAnnounceRecipientsModalOpen, setIsAnnounceRecipientsModalOpen] = useState(false);
+    const [announcePickerUsers, setAnnouncePickerUsers] = useState<User[]>([]);
+    const [loadingAnnouncePickerUsers, setLoadingAnnouncePickerUsers] = useState(false);
+
+    useEffect(() => {
+        setAnnouncePickerUsers([]);
+        setCustomAnnounceEmails(null);
+    }, [selectedDepartmentId]);
 
     const [isPrinting, setIsPrinting] = useState(false);
 
@@ -493,46 +503,59 @@ const CommunicationPage: React.FC = () => {
             let emailNote = '';
             if (sendAnnounceEmail) {
                 const isAr = dir === 'rtl';
-                const targetUsers = users.filter(u =>
-                    !selectedDepartmentId ||
-                    u.departmentId === selectedDepartmentId ||
-                    (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
-                );
-                let recipients = targetUsers.map(u => (u.email || '').trim()).filter(Boolean);
-                if (recipients.length === 0 && selectedDepartmentId) {
-                    try {
-                        const qSnap = await getDocs(query(collection(db, 'users'), where('departmentId', '==', selectedDepartmentId)));
-                        recipients = qSnap.docs.map(d => String(d.data()?.email || '').trim()).filter(Boolean);
-                    } catch {
-                        // Ignore fallback lookup error
+                const baseUsers = announcePickerUsers.length > 0
+                    ? announcePickerUsers
+                    : users.filter(u =>
+                        !selectedDepartmentId ||
+                        u.departmentId === selectedDepartmentId ||
+                        (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                    );
+                let recipients: string[] = [];
+                if (customAnnounceEmails !== null) {
+                    recipients = customAnnounceEmails;
+                } else {
+                    recipients = getUniqueDeliverableEmails(baseUsers);
+                    if (recipients.length === 0 && selectedDepartmentId) {
+                        try {
+                            const qSnap = await getDocs(query(collection(db, 'users'), where('departmentId', '==', selectedDepartmentId)));
+                            const fetched = qSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) } as User));
+                            recipients = getUniqueDeliverableEmails(fetched);
+                        } catch {
+                            // Ignore fallback lookup error
+                        }
                     }
                 }
-                const prioLabel =
-                    newAnnouncePriority === 'critical'
-                        ? (isAr ? 'عاجل جداً / حرج' : 'Critical')
-                        : newAnnouncePriority === 'urgent'
-                        ? (isAr ? 'عاجل' : 'Urgent')
-                        : (isAr ? 'عادي' : 'Normal');
-                const emailRes = await sendOptionalEmail({
-                    category: 'announcement',
-                    recipients,
-                    subject: `${newAnnouncePriority === 'critical' ? '🚨 ' : ''}${newAnnounceTitle.trim()}`,
-                    title: newAnnounceTitle.trim(),
-                    body: newAnnounceContent.trim(),
-                    details: [
-                        { label: isAr ? 'الأهمية' : 'Priority', value: prioLabel },
-                        { label: isAr ? 'بواسطة' : 'Posted By', value: userName },
-                    ],
-                    actionPath: '/communications',
-                    actionLabel: isAr ? 'عرض التعميم في النظام' : 'View Announcement',
-                });
-                emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+                if (recipients.length === 0) {
+                    emailNote = isAr ? ' (لم يتم تحديد أي مستلم بإيميل صالح)' : ' (No valid email recipients selected)';
+                } else {
+                    const prioLabel =
+                        newAnnouncePriority === 'critical'
+                            ? (isAr ? 'عاجل جداً / حرج' : 'Critical')
+                            : newAnnouncePriority === 'urgent'
+                            ? (isAr ? 'عاجل' : 'Urgent')
+                            : (isAr ? 'عادي' : 'Normal');
+                    const emailRes = await sendOptionalEmail({
+                        category: 'announcement',
+                        recipients,
+                        subject: `${newAnnouncePriority === 'critical' ? '🚨 ' : ''}${newAnnounceTitle.trim()}`,
+                        title: newAnnounceTitle.trim(),
+                        body: newAnnounceContent.trim(),
+                        details: [
+                            { label: isAr ? 'الأهمية' : 'Priority', value: prioLabel },
+                            { label: isAr ? 'بواسطة' : 'Posted By', value: userName },
+                        ],
+                        actionPath: '/communications',
+                        actionLabel: isAr ? 'عرض التعميم في النظام' : 'View Announcement',
+                    });
+                    emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+                }
             }
 
             setNewAnnounceTitle('');
             setNewAnnounceContent('');
             setNewAnnouncePriority('normal');
             setSendAnnounceEmail(false);
+            setCustomAnnounceEmails(null);
             setToast({ msg: t('comm.ann.post') + ' ' + (t('success') || 'بنجاح') + emailNote, type: 'success' });
         } catch (err) {
             console.error("Error adding announcement:", err);
@@ -1769,9 +1792,50 @@ const CommunicationPage: React.FC = () => {
                                             onChange={setSendAnnounceEmail}
                                             isAr={dir === 'rtl'}
                                             className="w-full justify-center"
-                                            labelAr="إرسال التعميم لموظفي القسم بالإيميل أيضاً (اختياري)"
-                                            labelEn="Also email department staff (optional)"
+                                            labelAr="إرسال التعميم بالإيميل أيضاً (اختياري)"
+                                            labelEn="Also email announcement (optional)"
                                         />
+
+                                        {sendAnnounceEmail && (() => {
+                                            const deptUsers = users.filter(u =>
+                                                !selectedDepartmentId ||
+                                                u.departmentId === selectedDepartmentId ||
+                                                (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                                            );
+                                            const sourceUsers = announcePickerUsers.length > 0 ? announcePickerUsers : deptUsers;
+                                            const validCount = getUniqueDeliverableEmails(sourceUsers).length;
+                                            const chosenCount = customAnnounceEmails === null ? validCount : customAnnounceEmails.length;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        setIsAnnounceRecipientsModalOpen(true);
+                                                        if (deptUsers.length > 0) {
+                                                            setAnnouncePickerUsers(deptUsers);
+                                                        } else if (selectedDepartmentId) {
+                                                            setLoadingAnnouncePickerUsers(true);
+                                                            try {
+                                                                const qSnap = await getDocs(query(collection(db, 'users'), where('departmentId', '==', selectedDepartmentId)));
+                                                                const fetched = qSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) } as User));
+                                                                setAnnouncePickerUsers(fetched);
+                                                            } catch {
+                                                                // ignore
+                                                            } finally {
+                                                                setLoadingAnnouncePickerUsers(false);
+                                                            }
+                                                        }
+                                                    }}
+                                                    className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
+                                                >
+                                                    <i className="fas fa-user-check"></i>
+                                                    <span>
+                                                        {dir === 'rtl'
+                                                            ? `اختيار المستلمين (${chosenCount}/${validCount})`
+                                                            : `Choose Recipients (${chosenCount}/${validCount})`}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })()}
 
                                         <button
                                             type="submit"
@@ -2208,6 +2272,37 @@ const CommunicationPage: React.FC = () => {
                     </button>
                 </div>
             </Modal>
+            <EmailRecipientsModal
+                isOpen={isAnnounceRecipientsModalOpen}
+                onClose={() => setIsAnnounceRecipientsModalOpen(false)}
+                users={
+                    announcePickerUsers.length > 0
+                        ? announcePickerUsers
+                        : users.filter(u =>
+                            !selectedDepartmentId ||
+                            u.departmentId === selectedDepartmentId ||
+                            (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                        )
+                }
+                selectedEmails={
+                    customAnnounceEmails === null
+                        ? getUniqueDeliverableEmails(
+                            announcePickerUsers.length > 0
+                                ? announcePickerUsers
+                                : users.filter(u =>
+                                    !selectedDepartmentId ||
+                                    u.departmentId === selectedDepartmentId ||
+                                    (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                                )
+                        )
+                        : customAnnounceEmails
+                }
+                onChangeSelectedEmails={setCustomAnnounceEmails}
+                isAr={dir === 'rtl'}
+                titleAr="اختيار مستلمي التعميم بالإيميل"
+                titleEn="Select Announcement Email Recipients"
+                loadingUsers={loadingAnnouncePickerUsers}
+            />
         </div>
     );
 };

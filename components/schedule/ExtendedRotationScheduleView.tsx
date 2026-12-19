@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     ExtendedScheduleConfig,
     ExtendedShiftGroup,
     ExtendedDayAssignment,
     ExtendedTrimMode,
+    FridayScheduleRow,
     ModalityColumn,
+    ScheduleColumn,
     User,
 } from '../../types';
 import {
@@ -14,10 +16,14 @@ import {
     formatCompactShift,
     generateExtendedRotationSchedule,
     getSaudiWorkdaySlot,
+    toMinutes,
     trimShiftToShortDay,
 } from '../../utils/extendedScheduleGenerator';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { printExtendedRotationSchedule } from '../../utils/schedulePrintGenerators';
+import { FridayEntryShift, getFridayShiftsForDate } from '../../utils/coverageAnalytics';
+import { normalizeStaffName } from '../../utils/staffUtils';
 
 interface ExtendedRotationScheduleViewProps {
     config: ExtendedScheduleConfig;
@@ -33,6 +39,12 @@ interface ExtendedRotationScheduleViewProps {
     generalAssignedMap?: Map<string, string>;
     onMoveFromGeneralToExtended?: (userId: string, targetGroupId: string) => void;
     onOpenStaffHistory?: (staffNameOrUser: string | any) => void;
+    fridayData?: FridayScheduleRow[];
+    fridayColumns?: ScheduleColumn[];
+    ramadanFridayData?: FridayScheduleRow[];
+    ramadanFridayColumns?: ScheduleColumn[];
+    ramadanStartDate?: string;
+    ramadanEndDate?: string;
 }
 
 const DAY_AR = ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
@@ -137,6 +149,12 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
     generalAssignedMap,
     onMoveFromGeneralToExtended,
     onOpenStaffHistory,
+    fridayData = [],
+    fridayColumns = [],
+    ramadanFridayData = [],
+    ramadanFridayColumns = [],
+    ramadanStartDate = '',
+    ramadanEndDate = '',
 }) => {
     const { language, dir } = useLanguage();
     const isAr = language === 'ar' || dir === 'rtl';
@@ -156,10 +174,75 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
         targetGroupId: string;
     } | null>(null);
 
+    const [showPrintModal, setShowPrintModal] = useState(false);
+    const [printLayout, setPrintLayout] = useState<'full_month' | 'biweekly_split'>('full_month');
+    const [printShowLoc, setPrintShowLoc] = useState(true);
+    const [printShowTotals, setPrintShowTotals] = useState(true);
+    const [printShowSigs, setPrintShowSigs] = useState(true);
+    const [printGroupByShift, setPrintGroupByShift] = useState(true);
+    const [printIncludeFriday, setPrintIncludeFriday] = useState(true);
+
+    useEffect(() => {
+        const openPrint = () => {
+            if (config.entries.length > 0) {
+                setShowPrintModal(true);
+            }
+        };
+        window.addEventListener('schedule-open-extended-print', openPrint);
+        return () => window.removeEventListener('schedule-open-extended-print', openPrint);
+    }, [config.entries.length]);
+
     const effectiveStart = config.startDate || globalStartDate;
     const effectiveEnd = config.endDate || globalEndDate;
 
     const allDates = useMemo(() => enumerateDateRange(effectiveStart, effectiveEnd), [effectiveStart, effectiveEnd]);
+
+    const hasFridayData = fridayData.length > 0 || ramadanFridayData.length > 0;
+    const fridayShiftsByDate = useMemo(() => {
+        const map = new Map<string, FridayEntryShift[]>();
+        if (!hasFridayData) return map;
+        const friDates = allDates.filter(d => getSaudiWorkdaySlot(d) === -1);
+        friDates.forEach(dStr => {
+            const list = getFridayShiftsForDate({
+                dateStr: dStr,
+                fridayData,
+                fridayColumns,
+                ramadanFridayData,
+                ramadanFridayColumns,
+                ramadanStartDate,
+                ramadanEndDate,
+                fridayDatesInRange: friDates,
+            });
+            if (list.length > 0) map.set(dStr, list);
+        });
+        return map;
+    }, [
+        hasFridayData,
+        allDates,
+        fridayData,
+        fridayColumns,
+        ramadanFridayData,
+        ramadanFridayColumns,
+        ramadanStartDate,
+        ramadanEndDate,
+    ]);
+
+    const getEntryFridayShifts = (entry: { userId?: string; name: string }, dStr: string): FridayEntryShift[] => {
+        const allForDate = fridayShiftsByDate.get(dStr);
+        if (!allForDate || allForDate.length === 0) return [];
+        const normName = normalizeStaffName(entry.name);
+        return allForDate.filter(sh => {
+            if (entry.userId && sh.userId && entry.userId === sh.userId) return true;
+            return Boolean(normName && normalizeStaffName(sh.name) === normName);
+        });
+    };
+
+    const getShiftDurationHoursSafe = (startTime: string, endTime: string): number => {
+        const s = toMinutes(startTime);
+        const e = toMinutes(endTime);
+        if (s === e) return 0;
+        return Math.round((((e > s ? e - s : 1440 - s + e) / 60) * 10)) / 10;
+    };
 
     const locationSuggestions = useMemo(() => {
         const set = new Set<string>();
@@ -1452,13 +1535,23 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 <button
                                     type="button"
                                     onClick={() => handleRegenerate()}
-                                    className="print:hidden inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1 rounded-lg text-[11px] font-black shadow-2xs transition-all"
+                                    className="print:hidden inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1 rounded-lg text-[11px] font-black shadow-2xs transition-all cursor-pointer"
                                     title={isAr ? 'إعادة حساب وتوليد الجدول بناءً على الأسماء والإعدادات الحالية' : 'Recalculate and regenerate matrix with current staff & settings'}
                                 >
                                     <i className="fas fa-sync-alt"></i>
                                     {isAr ? 'إعادة توليد الجدول' : 'Regenerate Schedule'}
                                 </button>
                             )}
+                            <button
+                                type="button"
+                                disabled={filteredEntries.length === 0}
+                                onClick={() => setShowPrintModal(true)}
+                                className="print:hidden inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white px-3 py-1 rounded-lg text-[11px] font-black shadow-2xs transition-all cursor-pointer"
+                                title={isAr ? 'طباعة جدول الشهر الممتد بشكل واضح ومقروء (A4 عرضي)' : 'Print full extended month schedule cleanly (A4 Landscape)'}
+                            >
+                                <i className="fas fa-print"></i>
+                                {isAr ? 'طباعة الجدول' : 'Print Schedule'}
+                            </button>
                         </div>
                         <div className="flex flex-wrap items-center gap-3 font-bold">
                             <span className="inline-flex items-center gap-1.5">
@@ -1473,10 +1566,17 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 <span className="w-3 h-3 rounded bg-rose-100 border border-rose-300"></span>
                                 {isAr ? 'أوف دوّار (OFF)' : 'Rotating OFF'}
                             </span>
-                            <span className="inline-flex items-center gap-1.5 text-slate-500">
-                                <span className="w-3 h-3 rounded bg-slate-200 border border-slate-300"></span>
-                                {isAr ? 'الجمعة (جدول منفصل)' : 'Friday (Separate)'}
-                            </span>
+                            {hasFridayData ? (
+                                <span className="inline-flex items-center gap-1.5 text-amber-800">
+                                    <span className="w-3 h-3 rounded bg-amber-100 border border-amber-500"></span>
+                                    {isAr ? 'دوام الجمعة (من جدول الجمع)' : 'Friday Duty (Roster)'}
+                                </span>
+                            ) : (
+                                <span className="inline-flex items-center gap-1.5 text-slate-500">
+                                    <span className="w-3 h-3 rounded bg-slate-200 border border-slate-300"></span>
+                                    {isAr ? 'الجمعة (جدول منفصل)' : 'Friday (Separate)'}
+                                </span>
+                            )}
                         </div>
                     </div>
 
@@ -1519,6 +1619,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                     let offCount = 0;
                                     let shortCount = 0;
                                     let workDays = 0;
+                                    let friCount = 0;
 
                                     Object.values(entry.days).forEach(day => {
                                         if (day.status === 'off') offCount++;
@@ -1528,6 +1629,20 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                             if (day.status === 'work_8') shortCount++;
                                         }
                                     });
+
+                                    if (hasFridayData) {
+                                        allDates.forEach(dStr => {
+                                            if (getSaudiWorkdaySlot(dStr) !== -1) return;
+                                            const fShifts = getEntryFridayShifts(entry, dStr);
+                                            if (fShifts.length > 0) {
+                                                friCount++;
+                                                fShifts.forEach(sh => {
+                                                    totalHours += getShiftDurationHoursSafe(sh.startTime, sh.endTime);
+                                                });
+                                            }
+                                        });
+                                        totalHours = Math.round(totalHours * 10) / 10;
+                                    }
 
                                     const initGrp = config.groups.find(g => g.id === entry.initialGroupId);
                                     const initTheme = getGroupColor(entry.initialGroupId);
@@ -1570,17 +1685,39 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                 </div>
                                                 <div className="text-[9px] text-slate-500">
                                                     {workDays}{isAr ? 'د' : 'd'} / {offCount}{isAr ? 'أوف' : 'OFF'}
-                                                    {shortCount > 0 ? ` / ${shortCount}×8${isAr ? 'س' : 'h'}` : ''}
+                                                    {friCount > 0 ? ` / ${friCount}${isAr ? 'ج' : 'F'}` : ''}
+                                                    {shortCount > 0 && friCount === 0 ? ` / ${shortCount}×8${isAr ? 'س' : 'h'}` : ''}
                                                 </div>
                                             </td>
                                             {allDates.map(dStr => {
                                                 const isFri = getSaudiWorkdaySlot(dStr) === -1;
                                                 if (isFri) {
+                                                    const fShifts = hasFridayData ? getEntryFridayShifts(entry, dStr) : [];
+                                                    if (fShifts.length > 0) {
+                                                        return (
+                                                            <td
+                                                                key={dStr}
+                                                                className="bg-amber-100 text-amber-950 text-center border-s border-amber-400 px-0.5 py-1"
+                                                                title={fShifts
+                                                                    .map(sh => `${isAr ? 'الجمعة' : 'Friday'}${sh.shiftLabel ? ` (${sh.shiftLabel})` : ''}: ${sh.startTime} - ${sh.endTime}${sh.note ? ` — ${sh.note}` : ''}`)
+                                                                    .join('\n')}
+                                                            >
+                                                                {fShifts.map((sh, sIdx) => (
+                                                                    <div key={sIdx} className="font-mono text-[8.5px] font-black leading-tight tracking-tighter tabular-nums">
+                                                                        {formatCompactShift(sh.startTime, sh.endTime)}
+                                                                    </div>
+                                                                ))}
+                                                                <div className="text-[7.5px] font-black text-amber-800 leading-none mt-0.5">
+                                                                    {isAr ? 'جمعة' : 'Fri'}
+                                                                </div>
+                                                            </td>
+                                                        );
+                                                    }
                                                     return (
                                                         <td
                                                             key={dStr}
                                                             className="bg-slate-100/90 text-slate-400 text-center border-s border-slate-200 text-[9px] font-bold"
-                                                            title={isAr ? 'الجمعة لها جدول منفصل' : 'Friday has a separate roster'}
+                                                            title={hasFridayData ? (isAr ? 'لا توجد نوباتجية جمعة' : 'No Friday shift') : (isAr ? 'الجمعة لها جدول منفصل' : 'Friday has a separate roster')}
                                                         >
                                                             {isAr ? 'جمعة' : 'Fri'}
                                                         </td>
@@ -1667,6 +1804,27 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                     {allDates.map(dStr => {
                                         const isFri = getSaudiWorkdaySlot(dStr) === -1;
                                         if (isFri) {
+                                            if (hasFridayData) {
+                                                const friAll = fridayShiftsByDate.get(dStr) || [];
+                                                const matchedCount = filteredEntries.filter(e => getEntryFridayShifts(e, dStr).length > 0).length;
+                                                const totalUnique = new Set(friAll.map(s => s.userId || normalizeStaffName(s.name))).size;
+                                                if (matchedCount > 0 || totalUnique > 0) {
+                                                    return (
+                                                        <td
+                                                            key={dStr}
+                                                            className="bg-amber-50 text-center border-s border-amber-300 py-1 px-0.5 tabular-nums"
+                                                            title={isAr ? `من الممتد: ${matchedCount} | إجمالي جدول الجمعة: ${totalUnique}` : `Extended on Friday: ${matchedCount} | Total Friday roster: ${totalUnique}`}
+                                                        >
+                                                            <div className="text-[10px] text-amber-800 leading-tight font-black">
+                                                                {matchedCount}
+                                                            </div>
+                                                            <div className="text-[7.5px] text-amber-700 leading-none">
+                                                                /{totalUnique} {isAr ? 'ج' : 'F'}
+                                                            </div>
+                                                        </td>
+                                                    );
+                                                }
+                                            }
                                             return (
                                                 <td
                                                     key={dStr}
@@ -1731,6 +1889,200 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
             <div className="hidden print:block mt-4">
                 <PrintFooter />
             </div>
+
+            {/* Print Options Modal */}
+            {showPrintModal && (
+                <div
+                    className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+                    dir={isAr ? 'rtl' : 'ltr'}
+                    onClick={() => setShowPrintModal(false)}
+                >
+                    <div
+                        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center">
+                                    <i className="fas fa-print text-sm"></i>
+                                </div>
+                                <div>
+                                    <h3 className="text-sm font-black">
+                                        {isAr ? 'طباعة جدول الشهر الممتد' : 'Print Extended Month Schedule'}
+                                    </h3>
+                                    <p className="text-[11px] text-slate-300 tabular-nums">
+                                        {effectiveStart} → {effectiveEnd} ({allDates.length} {isAr ? 'يوم' : 'days'}) · {filteredEntries.length} {isAr ? 'موظف' : 'staff'}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowPrintModal(false)}
+                                className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+                            >
+                                <i className="fas fa-times"></i>
+                            </button>
+                        </div>
+
+                        <div className="p-5 space-y-4">
+                            <div>
+                                <div className="text-xs font-black text-slate-800 mb-2">
+                                    {isAr ? 'اختر شكل الطباعة (A4 عرضي):' : 'Choose print layout (A4 Landscape):'}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setPrintLayout('full_month')}
+                                        className={`p-3 rounded-xl border-2 text-start transition-all cursor-pointer ${
+                                            printLayout === 'full_month'
+                                                ? 'border-indigo-600 bg-indigo-50/70'
+                                                : 'border-slate-200 hover:border-slate-300 bg-white'
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between mb-1">
+                                            <span className="text-xs font-black text-slate-900">
+                                                {isAr ? 'الشهر كامل (صفحة واحدة)' : 'Full Month (1 Page)'}
+                                            </span>
+                                            <i className={`fas fa-check-circle text-sm ${printLayout === 'full_month' ? 'text-indigo-600' : 'text-slate-200'}`}></i>
+                                        </div>
+                                        <p className="text-[10px] text-slate-600 leading-relaxed">
+                                            {isAr
+                                                ? 'جميع أيام الشهر من أول يوم لآخر يوم في ورقة A4 عرضية واحدة بدون أي قص.'
+                                                : 'Every day of the month fits cleanly on a single A4 Landscape sheet.'}
+                                        </p>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setPrintLayout('biweekly_split')}
+                                        className={`p-3 rounded-xl border-2 text-start transition-all cursor-pointer ${
+                                            printLayout === 'biweekly_split'
+                                                ? 'border-indigo-600 bg-indigo-50/70'
+                                                : 'border-slate-200 hover:border-slate-300 bg-white'
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between mb-1">
+                                            <span className="text-xs font-black text-slate-900">
+                                                {isAr ? 'مقسّم صفحتين (خط أكبر)' : 'Split 2 Pages (Larger Text)'}
+                                            </span>
+                                            <i className={`fas fa-check-circle text-sm ${printLayout === 'biweekly_split' ? 'text-indigo-600' : 'text-slate-200'}`}></i>
+                                        </div>
+                                        <p className="text-[10px] text-slate-600 leading-relaxed">
+                                            {isAr
+                                                ? 'مثالي للوحة الإعلانات؛ يقسم الشهر إلى نصفين بخط أوضح مع اسم المكان.'
+                                                : 'Ideal for notice boards; splits the month into 2 legible halves.'}
+                                        </p>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="space-y-2 pt-2 border-t border-slate-100">
+                                <div className="text-xs font-black text-slate-800 mb-1.5">
+                                    {isAr ? 'خيارات إضافية:' : 'Display options:'}
+                                </div>
+                                <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={printGroupByShift}
+                                        onChange={e => setPrintGroupByShift(e.target.checked)}
+                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                                    />
+                                    <span>{isAr ? 'تجميع الموظفين حسب الشفت (مع فواصل ملونة واضحة)' : 'Group staff by shift with color-coded headers'}</span>
+                                </label>
+                                <label className={`flex items-center gap-2.5 text-xs font-bold cursor-pointer select-none ${printLayout === 'biweekly_split' ? 'text-slate-700' : 'text-slate-400'}`}>
+                                    <input
+                                        type="checkbox"
+                                        checked={printShowLoc}
+                                        disabled={printLayout !== 'biweekly_split'}
+                                        onChange={e => setPrintShowLoc(e.target.checked)}
+                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+                                    />
+                                    <span>
+                                        {isAr
+                                            ? 'إظهار مكان العمل داخل كل خلية (متاح في وضع الصفحتين)'
+                                            : 'Show unit/location inside each cell (2-page mode)'}
+                                    </span>
+                                </label>
+                                <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={printShowTotals}
+                                        onChange={e => setPrintShowTotals(e.target.checked)}
+                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                                    />
+                                    <span>{isAr ? 'إظهار صف التغطية اليومية (حضور / أوف)' : 'Include daily coverage summary footer row'}</span>
+                                </label>
+                                <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={printShowSigs}
+                                        onChange={e => setPrintShowSigs(e.target.checked)}
+                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                                    />
+                                    <span>{isAr ? 'إظهار خانات التوقيع والاعتماد أسفل الصفحة' : 'Include signature lines at bottom'}</span>
+                                </label>
+                                <label className={`flex items-center gap-2.5 text-xs font-bold cursor-pointer select-none ${hasFridayData ? 'text-amber-900' : 'text-slate-400'}`}>
+                                    <input
+                                        type="checkbox"
+                                        checked={printIncludeFriday && hasFridayData}
+                                        disabled={!hasFridayData}
+                                        onChange={e => setPrintIncludeFriday(e.target.checked)}
+                                        className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 disabled:opacity-50"
+                                    />
+                                    <span>
+                                        {hasFridayData
+                                            ? isAr
+                                                ? `إظهار دوامات الجمعة من جدول الجمع داخل عمود الجمعة (${fridayShiftsByDate.size} جمعة)`
+                                                : `Include Friday shifts from Friday roster (${fridayShiftsByDate.size} Fridays)`
+                                            : isAr
+                                            ? 'إظهار دوامات الجمعة (لا توجد بيانات في جدول الجمع بعد)'
+                                            : 'Include Friday shifts (no Friday roster data yet)'}
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setShowPrintModal(false)}
+                                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200 transition-colors cursor-pointer"
+                            >
+                                {isAr ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    printExtendedRotationSchedule(config, {
+                                        layout: printLayout,
+                                        showLocationInCell: printShowLoc,
+                                        showDailyTotals: printShowTotals,
+                                        showSignatures: printShowSigs,
+                                        groupByShift: printGroupByShift,
+                                        isAr,
+                                        publishMonth,
+                                        effectiveStart,
+                                        effectiveEnd,
+                                        searchTerm,
+                                        fridayData,
+                                        fridayColumns,
+                                        ramadanFridayData,
+                                        ramadanFridayColumns,
+                                        ramadanStartDate,
+                                        ramadanEndDate,
+                                        includeFridayRoster: printIncludeFriday,
+                                    });
+                                    setShowPrintModal(false);
+                                }}
+                                className="inline-flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all cursor-pointer"
+                            >
+                                <i className="fas fa-print"></i>
+                                {isAr ? 'طباعة الآن' : 'Print Now'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

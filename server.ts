@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { createBiometricAttendanceRouter } from './server/biometricAuth.ts';
+import { createEmailRouter } from './server/emailService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -274,6 +275,13 @@ async function startServer() {
   });
 
   app.use('/api/attendance', createBiometricAttendanceRouter());
+  app.use(
+    '/api/email',
+    createEmailRouter({
+      verifyFirebaseIdToken,
+      firebaseProjectId: FIREBASE_PROJECT_ID,
+    })
+  );
 
   app.post('/api/admin/set-passwords', async (req: Request, res: Response) => {
     try {

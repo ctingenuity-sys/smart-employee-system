@@ -22,6 +22,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 // Import the new storage service
 import { uploadFile } from '../../services/storageClient';
 import DocumentScanner from '../../components/DocumentScanner';
+import { checkEmailStatus, sendTestEmail, EmailStatusResponse } from '../../utils/emailService';
 
 // Declare Html5QrcodeScanner from global scope (CDN)
 declare const Html5QrcodeScanner: any;
@@ -429,6 +430,14 @@ const SupervisorEmployees: React.FC = () => {
     const [bulkEmailNotifyInApp, setBulkEmailNotifyInApp] = useState<boolean>(true);
     const [bulkEmailProcessing, setBulkEmailProcessing] = useState<boolean>(false);
     const [bulkEmailReport, setBulkEmailReport] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
+
+    // Email SMTP Status & Test Sender Modal
+    const [isEmailTestModalOpen, setIsEmailTestModalOpen] = useState<boolean>(false);
+    const [emailStatusLoading, setEmailStatusLoading] = useState<boolean>(false);
+    const [emailStatusInfo, setEmailStatusInfo] = useState<EmailStatusResponse | null>(null);
+    const [testEmailTarget, setTestEmailTarget] = useState<string>('');
+    const [testEmailSending, setTestEmailSending] = useState<boolean>(false);
+    const [testEmailResult, setTestEmailResult] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
     const resolveNotificationDeptId = useCallback((targetUser?: Partial<User> | null) => {
         if (targetUser?.departmentId) return targetUser.departmentId;
@@ -1599,6 +1608,21 @@ const SupervisorEmployees: React.FC = () => {
                             >
                                 <i className="fas fa-envelope-open"></i>
                                 <span>{dir === 'rtl' ? 'تعديل الإيميلات للجميع' : 'Bulk Emails'}</span>
+                            </button>
+                            <button
+                                onClick={async () => {
+                                    setIsEmailTestModalOpen(true);
+                                    setTestEmailResult(null);
+                                    setTestEmailTarget(currentUser?.email || auth.currentUser?.email || '');
+                                    setEmailStatusLoading(true);
+                                    const st = await checkEmailStatus(true);
+                                    setEmailStatusInfo(st);
+                                    setEmailStatusLoading(false);
+                                }}
+                                className="bg-sky-600 text-white px-4 py-2 rounded-xl font-bold shadow-lg hover:bg-sky-700 transition-all text-xs flex items-center gap-2 cursor-pointer"
+                            >
+                                <i className="fas fa-paper-plane"></i>
+                                <span>{dir === 'rtl' ? 'فحص واختبار الإيميل' : 'Email Test'}</span>
                             </button>
                             <button 
                                 onClick={() => {
@@ -3571,6 +3595,123 @@ const SupervisorEmployees: React.FC = () => {
                             </div>
                         );
                     })()}
+                </Modal>
+            )}
+
+            {isEmailTestModalOpen && (
+                <Modal
+                    isOpen={isEmailTestModalOpen}
+                    onClose={() => setIsEmailTestModalOpen(false)}
+                    title={dir === 'rtl' ? 'حالة واختبار البريد الإلكتروني (Gmail SMTP)' : 'Email Service Status & Test'}
+                >
+                    <div className="space-y-4 text-sm" dir={dir}>
+                        <div className={`p-3.5 rounded-xl border ${
+                            emailStatusLoading
+                                ? 'bg-slate-50 border-slate-200 text-slate-600 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'
+                                : emailStatusInfo?.configured
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                                : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300'
+                        }`}>
+                            {emailStatusLoading ? (
+                                <div className="flex items-center gap-2 font-bold">
+                                    <i className="fas fa-spinner fa-spin"></i>
+                                    <span>{dir === 'rtl' ? 'جاري التحقق من إعدادات الخادم...' : 'Checking server email configuration...'}</span>
+                                </div>
+                            ) : emailStatusInfo?.configured ? (
+                                <div className="space-y-1">
+                                    <div className="font-black flex items-center gap-2">
+                                        <i className="fas fa-check-circle"></i>
+                                        <span>{dir === 'rtl' ? 'خدمة الإرسال مفعّلة وجاهزة' : 'Email service is configured and ready'}</span>
+                                    </div>
+                                    {emailStatusInfo.fromHint && (
+                                        <div className="text-xs opacity-90">
+                                            {dir === 'rtl' ? 'الحساب المرسل:' : 'Sender:'} <span className="font-mono font-bold">{emailStatusInfo.fromHint}</span>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="space-y-1.5">
+                                    <div className="font-black flex items-center gap-2">
+                                        <i className="fas fa-exclamation-triangle"></i>
+                                        <span>{dir === 'rtl' ? 'خدمة الإرسال غير مفعّلة بعد على الخادم' : 'Email SMTP is not configured yet'}</span>
+                                    </div>
+                                    <p className="text-xs leading-relaxed">
+                                        {dir === 'rtl'
+                                            ? 'لتفعيل الإرسال المجاني عبر Gmail، أضف المتغيرين SMTP_USER (إيميل Gmail الخاص بالقسم) و SMTP_PASS (كلمة مرور التطبيقات App Password المكونة من 16 حرفاً) في إعدادات أسرار الخادم.'
+                                            : 'To enable free Gmail sending, add SMTP_USER and SMTP_PASS (a 16-character Gmail App Password) in your server environment secrets.'}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="space-y-2">
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                                {dir === 'rtl' ? 'أرسل رسالة اختبار إلى:' : 'Send a test email to:'}
+                            </label>
+                            <input
+                                type="email"
+                                value={testEmailTarget}
+                                onChange={e => setTestEmailTarget(e.target.value)}
+                                placeholder="name@gmail.com"
+                                dir="ltr"
+                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm font-mono outline-none focus:ring-2 focus:ring-sky-500"
+                            />
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {dir === 'rtl'
+                                    ? 'جميع الإرسالات في الجداول والطلبات والشهادات والتعاميم والإجراءات اختيارية تماماً وتعمل فقط عند تفعيل خيار الإرسال بالإيميل.'
+                                    : 'All emails across schedules, requests, certificates, memos, and actions are strictly opt-in.'}
+                            </p>
+                        </div>
+
+                        {testEmailResult && (
+                            <div className={`p-3 rounded-xl border text-xs font-bold ${
+                                testEmailResult.type === 'success'
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                                    : testEmailResult.type === 'warning'
+                                    ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300'
+                                    : 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300'
+                            }`}>
+                                {testEmailResult.text}
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                            <button
+                                type="button"
+                                onClick={() => setIsEmailTestModalOpen(false)}
+                                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                                {dir === 'rtl' ? 'إغلاق' : 'Close'}
+                            </button>
+                            <button
+                                type="button"
+                                disabled={testEmailSending || !testEmailTarget.trim()}
+                                onClick={async () => {
+                                    setTestEmailSending(true);
+                                    setTestEmailResult(null);
+                                    const res = await sendTestEmail(testEmailTarget);
+                                    setTestEmailSending(false);
+                                    if (res.ok) {
+                                        setTestEmailResult({
+                                            type: 'success',
+                                            text: dir === 'rtl'
+                                                ? `تم إرسال رسالة الاختبار بنجاح إلى ${res.sentTo || testEmailTarget} — تفقد صندوق الوارد.`
+                                                : `Test email sent successfully to ${res.sentTo || testEmailTarget}.`
+                                        });
+                                    } else {
+                                        setTestEmailResult({
+                                            type: res.notConfigured ? 'warning' : 'error',
+                                            text: res.error || (dir === 'rtl' ? 'تعذر إرسال رسالة الاختبار.' : 'Failed to send test email.')
+                                        });
+                                    }
+                                }}
+                                className="px-5 py-2 rounded-xl text-xs font-black bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white shadow-md flex items-center gap-2 cursor-pointer"
+                            >
+                                {testEmailSending ? <i className="fas fa-spinner fa-spin"></i> : <i className="fas fa-paper-plane"></i>}
+                                <span>{dir === 'rtl' ? 'إرسال رسالة اختبار' : 'Send Test Email'}</span>
+                            </button>
+                        </div>
+                    </div>
                 </Modal>
             )}
 

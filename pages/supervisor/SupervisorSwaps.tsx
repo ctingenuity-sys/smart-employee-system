@@ -6,6 +6,8 @@ import { collection, query, where, onSnapshot, doc, updateDoc, writeBatch, getDo
 import { SwapRequest, Schedule, User, UserRole } from '../../types';
 import Toast from '../../components/Toast';
 import Modal from '../../components/Modal';
+import EmailSendToggle from '../../components/EmailSendToggle';
+import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../../utils/emailService';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useDepartment } from '../../contexts/DepartmentContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -41,6 +43,7 @@ const SupervisorSwaps: React.FC = () => {
     const [exceptionDate, setExceptionDate] = useState('');
     const [exceptionTargetUser, setExceptionTargetUser] = useState('');
     const [currentMonthReq, setCurrentMonthReq] = useState<SwapRequest | null>(null);
+    const [notifySwapEmail, setNotifySwapEmail] = useState(false);
 
     useEffect(() => {
         const qUsers = selectedDepartmentId 
@@ -830,6 +833,35 @@ const SupervisorSwaps: React.FC = () => {
                       } });
               setToast({ msg: `Request Rejected`, type: 'success' });
           }
+
+          if (notifySwapEmail) {
+              const userA = rawUsers.find(u => u.id === req.from);
+              const userB = rawUsers.find(u => u.id === req.to);
+              const recipients = [userA?.email, userB?.email].filter((e): e is string => Boolean(e));
+              if (recipients.length > 0) {
+                  const emailRes = await sendOptionalEmail({
+                      category: 'swap',
+                      recipients,
+                      subject: isApproved
+                          ? `تم اعتماد طلب التبديل (${req.startDate || ''})`
+                          : `تم رفض طلب التبديل (${req.startDate || ''})`,
+                      title: isApproved ? 'تم اعتماد طلب التبديل وتحديث الجدول' : 'تم رفض طلب التبديل من المشرف',
+                      body: isApproved
+                          ? `وافق المشرف ${currentUser?.name || ''} على طلب التبديل بين ${userA?.name || 'الموظف الأول'} و ${userB?.name || 'الموظف الثاني'}. يمكنك مراجعة جدولك المحدث الآن.`
+                          : `قام المشرف ${currentUser?.name || ''} برفض طلب التبديل بين ${userA?.name || 'الموظف الأول'} و ${userB?.name || 'الموظف الثاني'}.`,
+                      details: [
+                          { label: 'التاريخ', value: req.endDate ? `${req.startDate} ← ${req.endDate}` : req.startDate || '-' },
+                          { label: 'الحالة', value: isApproved ? 'معتمد' : 'مرفوض' },
+                      ],
+                      actionPath: '/user/schedule',
+                      actionLabel: 'عرض الجدول',
+                  });
+                  setToast({
+                      msg: `${isApproved ? 'Swap Approved!' : 'Request Rejected'}${formatEmailOutcomeSuffix(emailRes, dir === 'rtl')}`,
+                      type: 'success',
+                  });
+              }
+          }
           
           setIsOptionModalOpen(false);
           setSelectedReq(null);
@@ -1063,6 +1095,14 @@ const SupervisorSwaps: React.FC = () => {
                     </div>
                     
                     <div className="flex flex-wrap items-center gap-3">
+                        <EmailSendToggle
+                            checked={notifySwapEmail}
+                            onChange={setNotifySwapEmail}
+                            isAr={dir === 'rtl'}
+                            compact
+                            labelAr="إرسال القرار بالإيميل"
+                            labelEn="Email decision"
+                        />
                         <button 
                             onClick={handleCleanOrphanedSwaps}
                             disabled={isCleaning}

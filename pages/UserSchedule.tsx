@@ -1498,6 +1498,10 @@ const UserSchedule: React.FC = () => {
                             globalStartDate={publishedData.globalStartDate || ''}
                             globalEndDate={publishedData.globalEndDate || ''}
                             publishMonth={publishedData.targetMonth || selectedMonth}
+                            fridayData={publishedData.fridayData || []}
+                            fridayColumns={publishedData.fridayColumns || []}
+                            ramadanFridayData={publishedData.ramadanFridayData || []}
+                            ramadanFridayColumns={publishedData.ramadanFridayColumns || []}
                         />
                     </div>
                 )}

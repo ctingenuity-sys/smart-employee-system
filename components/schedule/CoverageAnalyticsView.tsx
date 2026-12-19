@@ -41,6 +41,7 @@ import {
     STAFF_CATEGORIES,
     StaffCategoryKey,
 } from '../../utils/coverageAnalytics';
+import { printCoverageReport } from '../../utils/schedulePrintGenerators';
 
 interface CoverageAnalyticsViewProps {
     publishMonth: string;
@@ -123,6 +124,14 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
     const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
     const [monthTableFilter, setMonthTableFilter] = useState<'all' | 'shortage'>('all');
+
+    const [showPrintModal, setShowPrintModal] = useState(false);
+    const [printScope, setPrintScope] = useState<ScopeMode>('month');
+    const [printDate, setPrintDate] = useState<string>('');
+    const [printWeekIdx, setPrintWeekIdx] = useState<number>(0);
+    const [printCategory, setPrintCategory] = useState<CategoryFilterKey>('all');
+    const [printMonthFilter, setPrintMonthFilter] = useState<'all' | 'shortage'>('all');
+    const [printIncludeHeatmap, setPrintIncludeHeatmap] = useState(true);
 
     const [categoryTargets, setCategoryTargets] = useState<CategoryTargetsMap>(() => {
         try {
@@ -333,6 +342,91 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     }, [weeks.length, selectedWeekIndex]);
 
     const activeWeek = weeks[selectedWeekIndex] || weeks[0] || null;
+
+    const openCoveragePrintModal = () => {
+        setPrintScope(scope);
+        setPrintDate(activeDayReport?.date || reports[0]?.date || '');
+        setPrintWeekIdx(selectedWeekIndex);
+        setPrintCategory(categoryFilter);
+        setPrintMonthFilter(monthTableFilter);
+        setShowPrintModal(true);
+    };
+
+    useEffect(() => {
+        const handleOpen = () => {
+            if (reports.length > 0) {
+                setPrintScope(scope);
+                setPrintDate(activeDayReport?.date || reports[0]?.date || '');
+                setPrintWeekIdx(selectedWeekIndex);
+                setPrintCategory(categoryFilter);
+                setPrintMonthFilter(monthTableFilter);
+                setShowPrintModal(true);
+            }
+        };
+        window.addEventListener('schedule-open-coverage-print', handleOpen);
+        return () => window.removeEventListener('schedule-open-coverage-print', handleOpen);
+    }, [reports, scope, activeDayReport, selectedWeekIndex, categoryFilter, monthTableFilter]);
+
+    const handleExecuteCoveragePrint = () => {
+        const targetReports =
+            printCategory === categoryFilter
+                ? reports
+                : printCategory === 'all'
+                ? allRolesReports
+                : analyzeScheduleCoverage({
+                      ...datasetBase,
+                      categoryFilter: printCategory,
+                  });
+
+        if (targetReports.length === 0) return;
+
+        // Build weeks from targetReports so week index matches chosen category cleanly
+        const targetBuckets: DailyCoverageReport[][] = [];
+        let cur: DailyCoverageReport[] = [];
+        targetReports.forEach((rep, idx) => {
+            if (idx > 0 && rep.dayOfWeek === 6 && cur.length > 0) {
+                targetBuckets.push(cur);
+                cur = [];
+            }
+            cur.push(rep);
+        });
+        if (cur.length > 0) targetBuckets.push(cur);
+        const targetWeeks = targetBuckets.map((days, idx) => ({
+            label: isAr
+                ? `الأسبوع ${idx + 1} (${days[0].date.slice(5)} ← ${days[days.length - 1].date.slice(5)})`
+                : `Week ${idx + 1} (${days[0].date.slice(5)} → ${days[days.length - 1].date.slice(5)})`,
+            days,
+        }));
+
+        const chosenDay = targetReports.find(r => r.date === printDate) || targetReports[0];
+        const chosenWeek = targetWeeks[printWeekIdx] || targetWeeks[0] || null;
+
+        printCoverageReport({
+            scope: printScope,
+            isAr,
+            publishMonth,
+            startDate: effectiveBounds.start,
+            endDate: effectiveBounds.end,
+            categoryFilter: printCategory,
+            sourceFilter,
+            selectedDay: chosenDay,
+            selectedWeek: chosenWeek,
+            allReports: targetReports,
+            monthTableFilter: printMonthFilter,
+            includeMonthHeatmap: printIncludeHeatmap,
+            categorySnapshots: categorySnapshots.map(s => ({
+                key: s.meta.key,
+                name: isAr ? s.meta.ar : s.meta.en,
+                color: s.meta.color,
+                readinessPct: s.readinessPct,
+                shortageHours: s.shortageHours,
+                avgActive: s.avgActive,
+                minHr: s.minHr,
+                peakHr: s.peakHr,
+            })),
+        });
+        setShowPrintModal(false);
+    };
 
     const monthStats = useMemo(() => {
         if (reports.length === 0) {
@@ -572,8 +666,18 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     >
                         <option value="all">{isAr ? 'كل الجداول معاً' : 'All Schedules Combined'}</option>
                         <option value="general_only">{isAr ? 'الجدول العام فقط' : 'General Duty Only'}</option>
-                        <option value="extended_only">{isAr ? 'الورديات الممتدة فقط' : 'Extended Shifts Only'}</option>
+                        <option value="extended_only">{isAr ? 'الورديات الممتدة (+ جدول الجمع)' : 'Extended Shifts (+ Friday)'}</option>
                     </select>
+
+                    <button
+                        type="button"
+                        onClick={openCoveragePrintModal}
+                        className="print:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-black shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        title={isAr ? 'طباعة تقرير التغطية والعجز (يوم / أسبوع / الشهر كامل)' : 'Print coverage & deficit report (Day / Week / Full Month)'}
+                    >
+                        <i className="fas fa-print"></i>
+                        <span>{isAr ? 'طباعة التقرير' : 'Print Report'}</span>
+                    </button>
                 </div>
             </div>
 
@@ -1903,6 +2007,235 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                                 </table>
                             </div>
                         )}
+                    </div>
+                </div>
+            )}
+
+            {/* Print Options Modal */}
+            {showPrintModal && (
+                <div
+                    className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4 print:hidden"
+                    dir={dir}
+                    onClick={() => setShowPrintModal(false)}
+                >
+                    <div
+                        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center">
+                                    <i className="fas fa-chart-column text-sm"></i>
+                                </div>
+                                <div>
+                                    <h3 className="text-sm font-black">
+                                        {isAr ? 'طباعة تقرير التغطية والعجز' : 'Print Coverage & Deficit Report'}
+                                    </h3>
+                                    <p className="text-[11px] text-slate-300 tabular-nums">
+                                        {effectiveBounds.start} → {effectiveBounds.end} ({reports.length} {isAr ? 'يوم' : 'days'})
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowPrintModal(false)}
+                                className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+                            >
+                                <i className="fas fa-times"></i>
+                            </button>
+                        </div>
+
+                        <div className="p-5 space-y-4">
+                            {/* Scope Selection */}
+                            <div>
+                                <div className="text-xs font-black text-slate-800 mb-2">
+                                    {isAr ? 'اختر نطاق التقرير:' : 'Select report scope:'}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    {(
+                                        [
+                                            {
+                                                id: 'day' as ScopeMode,
+                                                icon: 'fa-calendar-day',
+                                                titleAr: 'يوم واحد (24س)',
+                                                titleEn: 'Single Day (24h)',
+                                                subAr: 'مخطط الساعات + قائمة المناوبين والأوف',
+                                                subEn: 'Hourly bars + active & OFF lists',
+                                            },
+                                            {
+                                                id: 'week' as ScopeMode,
+                                                icon: 'fa-calendar-week',
+                                                titleAr: 'أسبوع (7×24)',
+                                                titleEn: 'Week (7×24)',
+                                                subAr: 'خريطة حرارية أسبوعية + ملخص العجز',
+                                                subEn: '7×24 heatmap + shortage breakdown',
+                                            },
+                                            {
+                                                id: 'month' as ScopeMode,
+                                                icon: 'fa-calendar',
+                                                titleAr: 'الشهر كامل',
+                                                titleEn: 'Full Month',
+                                                subAr: 'من أول يوم لآخر يوم في الجدول',
+                                                subEn: 'First day to last day of schedule',
+                                            },
+                                        ]
+                                    ).map(item => {
+                                        const active = printScope === item.id;
+                                        return (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                onClick={() => setPrintScope(item.id)}
+                                                className={`p-3 rounded-xl border-2 text-start transition-all cursor-pointer ${
+                                                    active
+                                                        ? 'border-indigo-600 bg-indigo-50/70'
+                                                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between mb-1">
+                                                    <i className={`fas ${item.icon} text-xs ${active ? 'text-indigo-600' : 'text-slate-400'}`}></i>
+                                                    <i className={`fas fa-check-circle text-xs ${active ? 'text-indigo-600' : 'text-slate-200'}`}></i>
+                                                </div>
+                                                <div className="text-xs font-black text-slate-900">
+                                                    {isAr ? item.titleAr : item.titleEn}
+                                                </div>
+                                                <div className="text-[10px] text-slate-500 mt-0.5 leading-snug">
+                                                    {isAr ? item.subAr : item.subEn}
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Specific Date / Week / Month Range */}
+                            {printScope === 'day' && (
+                                <div>
+                                    <label className="block text-xs font-black text-slate-700 mb-1.5">
+                                        {isAr ? 'اختر اليوم المطلوب طباعته:' : 'Choose date to print:'}
+                                    </label>
+                                    <select
+                                        value={printDate}
+                                        onChange={e => setPrintDate(e.target.value)}
+                                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200 tabular-nums"
+                                    >
+                                        {reports.map(r => (
+                                            <option key={r.date} value={r.date}>
+                                                {r.date} — {isAr ? DAY_NAMES_AR[r.dayOfWeek] : DAY_NAMES_EN[r.dayOfWeek]}
+                                                {r.shortageHoursCount > 0
+                                                    ? (isAr ? ` (عجز ${r.shortageHoursCount} س)` : ` (${r.shortageHoursCount}h gap)`)
+                                                    : (isAr ? ' (مكتمل)' : ' (Full)')}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+
+                            {printScope === 'week' && (
+                                <div>
+                                    <label className="block text-xs font-black text-slate-700 mb-1.5">
+                                        {isAr ? 'اختر الأسبوع المطلوب طباعته:' : 'Choose week to print:'}
+                                    </label>
+                                    <select
+                                        value={printWeekIdx}
+                                        onChange={e => setPrintWeekIdx(Number(e.target.value))}
+                                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200"
+                                    >
+                                        {weeks.map((wk, idx) => (
+                                            <option key={idx} value={idx}>
+                                                {wk.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+
+                            {printScope === 'month' && (
+                                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                                    <div className="flex items-center justify-between text-xs">
+                                        <span className="font-black text-slate-700">
+                                            {isAr ? 'الفترة المغطاة في التقرير:' : 'Covered date range:'}
+                                        </span>
+                                        <span className="font-mono font-black text-indigo-700 tabular-nums">
+                                            {effectiveBounds.start} → {effectiveBounds.end} ({reports.length} {isAr ? 'يوم' : 'days'})
+                                        </span>
+                                    </div>
+                                    <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={printIncludeHeatmap}
+                                            onChange={e => setPrintIncludeHeatmap(e.target.checked)}
+                                            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                                        />
+                                        <span>
+                                            {isAr
+                                                ? 'تضمين خريطة الشهر الحرارية (كل أيام الشهر × 24 ساعة)'
+                                                : 'Include full-month 24-hour heatmap'}
+                                        </span>
+                                    </label>
+                                    <div className="flex items-center gap-4 text-xs font-bold text-slate-700 pt-0.5">
+                                        <span className="text-slate-500">{isAr ? 'جدول الأيام:' : 'Daily table:'}</span>
+                                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="printMonthFilter"
+                                                checked={printMonthFilter === 'all'}
+                                                onChange={() => setPrintMonthFilter('all')}
+                                                className="text-indigo-600"
+                                            />
+                                            <span>{isAr ? 'كل أيام الشهر' : 'All days'}</span>
+                                        </label>
+                                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="printMonthFilter"
+                                                checked={printMonthFilter === 'shortage'}
+                                                onChange={() => setPrintMonthFilter('shortage')}
+                                                className="text-indigo-600"
+                                            />
+                                            <span>{isAr ? 'أيام العجز فقط' : 'Shortage days only'}</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Staff Category Selector */}
+                            <div className="pt-2 border-t border-slate-100">
+                                <label className="block text-xs font-black text-slate-700 mb-1.5">
+                                    {isAr ? 'الفئة الوظيفية للتقرير:' : 'Staff category:'}
+                                </label>
+                                <select
+                                    value={printCategory}
+                                    onChange={e => setPrintCategory(e.target.value as CategoryFilterKey)}
+                                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200"
+                                >
+                                    <option value="all">{isAr ? 'جميع التخصصات والفئات (تقرير شامل)' : 'All Staff Categories (Combined)'}</option>
+                                    {visibleCategories.map(cat => (
+                                        <option key={cat.key} value={cat.key}>
+                                            {isAr ? cat.ar : cat.en}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setShowPrintModal(false)}
+                                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200 transition-colors cursor-pointer"
+                            >
+                                {isAr ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleExecuteCoveragePrint}
+                                className="inline-flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all cursor-pointer"
+                            >
+                                <i className="fas fa-print"></i>
+                                {isAr ? 'طباعة التقرير الآن' : 'Print Report Now'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

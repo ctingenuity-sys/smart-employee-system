@@ -7,6 +7,8 @@ import { User, ActionLog, Appointment, Schedule, AttendanceLog } from '../types'
 import Loading from '../components/Loading';
 import Modal from '../components/Modal';
 import { PrintHeader, PrintFooter } from '../components/PrintLayout';
+import EmailSendToggle from '../components/EmailSendToggle';
+import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 // @ts-ignore
 import { collection, getDocs, addDoc, deleteDoc, updateDoc, doc, Timestamp, query, where, onSnapshot, setDoc, orderBy, serverTimestamp } from 'firebase/firestore';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -105,6 +107,7 @@ const Reports: React.FC = () => {
     const [editingId, setEditingId] = useState<string | null>(null);
     const [isSingleDay, setIsSingleDay] = useState(true);
     const [isSubmittingAction, setIsSubmittingAction] = useState(false);
+    const [sendActionEmail, setSendActionEmail] = useState(false);
     const [successToast, setSuccessToast] = useState<string | null>(null);
     const [actionCategoryTab, setActionCategoryTab] = useState<'all' | 'disciplinary' | 'permissions' | 'leaves' | 'rewards'>('all');
     
@@ -1079,12 +1082,49 @@ const Reports: React.FC = () => {
                 }
             }
 
+            let emailNote = '';
+            if (sendActionEmail && emp) {
+                const targetEmail = (emp.email || '').trim();
+                const isAr = dir === 'rtl';
+                if (targetEmail) {
+                    const actionTitle = actionLabels[formData.type] || t('rep.action.modalTitleAdd') || 'إجراء إداري';
+                    const emailRes = await sendOptionalEmail({
+                        category: 'action',
+                        recipients: [targetEmail],
+                        subject: sendPenalty
+                            ? (isAr ? `إشعار جزاء رسمي جديد — ${actionTitle}` : `Official Penalty Notice — ${actionTitle}`)
+                            : (isAr ? `إشعار إجراء إداري — ${actionTitle}` : `Administrative Action Notice — ${actionTitle}`),
+                        title: sendPenalty
+                            ? (isAr ? '⚖️ تم إصدار جزاء إداري رسمي' : '⚖️ Official Penalty Issued')
+                            : (isAr ? `تم تسجيل ${actionTitle}` : `Action Recorded: ${actionTitle}`),
+                        body: sendPenalty
+                            ? (isAr
+                                ? `تم توجيه جزاء إداري رسمي بحقك. يرجى الدخول إلى النظام لمراجعة التفاصيل والتوقيع.`
+                                : `An official penalty has been issued. Please log in to review details.`)
+                            : (isAr
+                                ? `تم تسجيل "${actionTitle}" بتاريخ ${formData.fromDate}${finalDescription ? ` — ${finalDescription}` : ''}.`
+                                : `"${actionTitle}" was recorded on ${formData.fromDate}${finalDescription ? ` — ${finalDescription}` : ''}.`),
+                        details: [
+                            { label: isAr ? 'الموظف' : 'Employee', value: empName },
+                            { label: isAr ? 'نوع الإجراء' : 'Type', value: actionTitle },
+                            { label: isAr ? 'التاريخ' : 'Date', value: formData.fromDate },
+                        ],
+                        actionPath: '/user/dashboard',
+                        actionLabel: isAr ? 'مراجعة التفاصيل' : 'View Details',
+                    });
+                    emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+                } else {
+                    emailNote = isAr ? ' (لا يوجد إيميل مسجل للموظف)' : ' (No email on file)';
+                }
+            }
+
             setSuccessToast(
-                sendPenalty 
+                (sendPenalty 
                     ? 'تم تسجيل الإجراء وإرسال الجزاء الرسمي إلى صفحة الجزاءات بنجاح ⚖️✅'
-                    : (t('rep.action.toastAdded') || 'تم تسجيل الإجراء وتحديث تقارير الموظف فورياً بنجاح ✅')
+                    : (t('rep.action.toastAdded') || 'تم تسجيل الإجراء وتحديث تقارير الموظف فورياً بنجاح ✅')) + emailNote
             );
 
+            setSendActionEmail(false);
             setIsFormOpen(false);
             setPenaltyPromptModal(null);
             setEditingId(null);
@@ -3055,6 +3095,16 @@ const Reports: React.FC = () => {
                             value={formData.description}
                             onChange={e => setFormData({ ...formData, description: e.target.value })}
                         ></textarea>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                        <EmailSendToggle
+                            checked={sendActionEmail}
+                            onChange={setSendActionEmail}
+                            isAr={dir === 'rtl'}
+                            labelAr="إرسال نسخة بالإيميل للموظف أيضاً (اختياري)"
+                            labelEn="Also email employee (optional)"
+                        />
                     </div>
 
                     {/* Submit Button */}

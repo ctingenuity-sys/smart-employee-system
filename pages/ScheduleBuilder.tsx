@@ -25,6 +25,8 @@ import { StaffSixMonthHistoryModal } from '../components/schedule/StaffSixMonthH
 import Loading from '../components/Loading';
 import Toast from '../components/Toast';
 import Modal from '../components/Modal';
+import EmailSendToggle from '../components/EmailSendToggle';
+import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 // @ts-ignore
 import { useNavigate } from 'react-router-dom';
 
@@ -464,6 +466,7 @@ const ScheduleBuilder: React.FC = () => {
         });
     };
     const [mergeMode, setMergeMode] = useState(false); 
+    const [sendScheduleEmail, setSendScheduleEmail] = useState(false);
     const [scheduleNote, setScheduleNote] = useState(''); 
     const [doctorScheduleNote, setDoctorScheduleNote] = useState('');
     const [ramadanScheduleNote, setRamadanScheduleNote] = useState('');
@@ -1325,7 +1328,36 @@ const ScheduleBuilder: React.FC = () => {
                 type: 'schedule'
             });
 
-            setToast({ msg: mergeMode ? 'Merged Successfully!' : 'Published Successfully!', type: 'success' });
+            let emailNote = '';
+            if (sendScheduleEmail) {
+                const recipients = employees.map(e => (e.email || '').trim()).filter(Boolean);
+                const isAr = language === 'ar';
+                const emailRes = await sendOptionalEmail({
+                    category: 'schedule',
+                    recipients,
+                    subject: mergeMode
+                        ? (isAr ? `تحديث جدول المناوبات — ${publishMonth}` : `Schedule Updated — ${publishMonth}`)
+                        : (isAr ? `نشر جدول المناوبات الجديد — ${publishMonth}` : `New Schedule Published — ${publishMonth}`),
+                    title: mergeMode
+                        ? (isAr ? 'تم تحديث جدول المناوبات' : 'Duty Schedule Updated')
+                        : (isAr ? 'تم نشر جدول المناوبات' : 'Duty Schedule Published'),
+                    body: isAr
+                        ? `تم ${mergeMode ? 'دمج وتحديث' : 'نشر وتثبيت'} جدول المناوبات لشهر ${publishMonth}. يرجى الدخول إلى النظام للاطلاع على وردياتك ومواعيد عملك.`
+                        : `The duty schedule for ${publishMonth} has been ${mergeMode ? 'updated' : 'published'}. Please open the portal to view your shifts.`,
+                    details: [
+                        { label: isAr ? 'الشهر' : 'Month', value: publishMonth },
+                        { label: isAr ? 'العملية' : 'Action', value: mergeMode ? (isAr ? 'تحديث ودمج' : 'Merge & Update') : (isAr ? 'نشر رسمي' : 'Official Publish') },
+                    ],
+                    actionPath: '/user/schedule',
+                    actionLabel: isAr ? 'عرض جدولي الآن' : 'View My Schedule',
+                });
+                emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+            }
+
+            setToast({
+                msg: (mergeMode ? (language === 'ar' ? 'تم الدمج والنشر بنجاح!' : 'Merged Successfully!') : (language === 'ar' ? 'تم النشر والتثبيت بنجاح!' : 'Published Successfully!')) + emailNote,
+                type: 'success'
+            });
         } catch (e: any) {
             setToast({ msg: 'Error: ' + e.message, type: 'error' });
         } finally {
@@ -1407,8 +1439,16 @@ const ScheduleBuilder: React.FC = () => {
                             <i className="fas fa-save"></i> {t('save')}
                         </button>
                         <button 
-                            onClick={() => window.print()} 
-                            className="bg-slate-100 text-slate-600 px-3.5 py-2 rounded-xl text-xs font-black hover:bg-slate-200 flex items-center gap-1.5 transition-all"
+                            onClick={() => {
+                                if (visualSubTab === 'extended') {
+                                    window.dispatchEvent(new CustomEvent('schedule-open-extended-print'));
+                                } else if (visualSubTab === 'analytics') {
+                                    window.dispatchEvent(new CustomEvent('schedule-open-coverage-print'));
+                                } else {
+                                    window.print();
+                                }
+                            }} 
+                            className="bg-slate-100 text-slate-600 px-3.5 py-2 rounded-xl text-xs font-black hover:bg-slate-200 flex items-center gap-1.5 transition-all cursor-pointer"
                         >
                             <i className="fas fa-print"></i> طباعة
                         </button>
@@ -1425,6 +1465,15 @@ const ScheduleBuilder: React.FC = () => {
                                 وضع الدمج (Merge)
                             </label>
                         </div>
+
+                        <EmailSendToggle
+                            checked={sendScheduleEmail}
+                            onChange={setSendScheduleEmail}
+                            isAr={language === 'ar'}
+                            compact
+                            labelAr="إرسال بالإيميل"
+                            labelEn="Email staff"
+                        />
 
                         <button 
                             onClick={handlePublishSchedule} 
@@ -1631,6 +1680,12 @@ const ScheduleBuilder: React.FC = () => {
                                 generalAssignedMap={generalAssignedMap}
                                 onMoveFromGeneralToExtended={handleMoveFromGeneralToExtended}
                                 onOpenStaffHistory={handleOpenStaffHistory}
+                                fridayData={fridayData}
+                                fridayColumns={fridayColumns}
+                                ramadanFridayData={ramadanFridayData}
+                                ramadanFridayColumns={ramadanFridayColumns}
+                                ramadanStartDate={ramadanStartDate}
+                                ramadanEndDate={ramadanEndDate}
                             />
                         )}
 

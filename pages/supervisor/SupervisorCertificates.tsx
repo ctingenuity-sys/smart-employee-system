@@ -12,6 +12,8 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import Toast from '../../components/Toast';
 import Loading from '../../components/Loading';
+import EmailSendToggle from '../../components/EmailSendToggle';
+import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../../utils/emailService';
 import {
   CertificateTemplate,
   CertificateConfig,
@@ -115,6 +117,7 @@ const SupervisorCertificates: React.FC = () => {
   const [isPrinting, setIsPrinting] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [sendCertEmail, setSendCertEmail] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'info' | 'error' } | null>(null);
 
   // Signatories Directory (pre-loaded with Dr. Ibrahim Tammam & Dr. Nehal Nasr, editable & persisted)
@@ -1014,14 +1017,44 @@ const SupervisorCertificates: React.FC = () => {
         });
       }
 
+      let emailNote = '';
+      if (willNotify && sendCertEmail) {
+        const targetEmp = deptUsers.find(u => u.id === selectedUserId || (u as any).uid === selectedUserId)
+          || allUsers.find(u => u.id === selectedUserId || (u as any).uid === selectedUserId);
+        const targetEmail = (targetEmp?.email || '').trim();
+        if (targetEmail) {
+          const emailRes = await sendOptionalEmail({
+            category: 'certificate',
+            recipients: [targetEmail],
+            subject: isAr
+              ? `مبروك! شهادة تقدير وتميز — ${config.monthLabelAr}`
+              : `Congratulations! Appreciation Certificate — ${config.monthLabelEn || config.monthLabelAr}`,
+            title: isAr ? '🏆 مبروك! تم منحك شهادة تقدير' : '🏆 Congratulations! Certificate Awarded',
+            body: isAr
+              ? `تقديراً لجهودك المتميزة، أصدر لك المشرف ${userName || ''} "${config.titleAr}" عن شهر ${config.monthLabelAr}.`
+              : `In recognition of your dedication, ${userName || 'your supervisor'} issued "${config.titleEn || config.titleAr}" for ${config.monthLabelEn || config.monthLabelAr}.`,
+            details: [
+              { label: isAr ? 'المكرم' : 'Recipient', value: config.recipientName.trim() },
+              { label: isAr ? 'نوع الشهادة' : 'Certificate', value: isAr ? config.titleAr : (config.titleEn || config.titleAr) },
+              { label: isAr ? 'الرقم المرجعي' : 'Serial No.', value: config.serialNumber || '-' },
+            ],
+            actionPath: '/user/dashboard',
+            actionLabel: isAr ? 'الدخول للنظام' : 'Open Portal',
+          });
+          emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+        } else {
+          emailNote = isAr ? ' (لا يوجد إيميل مسجل للموظف)' : ' (No email on file)';
+        }
+      }
+
       setToast({
-        msg: willNotify
+        msg: (willNotify
           ? isAr
             ? 'تم حفظ الشهادة في الأرشيف وإرسال تهنئة للموظف ✅'
             : 'Certificate saved & notification sent ✅'
           : isAr
           ? 'تم حفظ الشهادة في الأرشيف فقط (بدون إرسال إشعار) ✅'
-          : 'Certificate saved to archive without sending notification ✅',
+          : 'Certificate saved to archive without sending notification ✅') + emailNote,
         type: 'success',
       });
       fetchIssuedHistory();
@@ -1049,7 +1082,33 @@ const SupervisorCertificates: React.FC = () => {
       });
       await updateDoc(doc(db, 'peer_recognition', rec.id), { notifiedEmployee: true });
       setIssuedHistory((prev) => prev.map((item) => (item.id === rec.id ? { ...item, notifiedEmployee: true } : item)));
-      setToast({ msg: isAr ? `تم إرسال إشعار التهنئة إلى ${rec.toUserName} 🎉` : `Notification sent to ${rec.toUserName}`, type: 'success' });
+      let emailNote = '';
+      if (sendCertEmail) {
+        const targetEmp = deptUsers.find(u => u.id === rec.toUserId || (u as any).uid === rec.toUserId)
+          || allUsers.find(u => u.id === rec.toUserId || (u as any).uid === rec.toUserId);
+        const targetEmail = (targetEmp?.email || '').trim();
+        if (targetEmail) {
+          const emailRes = await sendOptionalEmail({
+            category: 'certificate',
+            recipients: [targetEmail],
+            subject: isAr
+              ? `مبروك! شهادة تقدير وتميز — ${monthLabel}`
+              : `Congratulations! Appreciation Certificate — ${monthLabel}`,
+            title: isAr ? '🏆 مبروك! تم منحك شهادة تقدير' : '🏆 Congratulations! Certificate Awarded',
+            body: isAr
+              ? `أصدر لك المشرف ${userName || ''} "${certTitle}" عن شهر ${monthLabel}.`
+              : `${userName || 'Your supervisor'} issued "${certTitle}" for ${monthLabel}.`,
+            details: [
+              { label: isAr ? 'المكرم' : 'Recipient', value: rec.toUserName },
+              { label: isAr ? 'الرقم المرجعي' : 'Serial No.', value: rec.serialNumber || '-' },
+            ],
+            actionPath: '/user/dashboard',
+            actionLabel: isAr ? 'الدخول للنظام' : 'Open Portal',
+          });
+          emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+        }
+      }
+      setToast({ msg: (isAr ? `تم إرسال إشعار التهنئة إلى ${rec.toUserName} 🎉` : `Notification sent to ${rec.toUserName}`) + emailNote, type: 'success' });
     } catch (e) {
       setToast({ msg: isAr ? 'تعذر إرسال الإشعار' : 'Failed to send notification', type: 'error' });
     }
@@ -1185,6 +1244,15 @@ const SupervisorCertificates: React.FC = () => {
               <i className={`fas ${isSaving ? 'fa-spinner fa-spin' : 'fa-paper-plane'}`}></i>
               <span>{isAr ? 'حفظ وإرسال تهنئة' : 'Save & Notify'}</span>
             </button>
+
+            <EmailSendToggle
+              checked={sendCertEmail}
+              onChange={setSendCertEmail}
+              isAr={isAr}
+              compact
+              labelAr="إرسال بالإيميل"
+              labelEn="Email too"
+            />
 
             <button
               onClick={handleDownloadPng}

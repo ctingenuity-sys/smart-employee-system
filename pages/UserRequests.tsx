@@ -5,6 +5,8 @@ import { db, auth } from '../firebase';
 import { collection, addDoc, getDocs, getDoc, doc, Timestamp, query, where } from 'firebase/firestore';
 import { User } from '../types';
 import Toast from '../components/Toast';
+import EmailSendToggle from '../components/EmailSendToggle';
+import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDepartment } from '../contexts/DepartmentContext';
 // @ts-ignore
@@ -31,6 +33,7 @@ const UserRequests: React.FC = () => {
     const [swapEndDate, setSwapEndDate] = useState('');
     const [swapDetails, setSwapDetails] = useState('');
     const [swapErrors, setSwapErrors] = useState<{target?: string, date?: string, endDate?: string}>({});
+    const [sendSwapEmail, setSendSwapEmail] = useState(false);
 
     // Leave Form
     const [leaveType, setLeaveType] = useState('Annual');
@@ -44,6 +47,7 @@ const UserRequests: React.FC = () => {
     const [dateHired, setDateHired] = useState('');
     const [dueDateForLeave, setDueDateForLeave] = useState('');
     const [leaveErrors, setLeaveErrors] = useState<{start?: string, end?: string, reason?: string, relievers?: string, manager?: string, supervisor?: string}>({});
+    const [sendLeaveEmail, setSendLeaveEmail] = useState(false);
 
     useEffect(() => {
         localStorage.setItem('usr_cached_users', JSON.stringify(users));
@@ -173,7 +177,28 @@ const UserRequests: React.FC = () => {
                 createdAt: Timestamp.now(),
                 type: 'request'
             });
-            setToast({ msg: t('save'), type: 'success' });
+            let emailNote = '';
+            if (sendSwapEmail) {
+                const targetObj = users.find(u => u.id === targetUser);
+                const recipientEmails = [targetObj?.email].filter((e): e is string => Boolean(e));
+                const emailRes = await sendOptionalEmail({
+                    category: 'swap',
+                    recipients: recipientEmails,
+                    subject: `طلب تبديل وردية جديد من ${currentUserData?.name || 'زميل'}`,
+                    title: 'لديك طلب تبديل وردية جديد',
+                    body: `أرسل لك ${currentUserData?.name || 'زميلك'} طلب تبديل وردية عبر نظام جدول الأشعة. يمكنك مراجعة الطلب والموافقة أو الرفض من صفحة الطلبات الواردة.`,
+                    details: [
+                        { label: 'مقدم الطلب', value: currentUserData?.name || '-' },
+                        { label: 'نوع التبديل', value: swapType === 'period' ? 'فترة' : swapType === 'month' ? 'شهر' : 'يوم واحد' },
+                        { label: 'التاريخ', value: swapType === 'period' && swapEndDate ? `${swapDate} ← ${swapEndDate}` : swapDate || '-' },
+                        ...(swapDetails.trim() ? [{ label: 'ملاحظات', value: swapDetails.trim() }] : []),
+                    ],
+                    actionPath: '/user/incoming',
+                    actionLabel: 'فتح طلب التبديل',
+                });
+                emailNote = formatEmailOutcomeSuffix(emailRes, dir === 'rtl');
+            }
+            setToast({ msg: `${t('save')}${emailNote}`, type: 'success' });
             setTargetUser(''); setSwapDetails(''); setSwapDate(''); setSwapEndDate('');
             setTimeout(() => navigate('/user/history'), 1500);
         } catch (e) {
@@ -246,7 +271,31 @@ const UserRequests: React.FC = () => {
                   type: 'request'
               });
           }
-          setToast({ msg: t('save'), type: 'success' });
+          let emailNote = '';
+          if (sendLeaveEmail) {
+              const targetEmails =
+                  initialStatus === 'pending_reliever' && relieverIds.length > 0
+                      ? users.filter(u => relieverIds.includes(u.id)).map(u => u.email).filter((e): e is string => Boolean(e))
+                      : users.filter(u => u.role === 'supervisor').slice(0, 5).map(u => u.email).filter((e): e is string => Boolean(e));
+              const emailRes = await sendOptionalEmail({
+                  category: 'leave',
+                  recipients: targetEmails,
+                  subject: `طلب ${initialStatus === 'pending_reliever' ? 'تغطية إجازة' : 'إجازة'} من ${uName}`,
+                  title: initialStatus === 'pending_reliever' ? 'طلب تغطية إجازة جديد' : 'طلب إجازة جديد',
+                  body: `أرسل لك ${uName} طلب إجازة عبر نظام جدول قسم الأشعة للمراجعة والاعتماد.`,
+                  details: [
+                      { label: 'الموظف', value: uName },
+                      { label: 'نوع الإجازة', value: leaveType },
+                      { label: 'الفترة', value: `${leaveStart || '-'} ← ${leaveEnd || '-'}` },
+                      ...(leaveDuration ? [{ label: 'المدة', value: leaveDuration }] : []),
+                      ...(leaveReason.trim() ? [{ label: 'السبب', value: leaveReason.trim() }] : []),
+                  ],
+                  actionPath: '/user/incoming',
+                  actionLabel: 'مراجعة الطلب',
+              });
+              emailNote = formatEmailOutcomeSuffix(emailRes, dir === 'rtl');
+          }
+          setToast({ msg: `${t('save')}${emailNote}`, type: 'success' });
           setLeaveStart(''); setLeaveEnd(''); setLeaveReason(''); setLeaveDuration(''); setRelieverIds([]); setDateHired(''); setDueDateForLeave('');
           setTimeout(() => navigate('/user/history'), 1500);
         } catch (e) { 
@@ -353,6 +402,15 @@ const UserRequests: React.FC = () => {
                                 onChange={e => setSwapDetails(e.target.value)}
                             ></textarea>
                         </div>
+                        <div className="flex justify-start">
+                            <EmailSendToggle
+                                checked={sendSwapEmail}
+                                onChange={setSendSwapEmail}
+                                isAr={dir === 'rtl'}
+                                labelAr="إرسال نسخة بالإيميل للزميل أيضاً"
+                                labelEn="Also notify colleague by email"
+                            />
+                        </div>
                         <button type="submit" className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold shadow-lg shadow-slate-300 hover:bg-slate-800 transition-all active:scale-95">
                             {t('user.req.send')}
                         </button>
@@ -437,6 +495,15 @@ const UserRequests: React.FC = () => {
                             <label className="block text-xs font-bold text-slate-400 mb-1">{t('user.req.reason')}</label>
                             <textarea className={`w-full bg-slate-50 border-none rounded-xl text-sm p-3 focus:ring-2 focus:ring-rose-100 min-h-[80px] ${leaveErrors.reason ? 'ring-2 ring-red-200' : ''}`} placeholder="..." value={leaveReason} onChange={e => {setLeaveReason(e.target.value); setLeaveErrors({...leaveErrors, reason:''})}}></textarea>
                             {leaveErrors.reason && <p className="text-[10px] text-red-500 mt-1">{leaveErrors.reason}</p>}
+                        </div>
+                        <div className="flex justify-start">
+                            <EmailSendToggle
+                                checked={sendLeaveEmail}
+                                onChange={setSendLeaveEmail}
+                                isAr={dir === 'rtl'}
+                                labelAr="إرسال نسخة بالإيميل للبديل / المشرف أيضاً"
+                                labelEn="Also notify reliever / supervisor by email"
+                            />
                         </div>
                         <button type="submit" className="w-full bg-white border-2 border-slate-100 text-slate-600 py-3 rounded-xl font-bold hover:bg-slate-50 hover:text-rose-600 hover:border-rose-100 transition-all active:scale-95">
                             {t('user.req.apply')}

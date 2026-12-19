@@ -7,6 +7,8 @@ import SkeletonLoader from '../components/SkeletonLoader';
 import Toast from '../components/Toast';
 import Modal from '../components/Modal';
 import VoiceInput from '../components/VoiceInput';
+import EmailSendToggle from '../components/EmailSendToggle';
+import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useDepartment } from '../contexts/DepartmentContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -109,6 +111,7 @@ const CommunicationPage: React.FC = () => {
     const [newAnnounceContent, setNewAnnounceContent] = useState('');
     const [newAnnouncePriority, setNewAnnouncePriority] = useState<'normal' | 'urgent' | 'critical'>('normal');
     const [isPostingAnnounce, setIsPostingAnnounce] = useState(false);
+    const [sendAnnounceEmail, setSendAnnounceEmail] = useState(false);
 
     const [isPrinting, setIsPrinting] = useState(false);
 
@@ -487,10 +490,50 @@ const CommunicationPage: React.FC = () => {
                 type: 'announcement'
             });
 
+            let emailNote = '';
+            if (sendAnnounceEmail) {
+                const isAr = dir === 'rtl';
+                const targetUsers = users.filter(u =>
+                    !selectedDepartmentId ||
+                    u.departmentId === selectedDepartmentId ||
+                    (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                );
+                let recipients = targetUsers.map(u => (u.email || '').trim()).filter(Boolean);
+                if (recipients.length === 0 && selectedDepartmentId) {
+                    try {
+                        const qSnap = await getDocs(query(collection(db, 'users'), where('departmentId', '==', selectedDepartmentId)));
+                        recipients = qSnap.docs.map(d => String(d.data()?.email || '').trim()).filter(Boolean);
+                    } catch {
+                        // Ignore fallback lookup error
+                    }
+                }
+                const prioLabel =
+                    newAnnouncePriority === 'critical'
+                        ? (isAr ? 'عاجل جداً / حرج' : 'Critical')
+                        : newAnnouncePriority === 'urgent'
+                        ? (isAr ? 'عاجل' : 'Urgent')
+                        : (isAr ? 'عادي' : 'Normal');
+                const emailRes = await sendOptionalEmail({
+                    category: 'announcement',
+                    recipients,
+                    subject: `${newAnnouncePriority === 'critical' ? '🚨 ' : ''}${newAnnounceTitle.trim()}`,
+                    title: newAnnounceTitle.trim(),
+                    body: newAnnounceContent.trim(),
+                    details: [
+                        { label: isAr ? 'الأهمية' : 'Priority', value: prioLabel },
+                        { label: isAr ? 'بواسطة' : 'Posted By', value: userName },
+                    ],
+                    actionPath: '/communications',
+                    actionLabel: isAr ? 'عرض التعميم في النظام' : 'View Announcement',
+                });
+                emailNote = formatEmailOutcomeSuffix(emailRes, isAr);
+            }
+
             setNewAnnounceTitle('');
             setNewAnnounceContent('');
             setNewAnnouncePriority('normal');
-            setToast({ msg: t('comm.ann.post') + ' ' + (t('success') || 'بنجاح'), type: 'success' });
+            setSendAnnounceEmail(false);
+            setToast({ msg: t('comm.ann.post') + ' ' + (t('success') || 'بنجاح') + emailNote, type: 'success' });
         } catch (err) {
             console.error("Error adding announcement:", err);
             setToast({ msg: 'Error posting announcement', type: 'error' });
@@ -1720,6 +1763,15 @@ const CommunicationPage: React.FC = () => {
                                                 <option value="critical">{t('comm.prio.critical')}</option>
                                             </select>
                                         </div>
+
+                                        <EmailSendToggle
+                                            checked={sendAnnounceEmail}
+                                            onChange={setSendAnnounceEmail}
+                                            isAr={dir === 'rtl'}
+                                            className="w-full justify-center"
+                                            labelAr="إرسال التعميم لموظفي القسم بالإيميل أيضاً (اختياري)"
+                                            labelEn="Also email department staff (optional)"
+                                        />
 
                                         <button
                                             type="submit"

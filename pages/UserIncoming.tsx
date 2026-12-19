@@ -5,6 +5,8 @@ import { collection, query, where, getDocs, updateDoc, doc, Timestamp, getDoc, a
 import { SwapRequest, LeaveRequest } from '../types';
 import Toast from '../components/Toast';
 import Modal from '../components/Modal';
+import EmailSendToggle from '../components/EmailSendToggle';
+import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 import { useLanguage } from '../contexts/LanguageContext';
 // @ts-ignore
 import { useNavigate } from 'react-router-dom';
@@ -37,6 +39,7 @@ const UserIncoming: React.FC = () => {
         isOpen: false, title: '', message: '', onConfirm: () => {}
     });
     const [refreshTrigger, setRefreshTrigger] = useState(0);
+    const [notifyByEmail, setNotifyByEmail] = useState(false);
 
     useEffect(() => {
         localStorage.setItem('usr_cached_incoming', JSON.stringify(incomingSwaps));
@@ -117,6 +120,26 @@ const UserIncoming: React.FC = () => {
                         createdAt: Timestamp.now(),
                         type: 'request'
                     });
+                    let emailNote = '';
+                    if (notifyByEmail) {
+                        const fromDoc = await getDoc(doc(db, 'users', swapReq.from));
+                        const fromEmail = fromDoc.exists() ? String((fromDoc.data() as any)?.email || '') : '';
+                        if (fromEmail) {
+                            const emailRes = await sendOptionalEmail({
+                                category: 'swap',
+                                recipients: [fromEmail],
+                                subject: `تحديث على طلب التبديل: ${action === 'approved' ? 'تمت الموافقة' : 'تم الرفض'}`,
+                                title: action === 'approved' ? 'وافق زميلك على طلب التبديل' : 'تم رفض طلب التبديل',
+                                body: `تم الرد على طلب التبديل الخاص بك بتاريخ ${swapReq.startDate || '-'} بالحالة: ${action === 'approved' ? 'موافقة الزميل (بانتظار اعتماد المشرف)' : 'مرفوض'}.`,
+                                actionPath: '/user/history',
+                                actionLabel: 'عرض سجل الطلبات',
+                            });
+                            emailNote = formatEmailOutcomeSuffix(emailRes, dir === 'rtl');
+                        }
+                    }
+                    setToast({ msg: `Success${emailNote}`, type: 'success' });
+                    setRefreshTrigger(prev => prev + 1);
+                    return;
                 }
 
                 setToast({ msg: 'Success', type: 'success' }); 
@@ -259,7 +282,25 @@ const UserIncoming: React.FC = () => {
                     });
                 }
 
-                setToast({ msg: 'Success', type: 'success' }); 
+                let emailNote = '';
+                if (notifyByEmail) {
+                    const reqUserDoc = await getDoc(doc(db, 'users', req.from));
+                    const reqEmail = reqUserDoc.exists() ? String((reqUserDoc.data() as any)?.email || '') : '';
+                    if (reqEmail) {
+                        const emailRes = await sendOptionalEmail({
+                            category: 'leave',
+                            recipients: [reqEmail],
+                            subject: `تحديث على طلب الإجازة (${newStatus})`,
+                            title: 'تحديث حالة طلب الإجازة',
+                            body: `تم تحديث حالة طلب الإجازة الخاص بك إلى: ${newStatus}.`,
+                            actionPath: '/user/history',
+                            actionLabel: 'عرض حالة الطلب',
+                        });
+                        emailNote = formatEmailOutcomeSuffix(emailRes, dir === 'rtl');
+                    }
+                }
+
+                setToast({ msg: `Success${emailNote}`, type: 'success' }); 
                 setRefreshTrigger(prev => prev + 1);
             } catch (e) { 
                 setToast({ msg: 'Error processing request', type: 'error' }); 
@@ -272,11 +313,20 @@ const UserIncoming: React.FC = () => {
         <div className="max-w-4xl mx-auto px-4 py-8 animate-fade-in" dir={dir}>
             {toast && <Toast message={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
             
-            <div className="flex items-center gap-4 mb-8">
-                <button onClick={() => navigate('/user')} className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-300 transition-colors">
-                    <i className="fas fa-arrow-left rtl:rotate-180"></i>
-                </button>
-                <h1 className="text-2xl font-black text-slate-800">{t('user.tab.incoming')}</h1>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+                <div className="flex items-center gap-4">
+                    <button onClick={() => navigate('/user')} className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-300 transition-colors">
+                        <i className="fas fa-arrow-left rtl:rotate-180"></i>
+                    </button>
+                    <h1 className="text-2xl font-black text-slate-800">{t('user.tab.incoming')}</h1>
+                </div>
+                <EmailSendToggle
+                    checked={notifyByEmail}
+                    onChange={setNotifyByEmail}
+                    isAr={dir === 'rtl'}
+                    labelAr="إرسال إيميل عند القبول / الرفض"
+                    labelEn="Email requester on response"
+                />
             </div>
 
             <div className="space-y-4">

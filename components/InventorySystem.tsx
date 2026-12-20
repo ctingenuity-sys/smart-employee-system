@@ -169,6 +169,8 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const [editingMat, setEditingMat] = useState<Material | null>(null);
     const [correctionDate, setCorrectionDate] = useState(new Date().toISOString().split('T')[0]); 
     const [materialSearch, setMaterialSearch] = useState('');
+    const [materialStatusFilter, setMaterialStatusFilter] = useState<'all' | 'ok' | 'low' | 'out' | 'negative'>('all');
+    const [materialSort, setMaterialSort] = useState<'name' | 'qty_asc' | 'qty_desc'>('name');
 
     // Deletion states to prevent multiple clicks and display loading spinners
     const [deletingDistIds, setDeletingDistIds] = useState<string[]>([]);
@@ -613,13 +615,15 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
         const nextMonth = new Date();
         nextMonth.setMonth(today.getMonth() + 1);
         
-        const expiringSoon = invoices.filter(inv => {
+        const expiringSoonList = invoices.filter(inv => {
             if (!inv.expiryDate) return false;
             const exp = new Date(inv.expiryDate);
             return exp >= today && exp <= nextMonth;
-        }).length;
+        }).sort((a, b) => new Date(a.expiryDate!).getTime() - new Date(b.expiryDate!).getTime());
+        const expiringSoon = expiringSoonList.length;
+        const outOfStock = materials.filter(m => m.quantity === 0).length;
 
-        return { lowStock, negativeStock, totalItems, totalUsages, recentIncomings, expiringSoon };
+        return { lowStock, negativeStock, outOfStock, totalItems, totalUsages, recentIncomings, expiringSoon, expiringSoonList };
     }, [materials, usages, invoices]);
 
     // --- AI FORECASTING LOGIC ---
@@ -2152,9 +2156,51 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     };
 
 
-    const filteredMaterials = materials.filter(m => 
-        m.name.toLowerCase().includes(materialSearch.toLowerCase())
-    );
+    const handleExportReorderCSV = () => {
+        const reorderItems = materials
+            .filter(m => m.quantity <= 10)
+            .sort((a, b) => a.quantity - b.quantity);
+        if (reorderItems.length === 0) {
+            setToast({ msg: language === 'en' ? 'All stock levels are healthy.' : 'جميع الأصناف متوفرة ولا توجد نواقص.', type: 'info' });
+            return;
+        }
+        const headers = language === 'en'
+            ? ['Material', 'Current Qty', 'Status', 'Suggested Order Qty']
+            : ['اسم الصنف', 'الرصيد الحالي', 'الحالة', 'الكمية المقترحة للطلب'];
+        const rows = reorderItems.map(m => {
+            const status = m.quantity < 0 ? (language === 'en' ? 'Negative' : 'رصيد سالب') : m.quantity === 0 ? (language === 'en' ? 'Out of Stock' : 'نفذ') : (language === 'en' ? 'Low Stock' : 'منخفض');
+            const suggested = Math.max(20 - Math.max(0, m.quantity), 10);
+            return [`"${String(m.name || '').replace(/"/g, '""')}"`, m.quantity, status, suggested].join(',');
+        });
+        const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `inventory-reorder-${new Date().toISOString().split('T')[0]}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    };
+
+    const filteredMaterials = useMemo(() => {
+        const q = materialSearch.trim().toLowerCase();
+        return materials
+            .filter(m => {
+                if (q && !String(m.name || '').toLowerCase().includes(q)) return false;
+                if (materialStatusFilter === 'ok') return m.quantity > 10;
+                if (materialStatusFilter === 'low') return m.quantity > 0 && m.quantity <= 10;
+                if (materialStatusFilter === 'out') return m.quantity === 0;
+                if (materialStatusFilter === 'negative') return m.quantity < 0;
+                return true;
+            })
+            .sort((a, b) => {
+                if (materialSort === 'qty_asc') return a.quantity - b.quantity;
+                if (materialSort === 'qty_desc') return b.quantity - a.quantity;
+                return String(a.name || '').localeCompare(String(b.name || ''), 'ar');
+            });
+    }, [materials, materialSearch, materialStatusFilter, materialSort]);
 
     if (loading) return <Loading />;
 
@@ -2444,11 +2490,71 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                             </div>
                         </div>
 
-                        {/* Low Stock Grid */}
+                        {/* Quick Actions Bar */}
+                        <div className="flex flex-wrap items-center gap-2">
+                            {canManageInventory && (
+                                <>
+                                    <button
+                                        onClick={() => setActiveTab('usage')}
+                                        className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer"
+                                    >
+                                        <i className="fas fa-hand-holding-medical"></i>
+                                        <span>{language === 'en' ? 'Record Usage' : 'تسجيل استهلاك'}</span>
+                                    </button>
+                                    <button
+                                        onClick={() => setActiveTab('incoming')}
+                                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer"
+                                    >
+                                        <i className="fas fa-truck-loading"></i>
+                                        <span>{language === 'en' ? 'Add Incoming' : 'إضافة توريد'}</span>
+                                    </button>
+                                    <button
+                                        onClick={() => { setMaterialStatusFilter('all'); setActiveTab('materials'); }}
+                                        className="px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-black flex items-center gap-2 cursor-pointer"
+                                    >
+                                        <i className="fas fa-boxes-stacked"></i>
+                                        <span>{language === 'en' ? 'Manage Stock' : 'إدارة الأصناف والجرد'}</span>
+                                    </button>
+                                </>
+                            )}
+                            {canDistribute && (
+                                <button
+                                    onClick={() => setActiveTab('distribution')}
+                                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-orange-50 text-orange-700 border border-orange-200 text-xs font-black flex items-center gap-2 cursor-pointer"
+                                >
+                                    <i className="fas fa-people-carry-box"></i>
+                                    <span>{language === 'en' ? 'Distribute Custody' : 'توزيع عهدة'}</span>
+                                </button>
+                            )}
+                            {canManageInventory && (
+                                <button
+                                    onClick={handleExportReorderCSV}
+                                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-black flex items-center gap-2 cursor-pointer"
+                                >
+                                    <i className="fas fa-file-csv"></i>
+                                    <span>{language === 'en' ? 'Export Reorder List' : 'تصدير كشف النواقص'}</span>
+                                </button>
+                            )}
+                        </div>
+
+                        {/* Low Stock Grid + Header Action */}
                         <div>
-                            <h3 className="text-xl font-bold text-slate-800 mb-4 flex items-center gap-2">
-                                <i className="fas fa-battery-quarter text-red-500"></i> {t('inv.stat.low')}
-                            </h3>
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                                <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                                    <i className="fas fa-battery-quarter text-red-500"></i> {t('inv.stat.low')}
+                                    <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-black">
+                                        {materials.filter(m => m.quantity <= 10).length}
+                                    </span>
+                                </h3>
+                                {materials.filter(m => m.quantity <= 10).length > 0 && canManageInventory && (
+                                    <button
+                                        onClick={() => { setMaterialStatusFilter('low'); setMaterialSort('qty_asc'); setActiveTab('materials'); }}
+                                        className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer"
+                                    >
+                                        {language === 'en' ? 'View all in Materials →' : 'عرض الكل في الأصناف ←'}
+                                    </button>
+                                )}
+                            </div>
                             {materials.filter(m => m.quantity <= 10).length === 0 ? (
                                 <div className="bg-emerald-50 p-8 rounded-3xl text-center border border-emerald-100">
                                     <i className="fas fa-check-circle text-4xl text-emerald-400 mb-2"></i>
@@ -2456,21 +2562,90 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                                    {materials.filter(m => m.quantity <= 10).map(m => (
-                                        <div key={m.id} className="bg-white p-4 rounded-2xl border-2 border-red-50 flex items-center gap-4 shadow-sm animate-pulse-slow">
-                                            <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center font-bold text-sm">
+                                    {materials.filter(m => m.quantity <= 10).sort((a, b) => a.quantity - b.quantity).map(m => (
+                                        <div key={m.id} className={`bg-white p-4 rounded-2xl border-2 flex items-center gap-4 shadow-sm ${m.quantity <= 0 ? 'border-rose-300 bg-rose-50/40' : 'border-red-50'}`}>
+                                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black text-sm shrink-0 ${m.quantity < 0 ? 'bg-rose-600 text-white' : m.quantity === 0 ? 'bg-slate-800 text-white' : 'bg-red-100 text-red-600'}`}>
                                                 {m.quantity}
                                             </div>
-                                            <div className="flex-1">
+                                            <div className="flex-1 min-w-0">
                                                 <h4 className="font-bold text-slate-800 truncate">{m.name}</h4>
-                                                <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2">
-                                                    <div className="bg-red-500 h-1.5 rounded-full" style={{ width: `${(Math.max(0, m.quantity)/20)*100}%` }}></div>
+                                                <span className="text-[10px] font-bold text-slate-500">
+                                                    {m.quantity < 0 ? (language === 'en' ? 'Negative Balance' : 'رصيد سالب') : m.quantity === 0 ? (language === 'en' ? 'Out of Stock' : 'نفذ تماماً') : (language === 'en' ? 'Low Stock' : 'مخزون منخفض')}
+                                                </span>
+                                                <div className="w-full bg-slate-100 h-1.5 rounded-full mt-1">
+                                                    <div className="bg-red-500 h-1.5 rounded-full" style={{ width: `${Math.min(100, (Math.max(0, m.quantity)/20)*100)}%` }}></div>
                                                 </div>
                                             </div>
                                         </div>
                                     ))}
                                 </div>
                             )}
+                        </div>
+
+                        {/* Expiring Soon + Recent Activity Feed */}
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            {/* Expiring Soon Details */}
+                            <div className="bg-white rounded-3xl p-5 shadow-sm border border-orange-100 space-y-3">
+                                <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+                                    <i className="fas fa-hourglass-half text-orange-500"></i>
+                                    <span>{language === 'en' ? 'Expiring Within 30 Days' : 'أصناف تقترب صلاحيتها (خلال 30 يوم)'}</span>
+                                    <span className="text-xs px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 font-bold">{stats.expiringSoon}</span>
+                                </h3>
+                                {stats.expiringSoonList.length === 0 ? (
+                                    <p className="text-xs text-slate-400 py-4 text-center font-semibold">
+                                        {language === 'en' ? 'No batches expiring soon.' : 'لا توجد دفعات قريبة الانتهاء حالياً.'}
+                                    </p>
+                                ) : (
+                                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                                        {stats.expiringSoonList.slice(0, 8).map((inv, idx) => {
+                                            const daysLeft = Math.max(0, Math.ceil((new Date(inv.expiryDate!).getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
+                                            return (
+                                                <div key={inv.id || idx} className="p-2.5 rounded-xl bg-orange-50/60 border border-orange-100 flex items-center justify-between gap-2 text-xs">
+                                                    <div className="min-w-0">
+                                                        <div className="font-bold text-slate-800 truncate">{inv.material || (language === 'en' ? 'Batch' : 'دفعة توريد')}</div>
+                                                        <div className="text-[10px] text-slate-500 font-mono">{inv.expiryDate}</div>
+                                                    </div>
+                                                    <span className={`px-2 py-0.5 rounded-lg font-black text-[10px] shrink-0 ${daysLeft <= 7 ? 'bg-rose-600 text-white' : 'bg-orange-200 text-orange-900'}`}>
+                                                        {daysLeft} {language === 'en' ? 'd left' : 'يوم'}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Recent Activity Feed */}
+                            <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-100 space-y-3">
+                                <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+                                    <i className="fas fa-clock-rotate-left text-indigo-500"></i>
+                                    <span>{language === 'en' ? 'Recent Inventory Activity' : 'آخر حركات المخزن'}</span>
+                                </h3>
+                                {usages.length === 0 && invoices.length === 0 ? (
+                                    <p className="text-xs text-slate-400 py-4 text-center font-semibold">
+                                        {language === 'en' ? 'No recent movements yet.' : 'لا توجد حركات مسجلة بعد.'}
+                                    </p>
+                                ) : (
+                                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                                        {usages.slice(0, 6).map((u, idx) => (
+                                            <div key={u.id || idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2 text-xs">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center text-[10px] shrink-0">
+                                                        <i className="fas fa-arrow-up"></i>
+                                                    </span>
+                                                    <div className="min-w-0">
+                                                        <div className="font-bold text-slate-800 truncate">{u.material}</div>
+                                                        <div className="text-[10px] text-slate-500 truncate">{u.staffName || u.patientFileNumber || ''}</div>
+                                                    </div>
+                                                </div>
+                                                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono font-black text-indigo-700 shrink-0">
+                                                    -{u.amount}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 )}
@@ -3798,15 +3973,61 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                 {/* LIST VIEW */}
                                 {materialsViewMode === 'list' && (
                                     <div className="space-y-6">
-                                        {/* Search Bar */}
-                                        <div className="relative max-w-md">
-                                            <i className="fas fa-search absolute right-3 top-3.5 text-slate-400 text-sm"></i>
-                                            <input 
-                                                className="w-full bg-white border border-slate-200 rounded-xl py-2.5 pr-9 pl-4 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-100 shadow-xs"
-                                                placeholder={language === 'en' ? 'Search materials...' : 'بحث في الأصناف...'}
-                                                value={materialSearch}
-                                                onChange={e => setMaterialSearch(e.target.value)}
-                                            />
+                                        {/* Search + Status Filter Chips + Sort Bar */}
+                                        <div className="space-y-3">
+                                            <div className="flex flex-col sm:flex-row gap-2.5">
+                                                <div className="relative flex-1 max-w-md">
+                                                    <i className="fas fa-search absolute right-3 top-3 text-slate-400 text-sm"></i>
+                                                    <input 
+                                                        className="w-full bg-white border border-slate-200 rounded-xl py-2.5 pr-9 pl-4 text-xs font-bold outline-none focus:ring-2 focus:ring-blue-100 shadow-xs"
+                                                        placeholder={language === 'en' ? 'Search materials...' : 'بحث في الأصناف...'}
+                                                        value={materialSearch}
+                                                        onChange={e => setMaterialSearch(e.target.value)}
+                                                    />
+                                                </div>
+                                                <select
+                                                    value={materialSort}
+                                                    onChange={e => setMaterialSort(e.target.value as any)}
+                                                    className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer"
+                                                >
+                                                    <option value="name">{language === 'en' ? 'Sort: Name' : 'الترتيب: الاسم'}</option>
+                                                    <option value="qty_asc">{language === 'en' ? 'Sort: Lowest Qty' : 'الترتيب: الأقل كمية'}</option>
+                                                    <option value="qty_desc">{language === 'en' ? 'Sort: Highest Qty' : 'الترتيب: الأكثر كمية'}</option>
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleExportReorderCSV}
+                                                    className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                                >
+                                                    <i className="fas fa-file-csv"></i>
+                                                    <span>{language === 'en' ? 'Reorder CSV' : 'تصدير النواقص'}</span>
+                                                </button>
+                                            </div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {[
+                                                    { id: 'all' as const, label: language === 'en' ? 'All' : 'الكل', count: materials.length },
+                                                    { id: 'ok' as const, label: language === 'en' ? 'In Stock' : 'متوفر (>10)', count: materials.filter(m => m.quantity > 10).length },
+                                                    { id: 'low' as const, label: language === 'en' ? 'Low' : 'منخفض (1-10)', count: materials.filter(m => m.quantity > 0 && m.quantity <= 10).length },
+                                                    { id: 'out' as const, label: language === 'en' ? 'Out' : 'نفذ (0)', count: materials.filter(m => m.quantity === 0).length },
+                                                    { id: 'negative' as const, label: language === 'en' ? 'Negative' : 'سالب', count: materials.filter(m => m.quantity < 0).length },
+                                                ].map(chip => (
+                                                    <button
+                                                        key={chip.id}
+                                                        type="button"
+                                                        onClick={() => setMaterialStatusFilter(chip.id)}
+                                                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                                            materialStatusFilter === chip.id
+                                                                ? 'bg-blue-600 text-white border-blue-600'
+                                                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                                        }`}
+                                                    >
+                                                        <span>{chip.label}</span>
+                                                        <span className={`font-mono text-[10px] px-1.5 rounded ${materialStatusFilter === chip.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                                                            {chip.count}
+                                                        </span>
+                                                    </button>
+                                                ))}
+                                            </div>
                                         </div>
                                         
                                         {/* Add / Edit Form Modal-like Area */}

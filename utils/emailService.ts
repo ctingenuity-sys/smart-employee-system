@@ -16,13 +16,22 @@ export interface EmailStatusResponse {
   fromHint?: string;
 }
 
+export interface EmailTableSection {
+  title: string;
+  accent?: string;
+  headers: string[];
+  rows: string[][];
+}
+
 export interface SendEmailPayload {
   category: EmailCategory;
   recipients: string[];
   subject: string;
   title?: string;
   body: string;
+  shortBody?: string;
   details?: Array<{ label: string; value: string }>;
+  tables?: EmailTableSection[];
   actionPath?: string;
   actionLabel?: string;
 }

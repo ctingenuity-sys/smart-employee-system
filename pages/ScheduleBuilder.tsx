@@ -19,6 +19,12 @@ import ExceptionScheduleView from '../components/schedule/ExceptionScheduleView'
 import RamadanScheduleView from '../components/schedule/RamadanScheduleView';
 import ExtendedRotationScheduleView from '../components/schedule/ExtendedRotationScheduleView';
 import CoverageAnalyticsView from '../components/schedule/CoverageAnalyticsView';
+import {
+    applyRebalanceActions,
+    RebalanceAction,
+    RebalanceAppliedState,
+    RebalanceSimulationResult,
+} from '../utils/scheduleRebalancer';
 import StaffSidebar from '../components/schedule/StaffSidebar';
 import { QuickStaffRotationPopover } from '../components/schedule/QuickStaffRotationPopover';
 import { StaffSixMonthHistoryModal } from '../components/schedule/StaffSixMonthHistoryModal';
@@ -27,7 +33,7 @@ import Toast from '../components/Toast';
 import Modal from '../components/Modal';
 import EmailSendToggle from '../components/EmailSendToggle';
 import EmailRecipientsModal, { getUniqueDeliverableEmails } from '../components/EmailRecipientsModal';
-import { formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
+import { EmailTableSection, formatEmailOutcomeSuffix, sendOptionalEmail } from '../utils/emailService';
 // @ts-ignore
 import { useNavigate } from 'react-router-dom';
 
@@ -466,10 +472,54 @@ const ScheduleBuilder: React.FC = () => {
             type: 'success',
         });
     };
+
+    const [rebalanceUndoSnapshot, setRebalanceUndoSnapshot] = useState<RebalanceAppliedState | null>(null);
+    const [lastRebalanceSummary, setLastRebalanceSummary] = useState<{ count: number; resolvedHours: number } | null>(null);
+
+    const handleApplyRebalance = (selectedActions: RebalanceAction[], summary: RebalanceSimulationResult) => {
+        if (selectedActions.length === 0) return;
+        const snapshot: RebalanceAppliedState = {
+            generalData: JSON.parse(JSON.stringify(generalData)),
+            commonDuties: JSON.parse(JSON.stringify(commonDuties)),
+            extendedSchedule: JSON.parse(JSON.stringify(extendedSchedule)),
+        };
+        const updated = applyRebalanceActions(snapshot, selectedActions);
+        setRebalanceUndoSnapshot(snapshot);
+        setGeneralData(updated.generalData);
+        setCommonDuties(updated.commonDuties);
+        setExtendedSchedule(updated.extendedSchedule);
+        setLastRebalanceSummary({
+            count: selectedActions.length,
+            resolvedHours: summary.resolvedModalityHours,
+        });
+        setToast({
+            msg:
+                language === 'ar'
+                    ? `تم إعادة تعيين الجدول (${selectedActions.length} تعديل · سد ${summary.resolvedModalityHours} ساعة عجز). يمكنك التراجع قبل الحفظ.`
+                    : `Schedule rebalanced (${selectedActions.length} changes · ${summary.resolvedModalityHours}h resolved). You can undo before saving.`,
+            type: 'success',
+        });
+    };
+
+    const handleUndoRebalance = () => {
+        if (!rebalanceUndoSnapshot) return;
+        setGeneralData(rebalanceUndoSnapshot.generalData);
+        setCommonDuties(rebalanceUndoSnapshot.commonDuties);
+        setExtendedSchedule(rebalanceUndoSnapshot.extendedSchedule);
+        setRebalanceUndoSnapshot(null);
+        setLastRebalanceSummary(null);
+        setToast({
+            msg: language === 'ar' ? 'تم التراجع واستعادة الجدول السابق بالكامل' : 'Reverted to the previous schedule',
+            type: 'success',
+        });
+    };
     const [mergeMode, setMergeMode] = useState(false); 
     const [sendScheduleEmail, setSendScheduleEmail] = useState(false);
     const [customScheduleEmailRecipients, setCustomScheduleEmailRecipients] = useState<string[] | null>(null);
     const [isScheduleRecipientsModalOpen, setIsScheduleRecipientsModalOpen] = useState(false);
+    const [isSendOnlyModalOpen, setIsSendOnlyModalOpen] = useState(false);
+    const [sendOnlyEmails, setSendOnlyEmails] = useState<string[]>([]);
+    const [isSendingDraftEmail, setIsSendingDraftEmail] = useState(false);
     const [scheduleNote, setScheduleNote] = useState(''); 
     const [doctorScheduleNote, setDoctorScheduleNote] = useState('');
     const [ramadanScheduleNote, setRamadanScheduleNote] = useState('');
@@ -483,6 +533,9 @@ const ScheduleBuilder: React.FC = () => {
     const [newTemplateName, setNewTemplateName] = useState('');
     const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
     const [templateSearch, setTemplateSearch] = useState('');
+    const [templateTypeFilter, setTemplateTypeFilter] = useState<'all' | 'active' | 'general' | 'ramadan' | 'extended' | 'doctor' | 'holiday'>('all');
+    const [templateMonthFilter, setTemplateMonthFilter] = useState<string>('all');
+    const [templateSort, setTemplateSort] = useState<'newest' | 'oldest' | 'name' | 'month'>('newest');
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [availableMonthsToDelete, setAvailableMonthsToDelete] = useState<string[]>([]);
     const [isFetchingMonths, setIsFetchingMonths] = useState(false);
@@ -1375,6 +1428,467 @@ const ScheduleBuilder: React.FC = () => {
         }
     };
 
+    const handleSendDraftScheduleOnly = async () => {
+        const isAr = language === 'ar';
+        if (sendOnlyEmails.length === 0) {
+            setToast({
+                msg: isAr ? 'يرجى اختيار مستلم واحد على الأقل' : 'Please select at least one recipient',
+                type: 'info',
+            });
+            return;
+        }
+        setIsSendingDraftEmail(true);
+        try {
+            const directory = allEmployees.length > 0 ? allEmployees : employees;
+            const norm = (s?: string) => String(s || '').trim().toLowerCase();
+
+            const buildPersonalSchedule = (targetEmail: string) => {
+                const emailNorm = norm(targetEmail);
+                const targetUser = directory.find(u => norm(u.email) === emailNorm);
+                const targetUid = targetUser?.id || targetUser?.uid;
+                const targetNameNorm = norm(targetUser?.name);
+                const displayName = targetUser?.name || targetEmail;
+
+                const matchesPerson = (s: any) => {
+                    if (!s) return false;
+                    if (typeof s === 'string') {
+                        return Boolean(targetNameNorm && norm(s) === targetNameNorm);
+                    }
+                    if (targetUid && s.userId && s.userId === targetUid) return true;
+                    if (targetNameNorm && norm(s.name) === targetNameNorm) return true;
+                    return false;
+                };
+
+                const fmtPeriod = (start?: string, end?: string, fallback?: string) => {
+                    if (start && end) return start === end ? start : `${start} → ${end}`;
+                    if (start) return start;
+                    if (end) return end;
+                    return fallback || '—';
+                };
+
+                // 1) Regular Month rows (generalData + commonDuties + doctorData)
+                const regularRows: string[][] = [];
+                generalData.forEach(col => {
+                    (col.staff || []).forEach(s => {
+                        if (!matchesPerson(s)) return;
+                        regularRows.push([
+                            col.title,
+                            s.time || col.defaultTime || '—',
+                            fmtPeriod(s.startDate, s.endDate, fmtPeriod(globalStartDate, globalEndDate)),
+                            s.note || '—',
+                        ]);
+                    });
+                });
+                commonDuties.forEach(duty => {
+                    (duty.staff || []).forEach(s => {
+                        if (!matchesPerson(s)) return;
+                        regularRows.push([
+                            duty.section,
+                            s.time || duty.time || '—',
+                            fmtPeriod(s.startDate, s.endDate, fmtPeriod(globalStartDate, globalEndDate)),
+                            s.note || '—',
+                        ]);
+                    });
+                });
+                doctorData.forEach(row => {
+                    doctorColumns.forEach(col => {
+                        const staffList = row[col.id];
+                        if (!Array.isArray(staffList)) return;
+                        staffList.forEach((s: any) => {
+                            if (!matchesPerson(s)) return;
+                            const isNight = col.title.toLowerCase().includes('night');
+                            const rStart = s.startDate || (isNight ? (row.nightStartDate || row.startDate) : row.startDate) || globalStartDate;
+                            const rEnd = s.endDate || (isNight ? (row.nightEndDate || row.endDate) : row.endDate) || globalEndDate;
+                            regularRows.push([
+                                col.title,
+                                s.time || col.time || '—',
+                                fmtPeriod(rStart, rEnd, row.dateRange || '—'),
+                                [s.note, row.note].filter(Boolean).join(' - ') || '—',
+                            ]);
+                        });
+                    });
+                });
+
+                // 2) Friday rows (fridayData + doctorFridayData)
+                const fridayRows: string[][] = [];
+                const fallbackYear = parseInt((globalStartDate || publishMonth).split('-')[0], 10) || new Date().getFullYear();
+                fridayData.forEach(row => {
+                    if (!row.date) return;
+                    const rowDate = extractDateFromText(row.date, fallbackYear) || row.date;
+                    fridayColumns.forEach(col => {
+                        const staffList = row[col.id];
+                        if (!Array.isArray(staffList)) return;
+                        staffList.forEach((s: any) => {
+                            if (!matchesPerson(s)) return;
+                            fridayRows.push([
+                                rowDate,
+                                col.title,
+                                s.time || col.time || '—',
+                                s.note || '—',
+                            ]);
+                        });
+                    });
+                });
+                doctorFridayData.forEach(row => {
+                    if (!row.date) return;
+                    const rowDate = extractDateFromText(row.date, fallbackYear) || row.date;
+                    doctorFridayColumns.forEach(col => {
+                        const staffList = row[col.id];
+                        if (!Array.isArray(staffList)) return;
+                        staffList.forEach((s: any) => {
+                            if (!matchesPerson(s)) return;
+                            fridayRows.push([
+                                rowDate,
+                                col.title,
+                                s.time || col.time || '—',
+                                [s.note, row.note].filter(Boolean).join(' - ') || '—',
+                            ]);
+                        });
+                    });
+                });
+                fridayRows.sort((a, b) => a[0].localeCompare(b[0]));
+
+                // 3) Ramadan rows (regular + Fridays) if any
+                const ramadanRows: string[][] = [];
+                ramadanData.forEach(col => {
+                    (col.staff || []).forEach(s => {
+                        if (!matchesPerson(s)) return;
+                        ramadanRows.push([
+                            col.title,
+                            s.time || col.defaultTime || '—',
+                            fmtPeriod(s.startDate, s.endDate, fmtPeriod(ramadanStartDate || globalStartDate, ramadanEndDate || globalEndDate)),
+                            s.note || '—',
+                        ]);
+                    });
+                });
+                ramadanCommonDuties.forEach(duty => {
+                    (duty.staff || []).forEach(s => {
+                        if (!matchesPerson(s)) return;
+                        ramadanRows.push([
+                            duty.section,
+                            s.time || duty.time || '—',
+                            fmtPeriod(s.startDate, s.endDate, fmtPeriod(ramadanStartDate || globalStartDate, ramadanEndDate || globalEndDate)),
+                            s.note || '—',
+                        ]);
+                    });
+                });
+                const ramadanFridayRows: string[][] = [];
+                const rFallbackYear = parseInt((ramadanStartDate || globalStartDate || publishMonth).split('-')[0], 10) || new Date().getFullYear();
+                ramadanFridayData.forEach(row => {
+                    if (!row.date) return;
+                    const rowDate = extractDateFromText(row.date, rFallbackYear) || row.date;
+                    ramadanFridayColumns.forEach(col => {
+                        const staffList = row[col.id];
+                        if (!Array.isArray(staffList)) return;
+                        staffList.forEach((s: any) => {
+                            if (!matchesPerson(s)) return;
+                            ramadanFridayRows.push([
+                                rowDate,
+                                col.title,
+                                s.time || col.time || '—',
+                                s.note || '—',
+                            ]);
+                        });
+                    });
+                });
+                ramadanFridayRows.sort((a, b) => a[0].localeCompare(b[0]));
+
+                // 4) Holidays & Exceptions if any
+                const specialRows: string[][] = [];
+                holidayData.forEach(row => {
+                    holidayColumns.forEach(col => {
+                        const staffList = row[col.id];
+                        if (!Array.isArray(staffList)) return;
+                        staffList.forEach((s: any) => {
+                            if (!matchesPerson(s)) return;
+                            specialRows.push([
+                                row.date || row.occasion || '—',
+                                `${row.occasion || (isAr ? 'إجازة رسمية' : 'Holiday')} — ${col.title}`,
+                                s.time || col.time || '—',
+                                s.note || '—',
+                            ]);
+                        });
+                    });
+                });
+                exceptions.forEach(ex => {
+                    if (!ex.date) return;
+                    (ex.columns || []).forEach(col => {
+                        (col.staff || []).forEach(s => {
+                            if (!matchesPerson(s)) return;
+                            specialRows.push([
+                                ex.date,
+                                `${ex.note || (isAr ? 'استثناء' : 'Exception')} — ${col.title}`,
+                                s.time || col.defaultTime || '—',
+                                s.note || '—',
+                            ]);
+                        });
+                    });
+                    (ex.commonDuties || []).forEach(duty => {
+                        (duty.staff || []).forEach(s => {
+                            if (!matchesPerson(s)) return;
+                            specialRows.push([
+                                ex.date,
+                                `${ex.note || (isAr ? 'استثناء' : 'Exception')} — ${duty.section}`,
+                                s.time || duty.time || '—',
+                                s.note || '—',
+                            ]);
+                        });
+                    });
+                    if (ex.doctorData && ex.doctorData.length > 0) {
+                        const drCols = ex.doctorColumns || defaultDoctorCols;
+                        drCols.forEach(col => {
+                            const list = ex.doctorData![0][col.id];
+                            if (!Array.isArray(list)) return;
+                            list.forEach((s: any) => {
+                                if (!matchesPerson(s)) return;
+                                specialRows.push([
+                                    ex.date,
+                                    `${ex.note || (isAr ? 'استثناء' : 'Exception')} — ${col.title}`,
+                                    s.time || col.time || '—',
+                                    s.note || '—',
+                                ]);
+                            });
+                        });
+                    }
+                });
+                specialRows.sort((a, b) => a[0].localeCompare(b[0]));
+
+                // 5) Extended Shifts Pool (if this person is enrolled)
+                const extendedRows: string[][] = [];
+                if (extendedSchedule.enabled && Array.isArray(extendedSchedule.entries)) {
+                    const entry = extendedSchedule.entries.find(e =>
+                        (targetUid && e.userId === targetUid) ||
+                        (targetNameNorm && norm(e.name) === targetNameNorm)
+                    );
+                    if (entry && entry.days) {
+                        Object.entries(entry.days)
+                            .sort(([a], [b]) => a.localeCompare(b))
+                            .forEach(([dateStr, assign]) => {
+                                if (getSaudiWorkdaySlot(dateStr) === -1) return;
+                                const isOff = assign.status === 'off';
+                                extendedRows.push([
+                                    dateStr,
+                                    isOff ? (isAr ? 'إجازة دوّارة (OFF)' : 'Rotating OFF') : (assign.location || entry.defaultLocation || assign.shiftTitle),
+                                    isOff ? '—' : `${assign.startTime} - ${assign.endTime} (${assign.hours}h)`,
+                                    assign.note || entry.note || '—',
+                                ]);
+                            });
+                    }
+                }
+
+                const formatReadableFriday = (dateStr: string) => {
+                    const clean = String(dateStr || '').trim();
+                    const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    if (!m) return clean;
+                    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+                    if (Number.isNaN(dt.getTime())) return clean;
+                    const dayName = dt.toLocaleDateString(isAr ? 'ar-SA' : 'en-US', { weekday: 'long' });
+                    return `${dayName} — ${clean}`;
+                };
+
+                // Assemble HTML tables
+                const tables: EmailTableSection[] = [];
+                if (regularRows.length > 0) {
+                    tables.push({
+                        title: isAr ? `📅 جدول الشهر العادي — أماكن وأوقات العمل (${regularRows.length})` : `📅 Regular Month — Places & Times (${regularRows.length})`,
+                        accent: '#1d4ed8',
+                        headers: isAr ? ['مكان العمل / الوحدة', 'وقت الشغل', 'الفترة', 'ملاحظات'] : ['Work Place / Unit', 'Shift Time', 'Period', 'Notes'],
+                        rows: regularRows,
+                    });
+                }
+                if (fridayRows.length > 0) {
+                    const niceFridays = fridayRows.map(r => [formatReadableFriday(r[0]), r[1], r[2], r[3]]);
+                    tables.push({
+                        title: isAr ? `🗓️ جدول أيام الجمعة (${fridayRows.length})` : `🗓️ Friday Shifts (${fridayRows.length})`,
+                        accent: '#b45309',
+                        headers: isAr ? ['تاريخ الجمعة', 'مكان العمل', 'وقت الشغل', 'ملاحظات'] : ['Friday Date', 'Work Place', 'Shift Time', 'Notes'],
+                        rows: niceFridays,
+                    });
+                }
+                if (ramadanRows.length > 0) {
+                    tables.push({
+                        title: isAr ? `🌙 جدول رمضان (${ramadanRows.length})` : `🌙 Ramadan Schedule (${ramadanRows.length})`,
+                        accent: '#047857',
+                        headers: isAr ? ['مكان العمل / الوحدة', 'وقت الشغل', 'الفترة', 'ملاحظات'] : ['Work Place / Unit', 'Shift Time', 'Period', 'Notes'],
+                        rows: ramadanRows,
+                    });
+                }
+                if (ramadanFridayRows.length > 0) {
+                    const niceRamFridays = ramadanFridayRows.map(r => [formatReadableFriday(r[0]), r[1], r[2], r[3]]);
+                    tables.push({
+                        title: isAr ? `🌙 جمعات رمضان (${ramadanFridayRows.length})` : `🌙 Ramadan Fridays (${ramadanFridayRows.length})`,
+                        accent: '#0f766e',
+                        headers: isAr ? ['تاريخ الجمعة', 'مكان العمل', 'وقت الشغل', 'ملاحظات'] : ['Friday Date', 'Work Place', 'Shift Time', 'Notes'],
+                        rows: niceRamFridays,
+                    });
+                }
+                if (specialRows.length > 0) {
+                    tables.push({
+                        title: isAr ? `⭐ الإجازات والاستثناءات (${specialRows.length})` : `⭐ Holidays & Exceptions (${specialRows.length})`,
+                        accent: '#7c3aed',
+                        headers: isAr ? ['التاريخ', 'المناسبة / مكان العمل', 'وقت الشغل', 'ملاحظات'] : ['Date', 'Occasion / Place', 'Shift Time', 'Notes'],
+                        rows: specialRows,
+                    });
+                }
+                if (extendedRows.length > 0) {
+                    tables.push({
+                        title: isAr ? `⏱️ جدول الورديات الممتدة (${extendedRows.length} يوم)` : `⏱️ Extended Shifts (${extendedRows.length} days)`,
+                        accent: '#4338ca',
+                        headers: isAr ? ['التاريخ', 'مكان العمل / الحالة', 'وقت الشغل', 'ملاحظات'] : ['Date', 'Place / Status', 'Shift Time', 'Notes'],
+                        rows: extendedRows,
+                    });
+                }
+
+                // Clean formatted text summary (always shown as fallback if an older server/client skips HTML tables)
+                const fallbackSections: string[] = [];
+                if (regularRows.length > 0) {
+                    fallbackSections.push(
+                        (isAr ? '— جدول الشهر العادي (مكان ووقت الشغل) —' : '— Regular Month (Place & Time) —') +
+                        '\n' +
+                        regularRows
+                            .map(r => `• ${r[0]}  |  ${r[1]}${r[2] && r[2] !== '—' ? `  |  ${r[2]}` : ''}${r[3] && r[3] !== '—' ? ` (${r[3]})` : ''}`)
+                            .join('\n')
+                    );
+                }
+                if (fridayRows.length > 0) {
+                    fallbackSections.push(
+                        (isAr ? '— أيام الجمعة وتوقيتاتها —' : '— Friday Dates & Times —') +
+                        '\n' +
+                        fridayRows
+                            .map(r => `• ${formatReadableFriday(r[0])}  |  ${r[1]}  |  ${r[2]}${r[3] && r[3] !== '—' ? ` (${r[3]})` : ''}`)
+                            .join('\n')
+                    );
+                }
+                if (ramadanRows.length > 0) {
+                    fallbackSections.push(
+                        (isAr ? '— جدول رمضان —' : '— Ramadan Schedule —') +
+                        '\n' +
+                        ramadanRows
+                            .map(r => `• ${r[0]}  |  ${r[1]}${r[2] && r[2] !== '—' ? `  |  ${r[2]}` : ''}${r[3] && r[3] !== '—' ? ` (${r[3]})` : ''}`)
+                            .join('\n')
+                    );
+                }
+                if (ramadanFridayRows.length > 0) {
+                    fallbackSections.push(
+                        (isAr ? '— جمعات رمضان —' : '— Ramadan Fridays —') +
+                        '\n' +
+                        ramadanFridayRows
+                            .map(r => `• ${formatReadableFriday(r[0])}  |  ${r[1]}  |  ${r[2]}${r[3] && r[3] !== '—' ? ` (${r[3]})` : ''}`)
+                            .join('\n')
+                    );
+                }
+                if (specialRows.length > 0) {
+                    fallbackSections.push(
+                        (isAr ? '— الإجازات والاستثناءات —' : '— Holidays & Exceptions —') +
+                        '\n' +
+                        specialRows
+                            .map(r => `• ${r[0]}  |  ${r[1]}  |  ${r[2]}${r[3] && r[3] !== '—' ? ` (${r[3]})` : ''}`)
+                            .join('\n')
+                    );
+                }
+                if (extendedRows.length > 0) {
+                    fallbackSections.push(
+                        (isAr ? '— الورديات الممتدة —' : '— Extended Shifts —') +
+                        '\n' +
+                        extendedRows
+                            .map(r => `• ${r[0]}  |  ${r[1]}  |  ${r[2]}${r[3] && r[3] !== '—' ? ` (${r[3]})` : ''}`)
+                            .join('\n')
+                    );
+                }
+
+                const totalShifts = regularRows.length + fridayRows.length + ramadanRows.length + ramadanFridayRows.length + specialRows.length + extendedRows.length;
+                return { displayName, tables, totalShifts, fallbackSummary: fallbackSections.join('\n\n') };
+            };
+
+            let sentCount = 0;
+            const noShiftNames: string[] = [];
+            const failedNames: string[] = [];
+            let lastError = '';
+
+            for (const email of sendOnlyEmails) {
+                const { displayName, tables, totalShifts, fallbackSummary } = buildPersonalSchedule(email);
+                if (totalShifts === 0) {
+                    noShiftNames.push(displayName);
+                    continue;
+                }
+
+                const intro = isAr
+                    ? `مرحباً ${displayName}،\nفيما يلي جدولك الشخصي لشهر ${publishMonth} موضحاً به أماكن وأوقات العمل وتواريخ أيام الجمعة المسجلة لك (نسخة خاصة قبل النشر الرسمي).`
+                    : `Hello ${displayName},\nBelow is your personal duty schedule for ${publishMonth}, showing your work places, shift times, and Friday dates (private draft copy before publishing).`;
+
+                const noteLine = scheduleNote.trim()
+                    ? `\n\n${isAr ? 'ملاحظات عامة: ' : 'General Notes: '}${scheduleNote.trim()}`
+                    : '';
+
+                const shortBody = `${intro}${noteLine}`;
+                const fullBody = `${intro}\n\n${fallbackSummary}${noteLine}`.slice(0, 3950);
+
+                const res = await sendOptionalEmail({
+                    category: 'schedule',
+                    recipients: [email],
+                    subject: isAr
+                        ? `جدولك الشخصي — ${publishMonth} (${displayName})`
+                        : `Your Personal Schedule — ${publishMonth} (${displayName})`,
+                    title: isAr
+                        ? `الجدول الشخصي — ${displayName}`
+                        : `Personal Schedule — ${displayName}`,
+                    body: fullBody,
+                    shortBody,
+                    details: [
+                        { label: isAr ? 'الموظف' : 'Employee', value: displayName },
+                        { label: isAr ? 'الشهر' : 'Month', value: publishMonth },
+                        { label: isAr ? 'الفترة' : 'Period', value: `${globalStartDate || '-'} → ${globalEndDate || '-'}` },
+                        { label: isAr ? 'الحالة' : 'Status', value: isAr ? 'مسودة شخصية (غير منشور)' : 'Personal Draft (Unpublished)' },
+                    ],
+                    tables,
+                });
+
+                if (res.ok && (res.sent || 0) > 0) {
+                    sentCount += res.sent || 1;
+                } else {
+                    failedNames.push(displayName);
+                    lastError = res.error || formatEmailOutcomeSuffix(res, isAr);
+                }
+            }
+
+            if (sentCount > 0) {
+                const extraParts: string[] = [];
+                if (noShiftNames.length > 0) {
+                    extraParts.push(isAr ? `بدون مناوبات في المسودة: ${noShiftNames.join('، ')}` : `No shifts found: ${noShiftNames.join(', ')}`);
+                }
+                if (failedNames.length > 0) {
+                    extraParts.push(isAr ? `تعذر الإرسال إلى: ${failedNames.join('، ')}` : `Failed: ${failedNames.join(', ')}`);
+                }
+                setToast({
+                    msg:
+                        (isAr
+                            ? `تم إرسال الجدول الشخصي بنجاح (${sentCount}) بدون نشره`
+                            : `Personal schedule emailed (${sentCount}) without publishing`) +
+                        (extraParts.length ? ` — ${extraParts.join(' | ')}` : ''),
+                    type: 'success',
+                });
+                setIsSendOnlyModalOpen(false);
+                setSendOnlyEmails([]);
+            } else if (noShiftNames.length > 0 && failedNames.length === 0) {
+                setToast({
+                    msg: isAr
+                        ? `لا توجد مناوبات مسجلة حالياً في المسودة لـ: ${noShiftNames.join('، ')}`
+                        : `No shifts found in current draft for: ${noShiftNames.join(', ')}`,
+                    type: 'info',
+                });
+            } else {
+                setToast({
+                    msg: lastError || (isAr ? 'تعذر إرسال الجدول بالإيميل' : 'Failed to email schedule'),
+                    type: 'error',
+                });
+            }
+        } catch (e: any) {
+            setToast({ msg: 'Error: ' + e.message, type: 'error' });
+        } finally {
+            setIsSendingDraftEmail(false);
+        }
+    };
+
     // ... (Return JSX is almost same, ensure save to monthly_publishes is handled in executePublish)
     return (
         <div className="flex h-screen overflow-hidden bg-slate-50 print:bg-white print:h-auto print:overflow-visible" dir={dir}>
@@ -1506,6 +2020,18 @@ const ScheduleBuilder: React.FC = () => {
                                 </button>
                             );
                         })()}
+
+                        <button 
+                            type="button"
+                            onClick={() => {
+                                setSendOnlyEmails([]);
+                                setIsSendOnlyModalOpen(true);
+                            }}
+                            className="bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 rounded-xl text-xs font-black shadow-md shadow-sky-200 flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                            title={language === 'ar' ? 'إرسال نسخة من الجدول لشخص أو أكثر بالإيميل دون نشره' : 'Email draft schedule without publishing'}
+                        >
+                            <i className="fas fa-paper-plane"></i> {language === 'ar' ? 'إرسال بدون نشر' : 'Email Only'}
+                        </button>
 
                         <button 
                             onClick={handlePublishSchedule} 
@@ -1745,6 +2271,10 @@ const ScheduleBuilder: React.FC = () => {
                                 doctorFridayData={doctorFridayData}
                                 doctorFridayColumns={doctorFridayColumns}
                                 allUsers={employees}
+                                onApplyRebalance={handleApplyRebalance}
+                                canUndoRebalance={Boolean(rebalanceUndoSnapshot)}
+                                onUndoRebalance={handleUndoRebalance}
+                                lastRebalanceSummary={lastRebalanceSummary}
                             />
                         )}
                         
@@ -1853,71 +2383,253 @@ const ScheduleBuilder: React.FC = () => {
                     isOpen={isTemplatesOpen} 
                     onClose={() => setIsTemplatesOpen(false)} 
                     title={t('sb.btn.saved') || 'الجداول المحفوظة'}
-                    maxWidth="max-w-md"
+                    maxWidth="max-w-2xl"
                 >
-                    <div className="space-y-4">
-                        <div className="relative">
-                            <i className="fas fa-search absolute right-3 top-3 text-slate-400 text-xs"></i>
-                            <input 
-                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-100 pr-8" 
-                                placeholder={t('sb.search') || "البحث في الجداول المحفوظة..."} 
-                                value={templateSearch} 
-                                onChange={e => setTemplateSearch(e.target.value)} 
-                            />
-                        </div>
+                    {(() => {
+                        const isAr = dir === 'rtl';
+                        const hasRamadan = (tpl: SavedTemplate) =>
+                            Boolean((tpl.ramadanData || []).some(c => (c.staff || []).length > 0) || (tpl.ramadanFridayData || []).length > 0);
+                        const hasExtended = (tpl: SavedTemplate) =>
+                            Boolean(tpl.extendedSchedule?.enabled || (tpl.extendedSchedule?.entries || []).length > 0 || (tpl.extendedSchedule?.groups || []).some(g => (g.staffIds || []).length > 0));
+                        const hasDoctor = (tpl: SavedTemplate) =>
+                            Boolean((tpl.doctorData || []).length > 0 || (tpl.doctorFridayData || []).length > 0);
+                        const hasHoliday = (tpl: SavedTemplate) =>
+                            Boolean((tpl.holidayData || []).length > 0 || (tpl.exceptions || []).length > 0);
+                        const getStaffCount = (tpl: SavedTemplate) => {
+                            const names = new Set<string>();
+                            (tpl.generalData || []).forEach(c => (c.staff || []).forEach(s => s?.name && names.add(s.name.trim().toLowerCase())));
+                            (tpl.commonDuties || []).forEach(d => (d.staff || []).forEach(s => s?.name && names.add(s.name.trim().toLowerCase())));
+                            (tpl.extendedSchedule?.entries || []).forEach(e => e?.name && names.add(e.name.trim().toLowerCase()));
+                            return names.size;
+                        };
+                        const getCreatedMs = (tpl: SavedTemplate) => {
+                            const c = tpl.createdAt;
+                            if (!c) return 0;
+                            if (typeof c === 'number') return c;
+                            if (typeof c === 'string') return Date.parse(c) || 0;
+                            if (typeof c.toMillis === 'function') return c.toMillis();
+                            if (typeof c.seconds === 'number') return c.seconds * 1000;
+                            return 0;
+                        };
 
-                        {savedTemplates.length === 0 ? (
-                            <div className="text-center py-8 text-slate-400">
-                                <i className="fas fa-folder-open text-3xl mb-2 text-slate-300 block"></i>
-                                <p className="text-xs">{t('sb.empty') || 'لا توجد جداول محفوظة'}</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
-                                {savedTemplates
-                                    .filter(tpl => (tpl.name && String(tpl.name).toLowerCase().includes(templateSearch.toLowerCase())) || (tpl.targetMonth && tpl.targetMonth.includes(templateSearch)))
-                                    .map(tpl => (
-                                        <div 
-                                            key={tpl.id} 
-                                            className={`p-3.5 rounded-xl border transition-all flex items-center justify-between group ${
-                                                activeTemplateId === tpl.id 
-                                                    ? 'bg-indigo-50 border-indigo-300 text-indigo-900 shadow-sm' 
-                                                    : 'bg-slate-50 border-slate-200 hover:bg-indigo-50/50 hover:border-indigo-200'
-                                            }`}
-                                        >
-                                            <div 
-                                                onClick={() => {
-                                                    handleLoadTemplate(tpl);
-                                                    setIsTemplatesOpen(false);
-                                                }} 
-                                                className="cursor-pointer flex-1 min-w-0"
+                        const availableMonths = Array.from(
+                            new Set(savedTemplates.map(tpl => tpl.targetMonth).filter((m): m is string => Boolean(m)))
+                        ).sort().reverse();
+
+                        const q = templateSearch.trim().toLowerCase();
+                        const filteredTemplates = savedTemplates
+                            .filter(tpl => {
+                                if (templateMonthFilter !== 'all' && tpl.targetMonth !== templateMonthFilter) return false;
+                                if (templateTypeFilter === 'active' && activeTemplateId !== tpl.id) return false;
+                                if (templateTypeFilter === 'ramadan' && !hasRamadan(tpl)) return false;
+                                if (templateTypeFilter === 'extended' && !hasExtended(tpl)) return false;
+                                if (templateTypeFilter === 'doctor' && !hasDoctor(tpl)) return false;
+                                if (templateTypeFilter === 'holiday' && !hasHoliday(tpl)) return false;
+                                if (templateTypeFilter === 'general' && !((tpl.generalData || []).length > 0)) return false;
+                                if (!q) return true;
+                                return (
+                                    (tpl.name && String(tpl.name).toLowerCase().includes(q)) ||
+                                    (tpl.targetMonth && String(tpl.targetMonth).toLowerCase().includes(q)) ||
+                                    (tpl.scheduleNote && String(tpl.scheduleNote).toLowerCase().includes(q))
+                                );
+                            })
+                            .sort((a, b) => {
+                                if (templateSort === 'name') return String(a.name || '').localeCompare(String(b.name || ''), 'ar');
+                                if (templateSort === 'month') return String(b.targetMonth || '').localeCompare(String(a.targetMonth || ''));
+                                if (templateSort === 'oldest') return getCreatedMs(a) - getCreatedMs(b);
+                                return getCreatedMs(b) - getCreatedMs(a);
+                            });
+
+                        const filterChips: { id: typeof templateTypeFilter; label: string; count: number; icon: string }[] = [
+                            { id: 'all', label: isAr ? 'الكل' : 'All', count: savedTemplates.length, icon: 'fa-layer-group' },
+                            { id: 'general', label: isAr ? 'عام' : 'General', count: savedTemplates.filter(x => (x.generalData || []).length > 0).length, icon: 'fa-table' },
+                            { id: 'extended', label: isAr ? 'ممتدة' : 'Extended', count: savedTemplates.filter(hasExtended).length, icon: 'fa-clock' },
+                            { id: 'ramadan', label: isAr ? 'رمضان' : 'Ramadan', count: savedTemplates.filter(hasRamadan).length, icon: 'fa-moon' },
+                            { id: 'doctor', label: isAr ? 'أطباء' : 'Doctors', count: savedTemplates.filter(hasDoctor).length, icon: 'fa-user-md' },
+                            { id: 'holiday', label: isAr ? 'إجازات/استثناء' : 'Holidays', count: savedTemplates.filter(hasHoliday).length, icon: 'fa-calendar-star' },
+                        ];
+
+                        const hasActiveFilter = templateSearch.trim() !== '' || templateTypeFilter !== 'all' || templateMonthFilter !== 'all';
+
+                        return (
+                            <div className="space-y-3.5">
+                                {/* Search + Month + Sort Controls */}
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                    <div className="relative sm:col-span-6">
+                                        <i className={`fas fa-search absolute ${isAr ? 'right-3' : 'left-3'} top-2.5 text-slate-400 text-xs`}></i>
+                                        <input 
+                                            className={`w-full bg-slate-50 border border-slate-200 rounded-xl py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-100 ${isAr ? 'pr-8 pl-7' : 'pl-8 pr-7'}`} 
+                                            placeholder={isAr ? 'بحث بالاسم أو الشهر أو الملاحظة...' : 'Search by name, month, or note...'} 
+                                            value={templateSearch} 
+                                            onChange={e => setTemplateSearch(e.target.value)} 
+                                        />
+                                        {templateSearch && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setTemplateSearch('')}
+                                                className={`absolute ${isAr ? 'left-2.5' : 'right-2.5'} top-2 text-slate-400 hover:text-slate-700 text-xs cursor-pointer`}
+                                                aria-label="Clear search"
                                             >
-                                                <div className="flex items-center gap-2">
-                                                    <i className="fas fa-calendar-alt text-indigo-500 text-xs"></i>
-                                                    <h4 className="font-bold text-sm text-slate-800 truncate">{tpl.name}</h4>
-                                                    {activeTemplateId === tpl.id && (
-                                                        <span className="text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">
-                                                            {dir === 'rtl' ? 'نشط الآن' : 'Active'}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                {tpl.targetMonth && (
-                                                    <p className="text-[11px] text-slate-500 mt-1 font-medium">
-                                                        {tpl.targetMonth}
-                                                    </p>
-                                                )}
-                                            </div>
-                                            <button 
-                                                onClick={(e) => handleDeleteTemplate(e, tpl.id)} 
-                                                className="text-slate-400 hover:text-red-500 p-2 transition-colors rounded-lg hover:bg-red-50"
-                                                title="حذف الجدول"
-                                            >
-                                                <i className="fas fa-trash-alt text-xs"></i>
+                                                <i className="fas fa-times"></i>
                                             </button>
-                                        </div>
-                                    ))}
+                                        )}
+                                    </div>
+                                    <select
+                                        value={templateMonthFilter}
+                                        onChange={e => setTemplateMonthFilter(e.target.value)}
+                                        className="sm:col-span-3 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-100 cursor-pointer"
+                                    >
+                                        <option value="all">{isAr ? 'كل الشهور' : 'All Months'}</option>
+                                        {availableMonths.map(m => (
+                                            <option key={m} value={m}>{m}</option>
+                                        ))}
+                                    </select>
+                                    <select
+                                        value={templateSort}
+                                        onChange={e => setTemplateSort(e.target.value as any)}
+                                        className="sm:col-span-3 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-100 cursor-pointer"
+                                    >
+                                        <option value="newest">{isAr ? 'الأحدث أولاً' : 'Newest'}</option>
+                                        <option value="oldest">{isAr ? 'الأقدم أولاً' : 'Oldest'}</option>
+                                        <option value="name">{isAr ? 'الاسم (أ-ي)' : 'Name (A-Z)'}</option>
+                                        <option value="month">{isAr ? 'الشهر' : 'By Month'}</option>
+                                    </select>
+                                </div>
+
+                                {/* Type Filter Chips */}
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {filterChips.map(chip => {
+                                            const active = templateTypeFilter === chip.id;
+                                            return (
+                                                <button
+                                                    key={chip.id}
+                                                    type="button"
+                                                    onClick={() => setTemplateTypeFilter(chip.id)}
+                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                                        active
+                                                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                                    }`}
+                                                >
+                                                    <i className={`fas ${chip.icon} text-[10px]`}></i>
+                                                    <span>{chip.label}</span>
+                                                    <span className={`px-1.5 py-0.2 rounded font-mono text-[10px] ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                                                        {chip.count}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    {hasActiveFilter && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setTemplateSearch('');
+                                                setTemplateTypeFilter('all');
+                                                setTemplateMonthFilter('all');
+                                            }}
+                                            className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                                        >
+                                            {isAr ? 'مسح الفلاتر' : 'Reset'}
+                                        </button>
+                                    )}
+                                </div>
+
+                                {/* Results List */}
+                                {savedTemplates.length === 0 ? (
+                                    <div className="text-center py-8 text-slate-400">
+                                        <i className="fas fa-folder-open text-3xl mb-2 text-slate-300 block"></i>
+                                        <p className="text-xs">{t('sb.empty') || 'لا توجد جداول محفوظة'}</p>
+                                    </div>
+                                ) : filteredTemplates.length === 0 ? (
+                                    <div className="text-center py-8 text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                                        <i className="fas fa-filter text-2xl mb-2 text-slate-300 block"></i>
+                                        <p className="text-xs font-bold">{isAr ? 'لا توجد قوالب مطابقة للفلتر الحالي' : 'No templates match your filters'}</p>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+                                        {filteredTemplates.map(tpl => {
+                                            const staffCount = getStaffCount(tpl);
+                                            const createdMs = getCreatedMs(tpl);
+                                            return (
+                                                <div 
+                                                    key={tpl.id} 
+                                                    className={`p-3.5 rounded-xl border transition-all flex items-center justify-between gap-2 group ${
+                                                        activeTemplateId === tpl.id 
+                                                            ? 'bg-indigo-50 border-indigo-300 text-indigo-900 shadow-sm' 
+                                                            : 'bg-slate-50 border-slate-200 hover:bg-indigo-50/40 hover:border-indigo-200'
+                                                    }`}
+                                                >
+                                                    <div 
+                                                        onClick={() => {
+                                                            handleLoadTemplate(tpl);
+                                                            setIsTemplatesOpen(false);
+                                                        }} 
+                                                        className="cursor-pointer flex-1 min-w-0 space-y-1.5"
+                                                    >
+                                                        <div className="flex flex-wrap items-center gap-2">
+                                                            <i className="fas fa-calendar-alt text-indigo-500 text-xs shrink-0"></i>
+                                                            <h4 className="font-bold text-sm text-slate-800 truncate">{tpl.name}</h4>
+                                                            {activeTemplateId === tpl.id && (
+                                                                <span className="text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">
+                                                                    {isAr ? 'نشط الآن' : 'Active'}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                                            {tpl.targetMonth && (
+                                                                <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-mono">
+                                                                    {tpl.targetMonth}
+                                                                </span>
+                                                            )}
+                                                            {staffCount > 0 && (
+                                                                <span className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-700">
+                                                                    <i className="fas fa-users me-1"></i>{staffCount}
+                                                                </span>
+                                                            )}
+                                                            {hasExtended(tpl) && (
+                                                                <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-700">
+                                                                    {isAr ? 'ممتدة' : 'Extended'}
+                                                                </span>
+                                                            )}
+                                                            {hasRamadan(tpl) && (
+                                                                <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700">
+                                                                    {isAr ? 'رمضان' : 'Ramadan'}
+                                                                </span>
+                                                            )}
+                                                            {hasDoctor(tpl) && (
+                                                                <span className="px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700">
+                                                                    {isAr ? 'أطباء' : 'Doctors'}
+                                                                </span>
+                                                            )}
+                                                            {hasHoliday(tpl) && (
+                                                                <span className="px-2 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-700">
+                                                                    {isAr ? 'إجازات' : 'Holidays'}
+                                                                </span>
+                                                            )}
+                                                            {createdMs > 0 && (
+                                                                <span className="text-slate-400 font-medium ms-auto font-mono">
+                                                                    {new Date(createdMs).toLocaleDateString()}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <button 
+                                                        onClick={(e) => handleDeleteTemplate(e, tpl.id)} 
+                                                        className="text-slate-400 hover:text-red-500 p-2 transition-colors rounded-lg hover:bg-red-50 shrink-0 cursor-pointer"
+                                                        title={isAr ? 'حذف الجدول' : 'Delete template'}
+                                                    >
+                                                        <i className="fas fa-trash-alt text-xs"></i>
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
                             </div>
-                        )}
-                    </div>
+                        );
+                    })()}
                 </Modal>
             </div>
 
@@ -2068,6 +2780,21 @@ const ScheduleBuilder: React.FC = () => {
                 isAr={language === 'ar'}
                 titleAr="اختيار موظفي إرسال الجدول بالإيميل"
                 titleEn="Select Schedule Email Recipients"
+            />
+
+            <EmailRecipientsModal
+                isOpen={isSendOnlyModalOpen}
+                onClose={() => setIsSendOnlyModalOpen(false)}
+                users={allEmployees.length > 0 ? allEmployees : employees}
+                selectedEmails={sendOnlyEmails}
+                onChangeSelectedEmails={setSendOnlyEmails}
+                isAr={language === 'ar'}
+                titleAr="إرسال مسودة الجدول بالإيميل (بدون نشر)"
+                titleEn="Email Draft Schedule (Without Publishing)"
+                confirmLabelAr="إرسال بدون نشر"
+                confirmLabelEn="Send Without Publishing"
+                onConfirm={handleSendDraftScheduleOnly}
+                confirmLoading={isSendingDraftEmail}
             />
 
         </div>

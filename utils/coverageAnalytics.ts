@@ -158,6 +158,7 @@ export interface ActiveShiftInstance {
     endMin: number;
     isCarryOver?: boolean;
     isShortDay?: boolean;
+    isNightUniversal?: boolean;
     note?: string;
 }
 
@@ -211,6 +212,440 @@ export interface OverlapWindow {
 
 export type DayModeType = 'normal' | 'friday' | 'ramadan' | 'ramadan_friday' | 'holiday' | 'exception';
 
+export type BuiltinModalityKey =
+    | 'xray'
+    | 'ct'
+    | 'mri'
+    | 'usg'
+    | 'mammo'
+    | 'fluoro'
+    | 'cath'
+    | 'c_arm'
+    | 'or_room'
+    | 'lithotripsy'
+    | 'dexa'
+    | 'portable_er'
+    | 'dental'
+    | 'reception';
+
+export type ModalityKey = BuiltinModalityKey | (string & {});
+
+export interface ModalityMeta {
+    key: ModalityKey;
+    ar: string;
+    en: string;
+    shortAr: string;
+    shortEn: string;
+    color: string;
+    icon: string;
+}
+
+export const RADIOLOGY_MODALITIES: ModalityMeta[] = [
+    { key: 'xray', ar: 'الأشعة العادية', en: 'General X-Ray', shortAr: 'عادية X-Ray', shortEn: 'X-Ray', color: '#0284c7', icon: 'fa-x-ray' },
+    { key: 'ct', ar: 'الأشعة المقطعية', en: 'CT Scan', shortAr: 'مقطعية CT', shortEn: 'CT', color: '#7c3aed', icon: 'fa-circle-notch' },
+    { key: 'mri', ar: 'الرنين المغناطيسي', en: 'MRI', shortAr: 'رنين MRI', shortEn: 'MRI', color: '#4f46e5', icon: 'fa-magnet' },
+    { key: 'usg', ar: 'الموجات فوق الصوتية', en: 'Ultrasound (USG)', shortAr: 'سونار USG', shortEn: 'USG', color: '#0d9488', icon: 'fa-wave-square' },
+    { key: 'mammo', ar: 'الماموجرام', en: 'Mammography', shortAr: 'ماموجرام', shortEn: 'Mammo', color: '#db2777', icon: 'fa-ribbon' },
+    { key: 'fluoro', ar: 'الفلوروسكوبي / الصبغة', en: 'Fluoroscopy', shortAr: 'فلوروسكوبي', shortEn: 'Fluoro', color: '#ea580c', icon: 'fa-radiation' },
+    { key: 'cath', ar: 'القسطرة والتدخلية', en: 'Cath Lab / IR', shortAr: 'قسطرة', shortEn: 'Cath Lab', color: '#dc2626', icon: 'fa-heart-pulse' },
+    { key: 'c_arm', ar: 'C-ARM / الذراع القوسي', en: 'C-ARM', shortAr: 'C-ARM', shortEn: 'C-ARM', color: '#9333ea', icon: 'fa-crosshairs' },
+    { key: 'or_room', ar: 'العمليات (OR)', en: 'Operating Room (OR)', shortAr: 'العمليات OR', shortEn: 'OR', color: '#be123c', icon: 'fa-procedures' },
+    { key: 'lithotripsy', ar: 'تفتيت الحصوات (ESWL)', en: 'Lithotripsy / ESWL', shortAr: 'تفتيت', shortEn: 'ESWL', color: '#0e7490', icon: 'fa-bullseye' },
+    { key: 'portable_er', ar: 'الطوارئ والبورتابل', en: 'ER / Portable', shortAr: 'طوارئ/بورتابل', shortEn: 'ER/Port.', color: '#b45309', icon: 'fa-truck-medical' },
+    { key: 'dexa', ar: 'هشاشة العظام', en: 'DEXA / BMD', shortAr: 'هشاشة DEXA', shortEn: 'DEXA', color: '#65a30d', icon: 'fa-bone' },
+    { key: 'dental', ar: 'البانوراما والأسنان', en: 'Panorama / Dental', shortAr: 'بانوراما', shortEn: 'Dental', color: '#0891b2', icon: 'fa-tooth' },
+    { key: 'reception', ar: 'الاستقبال والخدمات', en: 'Reception / Admin', shortAr: 'استقبال', shortEn: 'Reception', color: '#475569', icon: 'fa-concierge-bell' },
+];
+
+export const MODALITY_META_MAP: Record<string, ModalityMeta> = RADIOLOGY_MODALITIES.reduce(
+    (acc, m) => {
+        acc[m.key] = m;
+        return acc;
+    },
+    {} as Record<string, ModalityMeta>
+);
+
+const CUSTOM_UNIT_PALETTE = [
+    '#0369a1',
+    '#6d28d9',
+    '#0f766e',
+    '#b45309',
+    '#be185d',
+    '#1d4ed8',
+    '#4338ca',
+    '#15803d',
+    '#c2410c',
+    '#475569',
+];
+
+const hashString = (str: string): number => {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) {
+        h = (h * 31 + str.charCodeAt(i)) | 0;
+    }
+    return Math.abs(h);
+};
+
+export const cleanCustomUnitTitle = (raw: string): string => {
+    const cleaned = (raw || '')
+        .replace(/[\u200e\u200f\u202a-\u202e\ufeff]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!cleaned) return 'وحدة أخرى';
+    // Strip trailing pure time block in parens like "Night Shift (11pm-8am)" only when keeping readable name
+    return cleaned;
+};
+
+export const makeCustomModalityKey = (rawTitle: string): ModalityKey => {
+    const norm = normalizeModalityText(rawTitle)
+        .replace(/\s+/g, '_')
+        .replace(/[^a-z0-9\u0600-\u06ff_]/g, '')
+        .slice(0, 48);
+    return `custom:${norm || 'unit'}`;
+};
+
+const pickCustomUnitIcon = (label: string): string => {
+    const low = label.toLowerCase();
+    if (/night|ليل|نايت/.test(low)) return 'fa-moon';
+    if (/evening|مساء|مسائي/.test(low)) return 'fa-cloud-sun';
+    if (/morning|صباح|صباحي/.test(low)) return 'fa-sun';
+    if (/broken|مقسم|فترتين|shift|مناوب|ورديه|وردية/.test(low)) return 'fa-clock';
+    if (/arm|قوس/.test(low)) return 'fa-crosshairs';
+    if (/lab|معمل|مختبر/.test(low)) return 'fa-flask';
+    if (/ward|جناح|room|غرفه|غرفة/.test(low)) return 'fa-hospital-user';
+    if (/doctor|dr|طبيب|استشاري/.test(low)) return 'fa-user-doctor';
+    if (/nurse|تمريض|ممرض/.test(low)) return 'fa-user-nurse';
+    return 'fa-stethoscope';
+};
+
+export const getModalityMeta = (key: ModalityKey, fallbackLabel?: string): ModalityMeta => {
+    if (MODALITY_META_MAP[key]) return MODALITY_META_MAP[key];
+    const label = cleanCustomUnitTitle(
+        fallbackLabel || key.replace(/^custom:/, '').replace(/_/g, ' ')
+    );
+    const color = CUSTOM_UNIT_PALETTE[hashString(key) % CUSTOM_UNIT_PALETTE.length];
+    const icon = pickCustomUnitIcon(label);
+    return {
+        key,
+        ar: label,
+        en: label,
+        shortAr: label.length > 18 ? `${label.slice(0, 17)}…` : label,
+        shortEn: label.length > 18 ? `${label.slice(0, 17)}…` : label,
+        color,
+        icon,
+    };
+};
+
+const normalizeModalityText = (input: string): string =>
+    (input || '')
+        .toLowerCase()
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // strip Arabic diacritics & tatweel
+        .replace(/[\u200e\u200f\u202a-\u202e\ufeff]/g, '') // strip bidi marks & BOM
+        .replace(/[أإآٱ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي')
+        .replace(/\bc\s*\.\s*t\.?(?=\s|$|[^a-z])/g, ' ct ')
+        .replace(/\bc\s*\/\s*t(?=\s|$|[^a-z])/g, ' ct ')
+        .replace(/\bm\s*\.\s*r\.?\s*i\.?(?=\s|$|[^a-z])/g, ' mri ')
+        .replace(/\bu\s*\.\s*s\.?\s*g\.?(?=\s|$|[^a-z])/g, ' usg ')
+        .replace(/\bu\s*\/\s*s(?=\s|$|[^a-z])/g, ' usg ')
+        .replace(/\be\s*\.\s*r\.?(?=\s|$|[^a-z])/g, ' er ')
+        .replace(/\bi\s*\.\s*r\.?(?=\s|$|[^a-z])/g, ' ir ')
+        .replace(/\bc\s*\.\s*r\.?(?=\s|$|[^a-z])/g, ' cr ')
+        .replace(/[\s_/\\|,;+()[\]&:–—-]+/g, ' ')
+        .replace(/\bct(\d+)\b/g, 'ct $1')
+        .replace(/\bmri(\d+)\b/g, 'mri $1')
+        .replace(/\busg(\d+)\b/g, 'usg $1')
+        .replace(/\bc\s+t\b/g, ' ct ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+const matchModalitiesInText = (rawText: string): ModalityKey[] => {
+    const raw = normalizeModalityText(rawText);
+    if (!raw) return [];
+
+    // Reception/Admin roles take precedence (e.g. "CT Reception" / "مكتب المقطعية" / "الاستقبال" is Reception, not scanner tech)
+    if (/(^|\s)(reception|receptionist|desk|coord|coordinator|admin|secretary|(ال)?استقبال|(ال)?مكتب|(ال)?منسق|(ال)?اداري|(ال)?سكرتاريه|(ال)?سكرتير)(\s|$)/.test(raw)) {
+        return ['reception'];
+    }
+
+    const found: ModalityKey[] = [];
+    const add = (k: ModalityKey) => {
+        if (!found.includes(k)) found.push(k);
+    };
+
+    // Dental / CBCT first so "cbct" does not falsely trigger "ct"
+    if (/panoram|\bopg\b|\bcbct\b|dental|بانوراما|اسنان/.test(raw)) add('dental');
+    const rawNoCbct = raw.replace(/\bcbct\b/g, ' ');
+
+    // CT Scan (catches CT, CT 1, CT1, C.T, C/T, CTSCAN, MSCT, MDCT, CTA, Computed Tomography, CAT Scan, مقطعية/مقطعي/مقطعى)
+    if (
+        /\bct\b|\bctscan\b|\bmsct\b|\bmdct\b|\bcta\b|cat\s*scan|catscan|computed\s*tomo|tomograph|مقطعي/.test(rawNoCbct)
+    ) {
+        add('ct');
+    }
+
+    // MRI
+    if (/\bmri\b|\bmriscan\b|\bmr\b|\bmra\b|magnetic|رنين|مغناطيسي/.test(raw)) add('mri');
+
+    // Ultrasound / USG
+    if (/\busg\b|\bus\s*\d\b|\bu\s+s\b|ultrasound|\bsonar\b|\becho\b|doppler|سونار|موجات|ايكو|دوبلر/.test(raw)) {
+        add('usg');
+    }
+
+    // Mammography
+    if (/mammo|مامو|ثدي|breast/.test(raw)) add('mammo');
+
+    // Cath Lab / IR (avoid hijacking "CT Angio" into Cath Lab)
+    const rawNoCta = raw.replace(/\bct\s+angio\w*/g, ' ').replace(/\bcta\b/g, ' ');
+    if (/cath|intervent|قسطره|تدخليه|\bir\b|\bangi(o|ography)?\b/.test(rawNoCta)) add('cath');
+
+    // Fluoroscopy / Contrast (only match "صبغة/contrast" if NOT already matched as CT/MRI/Cath!)
+    const hasContrastMod = found.includes('ct') || found.includes('mri') || found.includes('cath');
+    if (
+        /fluoro|فلورو|barium|باريوم|\bhsg\b|\bivp\b|\bvcug\b/.test(raw) ||
+        (!hasContrastMod && /صبغه|contrast/.test(raw))
+    ) {
+        add('fluoro');
+    }
+
+    // C-ARM (matches C ARM, C-ARM, C.ARM, CARM, سي ارم, الذراع القوسي)
+    if (/\bc\s*arm\b|\bcarm\b|سي\s*ارم|ذراع\s*قوسي/.test(raw)) add('c_arm');
+
+    // Operating Room (OR)
+    if (/\bor\s*room\b|operating\s*room|\btheatre\b|\btheater\b|\bo\s+r\b|(^|\s)(ال)?عمليات(\s|$)|غرفه\s*عمليات/.test(raw)) {
+        add('or_room');
+    }
+
+    // Lithotripsy / ESWL
+    if (/litho|\beswl\b|تفتيت/.test(raw)) add('lithotripsy');
+
+    // DEXA / BMD
+    if (/dexa|\bbmd\b|bone\s*dens|هشاشه|كثافه\s*عظام/.test(raw)) add('dexa');
+
+    // Portable / Mobile / ICU / ER
+    if (/portable|mobile|بورتابل|متنقل|\bicu\b|عنايه|\ber\b|emergency|طوارئ|طواري|حوادث/.test(raw)) {
+        add('portable_er');
+    }
+
+    // General X-Ray / Plain / Routine CR
+    if (/x\s*rays?|plain|general\s*rad|\bcr\b|عادي|سيني|اشعه\s*عامه|routine|روتين/.test(raw)) {
+        add('xray');
+    }
+
+    return found;
+};
+
+export const isNightTimingLabel = (text?: string): boolean => {
+    if (!text) return false;
+    const raw = normalizeModalityText(text);
+    if (!raw) return false;
+    // If the text already names a specific modality (e.g. "CT Night", "MRI Night"), treat it as that modality — not universal
+    if (matchModalitiesInText(raw).length > 0) return false;
+    return /(^|\s)(night|nights|nightly|night\s*shift|night\s*duty|night\s*call|night\s*cover|on\s*call\s*night|الليل|ليل|ليلي|ليلى|شفت\s*ليل|شفت\s*الليل|مناوبه\s*ليليه|ورديه\s*ليليه|خفاره\s*ليليه)(\s|$)/.test(raw);
+};
+
+export interface ClassifiedModalityMatch {
+    key: ModalityKey;
+    label?: string;
+}
+
+export const classifyModalityEntries = (
+    location: string,
+    _source?: CoverageSourceType,
+    fallbackHint?: string
+): ClassifiedModalityMatch[] => {
+    const primary = matchModalitiesInText(location);
+    if (primary.length > 0) return primary.map(key => ({ key }));
+
+    if (fallbackHint) {
+        const fromHint = matchModalitiesInText(fallbackHint);
+        if (fromHint.length > 0) return fromHint.map(key => ({ key }));
+    }
+
+    // No more generic "أخرى / عام" bucket — create a dedicated named section directly from the real unit title!
+    const cleanTitle = cleanCustomUnitTitle(location || fallbackHint || 'General');
+    return [{ key: makeCustomModalityKey(cleanTitle), label: cleanTitle }];
+};
+
+export const classifyModalityGroups = (
+    location: string,
+    source?: CoverageSourceType,
+    fallbackHint?: string
+): ModalityKey[] => classifyModalityEntries(location, source, fallbackHint).map(e => e.key);
+
+export const classifyModalityGroup = (
+    location: string,
+    source?: CoverageSourceType,
+    fallbackHint?: string
+): ModalityKey => classifyModalityGroups(location, source, fallbackHint)[0];
+
+export type TimeRuleDayScope = 'all' | 'sat_thu' | 'friday';
+
+export interface ModalityTimeRule {
+    id: string;
+    label: string;
+    startHour: number; // 0..23
+    endHour: number;   // 1..24 (if <= startHour, wraps overnight e.g. 23 -> 8)
+    minRequired: number; // 0 = no minimum required (no deficit)
+    dayScope: TimeRuleDayScope;
+    sharedFromUnits?: ModalityKey[]; // Optional backup units covering this slot (e.g. Night Shift covering CT)
+}
+
+export type ModalityTimeRulesMap = Record<string, ModalityTimeRule[]>;
+
+export const getDefaultTimeRulesForModality = (key: ModalityKey): ModalityTimeRule[] => {
+    const mk = (
+        suffix: string,
+        label: string,
+        startHour: number,
+        endHour: number,
+        minRequired: number,
+        dayScope: TimeRuleDayScope
+    ): ModalityTimeRule => ({
+        id: `${key}_${suffix}`,
+        label,
+        startHour,
+        endHour,
+        minRequired,
+        dayScope,
+        sharedFromUnits: [],
+    });
+
+    switch (key) {
+        case 'xray':
+            return [
+                mk('peak_m', 'ذروة صباحية', 8, 16, 2, 'sat_thu'),
+                mk('eve', 'مساء', 16, 24, 2, 'sat_thu'),
+                mk('night', 'ليل', 0, 8, 1, 'sat_thu'),
+                mk('fri', 'الجمعة', 0, 24, 1, 'friday'),
+            ];
+        case 'ct':
+            return [
+                mk('m', 'صباح', 8, 16, 1, 'sat_thu'),
+                mk('e', 'مساء', 16, 23, 1, 'sat_thu'),
+                mk('n', 'ليل (شفت مشترك)', 23, 8, 0, 'sat_thu'),
+                mk('fri', 'الجمعة', 0, 24, 1, 'friday'),
+            ];
+        case 'mri':
+        case 'usg':
+            return [
+                mk('m', 'صباح', 8, 16, 1, 'sat_thu'),
+                mk('e', 'مساء', 16, 22, 1, 'sat_thu'),
+                mk('n', 'ليل (خفيف)', 22, 8, 0, 'sat_thu'),
+            ];
+        case 'portable_er':
+            return [
+                mk('m', 'صباح', 8, 16, 1, 'sat_thu'),
+                mk('e', 'مساء', 16, 24, 1, 'sat_thu'),
+                mk('n', 'ليل', 0, 8, 1, 'sat_thu'),
+                mk('fri', 'الجمعة', 0, 24, 1, 'friday'),
+            ];
+        case 'reception':
+            return [
+                mk('m', 'صباح', 8, 16, 1, 'sat_thu'),
+                mk('e', 'مساء', 16, 22, 1, 'sat_thu'),
+            ];
+        case 'mammo':
+        case 'fluoro':
+        case 'cath':
+        case 'c_arm':
+        case 'or_room':
+        case 'lithotripsy':
+        case 'dexa':
+        case 'dental':
+            return [mk('m', 'دوام صباحي', 8, 16, 1, 'sat_thu')];
+        default:
+            // Custom dynamic units start with no false-alarm deficit until the user configures peak/off-peak windows once
+            return [];
+    }
+};
+
+export const getEffectiveTimeRules = (
+    key: ModalityKey,
+    rulesMap?: ModalityTimeRulesMap
+): ModalityTimeRule[] => {
+    if (rulesMap && Object.prototype.hasOwnProperty.call(rulesMap, key)) {
+        return rulesMap[key] || [];
+    }
+    return getDefaultTimeRulesForModality(key);
+};
+
+export const hourMatchesRule = (rule: ModalityTimeRule, hour: number, isFriday: boolean): boolean => {
+    if (rule.dayScope === 'friday' && !isFriday) return false;
+    if (rule.dayScope === 'sat_thu' && isFriday) return false;
+    const s = Math.max(0, Math.min(23, Math.floor(rule.startHour)));
+    const e = Math.max(0, Math.min(24, Math.floor(rule.endHour)));
+    if (s === e) return true; // full 24h
+    if (s < e) return hour >= s && hour < e;
+    // Overnight wrap e.g. 23 -> 8 matches 23, 0, 1, 2, 3, 4, 5, 6, 7
+    return hour >= s || hour < e;
+};
+
+export const resolveHourRuleFromRules = (
+    rules: ModalityTimeRule[],
+    hour: number,
+    isFriday: boolean
+): {
+    target: number;
+    label: string;
+    sharedFromUnits: ModalityKey[];
+    ruleId?: string;
+} => {
+    const matching = (rules || []).filter(r => hourMatchesRule(r, hour, isFriday));
+    if (matching.length === 0) {
+        return { target: 0, label: '', sharedFromUnits: [] };
+    }
+    // Prefer day-specific rules ('friday' / 'sat_thu') over 'all', then higher minRequired
+    const sorted = [...matching].sort((a, b) => {
+        const specA = a.dayScope === 'all' ? 0 : 1;
+        const specB = b.dayScope === 'all' ? 0 : 1;
+        if (specB !== specA) return specB - specA;
+        return b.minRequired - a.minRequired;
+    });
+    const best = sorted[0];
+    return {
+        target: Math.max(0, Number(best.minRequired) || 0),
+        label: best.label || '',
+        sharedFromUnits: best.sharedFromUnits || [],
+        ruleId: best.id,
+    };
+};
+
+export type ModalityTargetsMap = Record<string, CoverageTargets>;
+
+export const DEFAULT_MODALITY_TARGETS: ModalityTargetsMap = {
+    xray: { morning: 2, evening: 2, night: 1, friday: 1 },
+    ct: { morning: 1, evening: 1, night: 0, friday: 1 },
+    mri: { morning: 1, evening: 1, night: 0, friday: 0 },
+    usg: { morning: 1, evening: 1, night: 0, friday: 0 },
+    mammo: { morning: 1, evening: 0, night: 0, friday: 0 },
+    fluoro: { morning: 1, evening: 0, night: 0, friday: 0 },
+    cath: { morning: 1, evening: 0, night: 0, friday: 0 },
+    c_arm: { morning: 1, evening: 0, night: 0, friday: 0 },
+    or_room: { morning: 1, evening: 0, night: 0, friday: 0 },
+    lithotripsy: { morning: 1, evening: 0, night: 0, friday: 0 },
+    portable_er: { morning: 1, evening: 1, night: 1, friday: 1 },
+    dexa: { morning: 1, evening: 0, night: 0, friday: 0 },
+    dental: { morning: 1, evening: 0, night: 0, friday: 0 },
+    reception: { morning: 1, evening: 1, night: 0, friday: 0 },
+};
+
+export interface ModalityBreakdownEntry {
+    key: ModalityKey;
+    labelAr: string;
+    labelEn: string;
+    color: string;
+    icon: string;
+    totalUnique: number;
+    morningCount: number;
+    eveningCount: number;
+    nightCount: number;
+    rawUnits: string[];
+    staffNames: string[];
+    staffShifts: ActiveShiftInstance[];
+}
+
 export interface DailyCoverageReport {
     date: string;
     dayOfWeek: number;
@@ -228,6 +663,7 @@ export interface DailyCoverageReport {
     uniqueActiveCount: number;
     offStaff: OffStaffEntry[];
     unitBreakdown: { unit: string; count: number }[];
+    modalityBreakdown: ModalityBreakdownEntry[];
     categoryCounts: Record<StaffCategoryKey, number>;
 }
 
@@ -741,6 +1177,14 @@ const getRawShiftsForDate = (
         });
     };
 
+    const formatScheduleColLabel = (col: ScheduleColumn): string => {
+        const title = (col.title || '').trim();
+        const sub = (col.subTitle || '').replace(/\s*\n\s*/g, ' ').trim();
+        if (!sub) return title;
+        if (!title) return sub;
+        return `${title} — ${sub}`;
+    };
+
     const pushDynamicRowStaff = (
         row: Record<string, any>,
         columns: ScheduleColumn[],
@@ -751,11 +1195,12 @@ const getRawShiftsForDate = (
         columns.forEach(col => {
             handledKeys.add(col.id);
             const list = row[col.id] as VisualStaff[] | undefined;
+            const colLabel = formatScheduleColLabel(col);
             const colFallback =
                 col.time && col.time.trim()
                     ? col.time
-                    : inferFallbackTimeForColumn(col.title, undefined, defaultFallbackTime);
-            pushVisualStaff(list, col.title, colFallback, source);
+                    : inferFallbackTimeForColumn(colLabel, undefined, defaultFallbackTime);
+            pushVisualStaff(list, colLabel, colFallback, source);
         });
         // Also rescue any staff arrays stored under row keys missing from columns
         Object.keys(row).forEach(key => {
@@ -781,7 +1226,7 @@ const getRawShiftsForDate = (
             matchedEx.doctorData.forEach(row => {
                 matchedEx.doctorColumns?.forEach(col => {
                     const list = row[col.id] as VisualStaff[] | undefined;
-                    pushVisualStaff(list, col.title, col.time || '09:00 - 17:00', 'doctor');
+                    pushVisualStaff(list, formatScheduleColLabel(col), col.time || '09:00 - 17:00', 'doctor');
                 });
             });
         }
@@ -867,6 +1312,21 @@ const getRawShiftsForDate = (
         if (allowGeneralFamily) {
             input.ramadanData.forEach(col => pushVisualStaff(col.staff, col.title, col.defaultTime, 'ramadan'));
             input.ramadanCommonDuties.forEach(duty => pushVisualStaff(duty.staff, duty.section, duty.time, 'ramadan'));
+
+            // Pull doctor weekly schedule during Ramadan too if ramadanData has no doctor entries
+            const hasRamadanDoctors = segments.some(seg => seg.category === 'doctor');
+            if (!hasRamadanDoctors) {
+                input.doctorData.forEach(row => {
+                    const sD = row.startDate;
+                    const eD = row.endDate;
+                    if (sD && dateStr < sD) return;
+                    if (eD && dateStr > eD) return;
+                    input.doctorColumns.forEach(col => {
+                        const list = row[col.id] as VisualStaff[] | undefined;
+                        pushVisualStaff(list, formatScheduleColLabel(col), col.time || '09:00 - 17:00', 'doctor');
+                    });
+                });
+            }
         }
         return { dayMode: 'ramadan', segments, offStaff };
     }
@@ -909,7 +1369,7 @@ const getRawShiftsForDate = (
             if (eD && dateStr > eD) return;
             input.doctorColumns.forEach(col => {
                 const list = row[col.id] as VisualStaff[] | undefined;
-                pushVisualStaff(list, col.title, col.time || '09:00 - 17:00', 'doctor');
+                pushVisualStaff(list, formatScheduleColLabel(col), col.time || '09:00 - 17:00', 'doctor');
             });
         });
     }
@@ -1002,6 +1462,33 @@ export const analyzeScheduleCoverage = (input: CoverageDatasetInput): DailyCover
     });
     if (activeCategoriesInSchedule.size === 0) {
         activeCategoriesInSchedule.add('tech_pool');
+    }
+
+    // Pre-scan all active clinical modalities in this schedule (excluding Reception & pure NIGHT timing buckets)
+    // so blank-note NIGHT staff automatically cover every real imaging modality in the department.
+    const activeClinicalModalities = new Map<ModalityKey, string | undefined>();
+    dates.forEach(d => {
+        getCached(d).segments.forEach(seg => {
+            if (isNightTimingLabel(seg.location)) {
+                const noteMods = seg.note ? matchModalitiesInText(seg.note) : [];
+                noteMods.forEach(mk => {
+                    if (mk !== 'reception' && !activeClinicalModalities.has(mk)) {
+                        activeClinicalModalities.set(mk, undefined);
+                    }
+                });
+                return;
+            }
+            classifyModalityEntries(seg.location, seg.source, seg.note).forEach(({ key: mk, label }) => {
+                if (mk !== 'reception' && !activeClinicalModalities.has(mk)) {
+                    activeClinicalModalities.set(mk, label);
+                }
+            });
+        });
+    });
+    if (activeClinicalModalities.size === 0) {
+        (['xray', 'ct', 'mri', 'usg', 'fluoro', 'portable_er'] as ModalityKey[]).forEach(mk => {
+            activeClinicalModalities.set(mk, undefined);
+        });
     }
 
     return dates.map(dateStr => {
@@ -1225,6 +1712,108 @@ export const analyzeScheduleCoverage = (input: CoverageDatasetInput): DailyCover
             .map(([unit, set]) => ({ unit, count: set.size }))
             .sort((a, b) => b.count - a.count);
 
+        // Group shifts into radiology modalities and dynamic named units (no generic "Other" bucket!)
+        const modBuckets = new Map<
+            ModalityKey,
+            {
+                customLabel?: string;
+                allKeys: Set<string>;
+                morningKeys: Set<string>;
+                eveningKeys: Set<string>;
+                nightKeys: Set<string>;
+                rawUnits: Set<string>;
+                staffNames: Map<string, string>;
+                staffShifts: ActiveShiftInstance[];
+            }
+        >();
+
+        const ensureBucket = (key: ModalityKey, customLabel?: string) => {
+            if (!modBuckets.has(key)) {
+                modBuckets.set(key, {
+                    customLabel,
+                    allKeys: new Set(),
+                    morningKeys: new Set(),
+                    eveningKeys: new Set(),
+                    nightKeys: new Set(),
+                    rawUnits: new Set(),
+                    staffNames: new Map(),
+                    staffShifts: [],
+                });
+            }
+            const b = modBuckets.get(key)!;
+            if (!b.customLabel && customLabel) b.customLabel = customLabel;
+            return b;
+        };
+
+        const addToModBucket = (
+            mKey: ModalityKey,
+            inst: ActiveShiftInstance,
+            customLabel?: string
+        ) => {
+            const bucket = ensureBucket(mKey, customLabel);
+            bucket.allKeys.add(inst.staffKey);
+            if (inst.location) bucket.rawUnits.add(inst.location);
+            if (inst.name && !bucket.staffNames.has(inst.staffKey)) {
+                bucket.staffNames.set(inst.staffKey, inst.name);
+            }
+            bucket.staffShifts.push(inst);
+            // Period overlap: Night 00-08 (0..480), Morning 08-16 (480..960), Evening 16-24 (960..1440)
+            if (inst.startMin < 480 && inst.endMin > 0) bucket.nightKeys.add(inst.staffKey);
+            if (inst.startMin < 960 && inst.endMin > 480) bucket.morningKeys.add(inst.staffKey);
+            if (inst.startMin < 1440 && inst.endMin > 960) bucket.eveningKeys.add(inst.staffKey);
+        };
+
+        todayInstances.forEach(inst => {
+            if (isNightTimingLabel(inst.location)) {
+                const noteMods = inst.note ? matchModalitiesInText(inst.note) : [];
+                if (noteMods.length > 0) {
+                    // Explicit modality written in note (e.g. "رنين" -> MRI, "CT" -> CT)
+                    noteMods.forEach(mk => addToModBucket(mk, inst));
+                } else if (inst.category === 'reception') {
+                    addToModBucket('reception', inst);
+                } else {
+                    // Blank note in NIGHT timing column -> covers ALL active clinical imaging modalities
+                    const universalInst: ActiveShiftInstance = { ...inst, isNightUniversal: true };
+                    activeClinicalModalities.forEach((customLabel, mk) => {
+                        addToModBucket(mk, universalInst, customLabel);
+                    });
+                }
+                return;
+            }
+            const matches = classifyModalityEntries(inst.location, inst.source, inst.note);
+            matches.forEach(({ key: mKey, label }) => {
+                addToModBucket(mKey, inst, label);
+            });
+        });
+
+        const orderMap = new Map<ModalityKey, number>();
+        RADIOLOGY_MODALITIES.forEach((m, i) => orderMap.set(m.key, i));
+
+        const modalityBreakdown: ModalityBreakdownEntry[] = Array.from(modBuckets.entries())
+            .map(([key, b]) => {
+                const meta = getModalityMeta(key, b.customLabel || Array.from(b.rawUnits)[0]);
+                return {
+                    key,
+                    labelAr: meta.ar,
+                    labelEn: meta.en,
+                    color: meta.color,
+                    icon: meta.icon,
+                    totalUnique: b.allKeys.size,
+                    morningCount: b.morningKeys.size,
+                    eveningCount: b.eveningKeys.size,
+                    nightCount: b.nightKeys.size,
+                    rawUnits: Array.from(b.rawUnits),
+                    staffNames: Array.from(b.staffNames.values()),
+                    staffShifts: b.staffShifts,
+                };
+            })
+            .sort((a, b) => {
+                const oa = orderMap.get(a.key) ?? 999;
+                const ob = orderMap.get(b.key) ?? 999;
+                if (oa !== ob) return oa - ob;
+                return a.labelAr.localeCompare(b.labelAr, 'ar');
+            });
+
         return {
             date: dateStr,
             dayOfWeek: dow,
@@ -1242,6 +1831,7 @@ export const analyzeScheduleCoverage = (input: CoverageDatasetInput): DailyCover
             uniqueActiveCount: uniqueActive.size,
             offStaff: cur.offStaff,
             unitBreakdown,
+            modalityBreakdown,
             categoryCounts: {
                 tech_pool: catSets.tech_pool.size,
                 usg: catSets.usg.size,
@@ -1369,4 +1959,1042 @@ export function getFridayShiftsForDate(params: {
 
     return results;
 }
+
+export interface AggregatedModalitySummary {
+    key: ModalityKey;
+    labelAr: string;
+    labelEn: string;
+    color: string;
+    icon: string;
+    totalStaffDays: number;
+    coveredDays: number;
+    zeroDays: number;
+    avgPerDay: number;
+    maxPerDay: number;
+    avgMorning: number;
+    avgEvening: number;
+    avgNight: number;
+    rawUnits: string[];
+}
+
+export function aggregateModalitiesAcrossReports(
+    reports: DailyCoverageReport[]
+): AggregatedModalitySummary[] {
+    if (!reports || reports.length === 0) return [];
+    const totalDays = reports.length;
+    const agg = new Map<
+        ModalityKey,
+        {
+            labelAr?: string;
+            labelEn?: string;
+            color?: string;
+            icon?: string;
+            totalStaffDays: number;
+            coveredDays: number;
+            maxPerDay: number;
+            sumMorning: number;
+            sumEvening: number;
+            sumNight: number;
+            rawUnits: Set<string>;
+        }
+    >();
+
+    reports.forEach(rep => {
+        (rep.modalityBreakdown || []).forEach(m => {
+            if (!agg.has(m.key)) {
+                agg.set(m.key, {
+                    labelAr: m.labelAr,
+                    labelEn: m.labelEn,
+                    color: m.color,
+                    icon: m.icon,
+                    totalStaffDays: 0,
+                    coveredDays: 0,
+                    maxPerDay: 0,
+                    sumMorning: 0,
+                    sumEvening: 0,
+                    sumNight: 0,
+                    rawUnits: new Set(),
+                });
+            }
+            const cur = agg.get(m.key)!;
+            cur.totalStaffDays += m.totalUnique;
+            if (m.totalUnique > 0) cur.coveredDays += 1;
+            cur.maxPerDay = Math.max(cur.maxPerDay, m.totalUnique);
+            cur.sumMorning += m.morningCount;
+            cur.sumEvening += m.eveningCount;
+            cur.sumNight += m.nightCount;
+            m.rawUnits.forEach(u => cur.rawUnits.add(u));
+        });
+    });
+
+    const orderMap = new Map<ModalityKey, number>();
+    RADIOLOGY_MODALITIES.forEach((m, i) => orderMap.set(m.key, i));
+
+    return Array.from(agg.entries())
+        .map(([key, d]) => {
+            const meta = getModalityMeta(key, d.labelAr || Array.from(d.rawUnits)[0]);
+            return {
+                key,
+                labelAr: d.labelAr || meta.ar,
+                labelEn: d.labelEn || meta.en,
+                color: d.color || meta.color,
+                icon: d.icon || meta.icon,
+                totalStaffDays: d.totalStaffDays,
+                coveredDays: d.coveredDays,
+                zeroDays: Math.max(0, totalDays - d.coveredDays),
+                avgPerDay: Math.round((d.totalStaffDays / totalDays) * 10) / 10,
+                maxPerDay: d.maxPerDay,
+                avgMorning: Math.round((d.sumMorning / totalDays) * 10) / 10,
+                avgEvening: Math.round((d.sumEvening / totalDays) * 10) / 10,
+                avgNight: Math.round((d.sumNight / totalDays) * 10) / 10,
+                rawUnits: Array.from(d.rawUnits),
+            };
+        })
+        .sort((a, b) => {
+            const oa = orderMap.get(a.key) ?? 999;
+            const ob = orderMap.get(b.key) ?? 999;
+            if (oa !== ob) return oa - ob;
+            return a.labelAr.localeCompare(b.labelAr, 'ar');
+        });
+}
+
+export type DeficitSolutionType =
+    | 'call_off_staff'
+    | 'reassign_surplus'
+    | 'rotate_experienced'
+    | 'extend_shift'
+    | 'overtime_oncall';
+
+export interface DeficitSolutionCandidate {
+    staffKey: string;
+    name: string;
+    currentLocation?: string;
+    shiftLabel?: string;
+    experienced?: boolean;
+}
+
+export interface DeficitSolution {
+    id: string;
+    type: DeficitSolutionType;
+    priority: 'high' | 'medium' | 'low';
+    targetWindow: string;
+    deficitCount: number;
+    coversCount: number;
+    titleAr: string;
+    titleEn: string;
+    detailAr: string;
+    detailEn: string;
+    candidates: DeficitSolutionCandidate[];
+}
+
+export interface ModalityHourlyStaffEntry extends ActiveShiftInstance {
+    isSharedCoverage?: boolean;
+    sharedFromLabel?: string;
+}
+
+export interface ModalityHourlyPoint {
+    hour: number;
+    hourLabel: string;
+    shortLabel: string;
+    period: 'night' | 'morning' | 'evening';
+    ruleLabel?: string;
+    directCount: number;
+    sharedCount: number;
+    count: number;
+    target: number;
+    deficit: number;
+    status: 'shortage' | 'tight' | 'covered' | 'peak' | 'no_target';
+    staff: ModalityHourlyStaffEntry[];
+}
+
+export interface ModalityDayStaffMember {
+    staffKey: string;
+    name: string;
+    category: StaffCategoryKey;
+    locations: string[];
+    shifts: {
+        shiftLabel: string;
+        location: string;
+        source: CoverageSourceType;
+        startMin: number;
+        endMin: number;
+        isCarryOver?: boolean;
+        isShortDay?: boolean;
+    }[];
+    worksMorning: boolean;
+    worksEvening: boolean;
+    worksNight: boolean;
+}
+
+export interface ModalityDayDetail {
+    date: string;
+    dayOfWeek: number;
+    dayMode: DayModeType;
+    occasionLabel?: string;
+    hourly: ModalityHourlyPoint[];
+    shortageWindows: ShortageWindow[];
+    shortageHoursCount: number;
+    coveredHoursCount: number;
+    minCount: number;
+    maxCount: number;
+    avgCount: number;
+    maxDeficit: number;
+    uniqueStaffCount: number;
+    morningCount: number;
+    eveningCount: number;
+    nightCount: number;
+    rawUnits: string[];
+    staffList: ModalityDayStaffMember[];
+    morningStaff: ModalityDayStaffMember[];
+    eveningStaff: ModalityDayStaffMember[];
+    nightStaff: ModalityDayStaffMember[];
+    solutions: DeficitSolution[];
+}
+
+export interface ModalityFrequentStaff {
+    staffKey: string;
+    name: string;
+    category: StaffCategoryKey;
+    daysCount: number;
+    morningDays: number;
+    eveningDays: number;
+    nightDays: number;
+    locations: string[];
+}
+
+export interface ModalityRecurringWindow {
+    label: string;
+    startHour: number;
+    endHour: number;
+    daysCount: number;
+    maxDeficit: number;
+    period: 'night' | 'morning' | 'evening' | 'mixed';
+}
+
+export interface ModalityPeriodSummary {
+    days: ModalityDayDetail[];
+    totalHours: number;
+    coveredHours: number;
+    shortageHours: number;
+    shortageDays: number;
+    zeroDays: number;
+    readinessPct: number;
+    avgActivePerDay: number;
+    avgMorning: number;
+    avgEvening: number;
+    avgNight: number;
+    peakCount: number;
+    totalStaffDays: number;
+    worstDay: ModalityDayDetail | null;
+    frequentStaff: ModalityFrequentStaff[];
+    recurringWindows: ModalityRecurringWindow[];
+    summarySolutions: DeficitSolution[];
+}
+
+export interface ModalityDeepDiveResult {
+    key: ModalityKey;
+    meta: ModalityMeta;
+    rules: ModalityTimeRule[];
+    allRawUnits: string[];
+    days: ModalityDayDetail[];
+    activeDay: ModalityDayDetail | null;
+    weekSummary: ModalityPeriodSummary;
+    monthSummary: ModalityPeriodSummary;
+}
+
+const getPeriodLabelAr = (p: 'night' | 'morning' | 'evening' | 'mixed') =>
+    p === 'morning' ? 'صباحي' : p === 'evening' ? 'مسائي' : p === 'night' ? 'ليلي' : 'متعدد الفترات';
+
+const getPeriodLabelEn = (p: 'night' | 'morning' | 'evening' | 'mixed') =>
+    p === 'morning' ? 'Morning' : p === 'evening' ? 'Evening' : p === 'night' ? 'Night' : 'Multi-period';
+
+const buildDeficitSolutionsForDay = (
+    modalityKey: ModalityKey,
+    meta: ModalityMeta,
+    dayReport: DailyCoverageReport,
+    shortageWindows: ShortageWindow[],
+    staffList: ModalityDayStaffMember[],
+    frequentStaffKeys: Set<string>,
+    allRules: ModalityTimeRulesMap
+): DeficitSolution[] => {
+    if (shortageWindows.length === 0) return [];
+    const isFriday = dayReport.dayOfWeek === 5;
+    const solutions: DeficitSolution[] = [];
+    const currentModKeys = new Set(staffList.map(s => s.staffKey));
+
+    // Only suggest clinical/relevant roles for clinical modalities (except reception)
+    const isClinicalMod = modalityKey !== 'reception';
+    const isEligibleCategory = (cat: StaffCategoryKey) => {
+        if (modalityKey === 'reception') return cat === 'reception' || cat === 'other';
+        if (modalityKey === 'usg') return cat === 'usg' || cat === 'tech_pool' || cat === 'doctor';
+        if (isClinicalMod) return cat === 'tech_pool' || cat === 'usg';
+        return true;
+    };
+
+    // 1. Experienced staff who are on Weekly OFF today
+    const eligibleOff = (dayReport.offStaff || []).filter(
+        o => !currentModKeys.has(o.staffKey) && isEligibleCategory(o.category)
+    );
+    const experiencedOff = eligibleOff.filter(o => frequentStaffKeys.has(o.staffKey));
+    const orderedOff = [...experiencedOff, ...eligibleOff.filter(o => !frequentStaffKeys.has(o.staffKey))];
+
+    // Precompute other active modalities on this day for surplus/rotation lookup
+    const otherModalities = (dayReport.modalityBreakdown || []).filter(m => m.key !== modalityKey);
+
+    shortageWindows.forEach((win, winIdx) => {
+        const wStartMin = win.startHour * 60;
+        const wEndMin = win.endHour * 60;
+        const rawPeriod = win.periodLabels.length === 1 ? win.periodLabels[0] : 'mixed';
+        const primaryPeriod: 'night' | 'morning' | 'evening' | 'mixed' =
+            rawPeriod === 'morning' || rawPeriod === 'evening' || rawPeriod === 'night' ? rawPeriod : 'mixed';
+        let windowHasConcreteOption = false;
+
+        // Option A: Reassign surplus staff from another modality active during these exact shortage hours
+        const surplusCandidates: DeficitSolutionCandidate[] = [];
+        const seenSurplus = new Set<string>();
+        otherModalities.forEach(other => {
+            if (other.key === 'reception' && isClinicalMod) return;
+            const otherRules = getEffectiveTimeRules(other.key, allRules);
+
+            // Check minimum concurrent surplus in the other modality across this shortage window
+            let minOverlap = Infinity;
+            let maxOtherTarget = 1;
+            for (let h = win.startHour; h < win.endHour; h++) {
+                const hs = h * 60;
+                const he = (h + 1) * 60;
+                const uniq = new Set<string>();
+                (other.staffShifts || []).forEach(sh => {
+                    if (sh.startMin < he && sh.endMin > hs) uniq.add(sh.staffKey);
+                });
+                const resolved = resolveHourRuleFromRules(otherRules, h, isFriday);
+                maxOtherTarget = Math.max(maxOtherTarget, resolved.target);
+                minOverlap = Math.min(minOverlap, uniq.size);
+            }
+            const minSafeKeep = Math.max(1, maxOtherTarget);
+
+            if (minOverlap > minSafeKeep) {
+                (other.staffShifts || []).forEach(sh => {
+                    if (
+                        seenSurplus.has(sh.staffKey) ||
+                        currentModKeys.has(sh.staffKey) ||
+                        !isEligibleCategory(sh.category)
+                    ) {
+                        return;
+                    }
+                    if (sh.startMin < wEndMin && sh.endMin > wStartMin) {
+                        seenSurplus.add(sh.staffKey);
+                        surplusCandidates.push({
+                            staffKey: sh.staffKey,
+                            name: sh.name,
+                            currentLocation: `${other.labelAr} (${sh.location})`,
+                            shiftLabel: sh.shiftLabel,
+                            experienced: frequentStaffKeys.has(sh.staffKey),
+                        });
+                    }
+                });
+            }
+        });
+
+        surplusCandidates.sort((a, b) => Number(!!b.experienced) - Number(!!a.experienced));
+        if (surplusCandidates.length > 0) {
+            windowHasConcreteOption = true;
+            const top = surplusCandidates.slice(0, 4);
+            solutions.push({
+                id: `surplus_${winIdx}`,
+                type: 'reassign_surplus',
+                priority: 'high',
+                targetWindow: win.label,
+                deficitCount: win.maxDeficit,
+                coversCount: Math.min(win.maxDeficit, top.length),
+                titleAr: `تغطية من فائض وحدة أخرى (${win.label})`,
+                titleEn: `Reassign Surplus Staff (${win.label})`,
+                detailAr: `يوجد موظفون في وحدات بها فائض متزامن مع فترة العجز (${getPeriodLabelAr(primaryPeriod)}) ويمكن إسناد ${Math.min(win.maxDeficit, top.length)} منهم مؤقتاً إلى «${meta.ar}» دون التأثير على وحداتهم.`,
+                detailEn: `Staff are available in surplus units during ${win.label} (${getPeriodLabelEn(primaryPeriod)}) and ${Math.min(win.maxDeficit, top.length)} can temporarily cover ${meta.en} without creating a gap.`,
+                candidates: top,
+            });
+        }
+
+        // Option B: Experienced staff of this modality working elsewhere today (rotation rebalance)
+        const experiencedElsewhere: DeficitSolutionCandidate[] = [];
+        const seenExp = new Set<string>();
+        otherModalities.forEach(other => {
+            (other.staffShifts || []).forEach(sh => {
+                if (
+                    seenExp.has(sh.staffKey) ||
+                    seenSurplus.has(sh.staffKey) ||
+                    currentModKeys.has(sh.staffKey) ||
+                    !frequentStaffKeys.has(sh.staffKey)
+                ) {
+                    return;
+                }
+                if (sh.startMin < wEndMin && sh.endMin > wStartMin) {
+                    seenExp.add(sh.staffKey);
+                    experiencedElsewhere.push({
+                        staffKey: sh.staffKey,
+                        name: sh.name,
+                        currentLocation: `${other.labelAr} (${sh.location})`,
+                        shiftLabel: sh.shiftLabel,
+                        experienced: true,
+                    });
+                }
+            });
+        });
+        if (experiencedElsewhere.length > 0) {
+            windowHasConcreteOption = true;
+            const top = experiencedElsewhere.slice(0, 4);
+            solutions.push({
+                id: `rotate_${winIdx}`,
+                type: 'rotate_experienced',
+                priority: 'medium',
+                targetWindow: win.label,
+                deficitCount: win.maxDeficit,
+                coversCount: Math.min(win.maxDeficit, top.length),
+                titleAr: `تبديل موظف خبرة في «${meta.ar}» (${win.label})`,
+                titleEn: `Rotate Experienced ${meta.en} Staff (${win.label})`,
+                detailAr: `هؤلاء الموظفون يداومون في «${meta.ar}» بأيام أخرى هذا الشهر وموجودون اليوم في أقسام أخرى بنفس الوقت؛ يمكن عمل تبديل داخلي (Swap) لتغطية النقص.`,
+                detailEn: `These staff work in ${meta.en} on other days this month and are on duty elsewhere during ${win.label}; consider an internal swap.`,
+                candidates: top,
+            });
+        }
+
+        // Option C: Extend or shift an existing shift in THIS SAME modality adjacent to the shortage window
+        const adjacentStaff: DeficitSolutionCandidate[] = [];
+        const seenAdj = new Set<string>();
+        staffList.forEach(st => {
+            st.shifts.forEach(sh => {
+                if (seenAdj.has(st.staffKey)) return;
+                const endsNearStart = sh.endMin >= wStartMin - 120 && sh.endMin <= wStartMin && sh.endMin < wEndMin;
+                const startsNearEnd = sh.startMin >= wEndMin && sh.startMin <= wEndMin + 120 && sh.startMin > wStartMin;
+                if (endsNearStart || startsNearEnd) {
+                    seenAdj.add(st.staffKey);
+                    adjacentStaff.push({
+                        staffKey: st.staffKey,
+                        name: st.name,
+                        currentLocation: sh.location,
+                        shiftLabel: sh.shiftLabel,
+                        experienced: true,
+                    });
+                }
+            });
+        });
+        if (adjacentStaff.length > 0 && win.endHour - win.startHour <= 6) {
+            windowHasConcreteOption = true;
+            const hrs = win.endHour - win.startHour;
+            solutions.push({
+                id: `extend_${winIdx}`,
+                type: 'extend_shift',
+                priority: 'medium',
+                targetWindow: win.label,
+                deficitCount: win.maxDeficit,
+                coversCount: Math.min(win.maxDeficit, adjacentStaff.length),
+                titleAr: `تمديد / تعديل توقيت وردية قائمة (${win.label})`,
+                titleEn: `Extend / Shift Existing Duty (${win.label})`,
+                detailAr: `فجوة العجز قصيرة (${hrs} ${hrs === 1 ? 'ساعة' : 'ساعات'}) ومجاورة لوردية موظف موجود بالفعل في «${meta.ar}»؛ يمكن تمديدها أو ترحيل بدايتها/نهايتها مؤقتاً لسد الفجوة.`,
+                detailEn: `The gap is short (${hrs}h) and directly adjacent to an active ${meta.en} shift; extend or stagger start/end time slightly to close it.`,
+                candidates: adjacentStaff.slice(0, 4),
+            });
+        }
+
+        // Option D: Call in Weekly OFF staff (only once per window, prioritizing experienced)
+        if (orderedOff.length > 0) {
+            windowHasConcreteOption = true;
+            const topOff = orderedOff.slice(0, 5);
+            solutions.push({
+                id: `off_${winIdx}`,
+                type: 'call_off_staff',
+                priority: experiencedOff.length > 0 ? 'high' : 'medium',
+                targetWindow: win.label,
+                deficitCount: win.maxDeficit,
+                coversCount: Math.min(win.maxDeficit, topOff.length),
+                titleAr: `استبدال إجازة أسبوعية (OFF) أو إضافي (${win.label})`,
+                titleEn: `Call-in Weekly OFF Staff (${win.label})`,
+                detailAr:
+                    experiencedOff.length > 0
+                        ? `يوجد ${experiencedOff.length} موظف من ذوي الخبرة في «${meta.ar}» في يوم أوف اليوم؛ يمكن تكليفهم مع تعويض بيوم أوف بديل خلال نفس الأسبوع.`
+                        : `يوجد ${topOff.length} موظف مؤهل في يوم أوف اليوم يمكن تكليفهم بتغطية «${meta.ar}» مع تعويض راحة بديلة.`,
+                detailEn:
+                    experiencedOff.length > 0
+                        ? `${experiencedOff.length} experienced ${meta.en} staff are on Weekly OFF today and can cover with a replacement day off.`
+                        : `${topOff.length} eligible staff are on Weekly OFF today and can cover ${meta.en} with a compensatory day off.`,
+                candidates: topOff.map(o => ({
+                    staffKey: o.staffKey,
+                    name: o.name,
+                    currentLocation: o.groupTitle || 'OFF',
+                    experienced: frequentStaffKeys.has(o.staffKey),
+                })),
+            });
+        }
+
+        // Option E: Fallback On-call / Overtime when no internal coverage exists
+        if (!windowHasConcreteOption) {
+            solutions.push({
+                id: `oncall_${winIdx}`,
+                type: 'overtime_oncall',
+                priority: 'high',
+                targetWindow: win.label,
+                deficitCount: win.maxDeficit,
+                coversCount: win.maxDeficit,
+                titleAr: `تكليف استدعاء (On-Call) أو عمل إضافي (${win.label})`,
+                titleEn: `Assign On-Call / Overtime (${win.label})`,
+                detailAr: `لا يوجد فائض متاح في الوحدات الأخرى أو موظفون في يوم أوف متوافقون مع وقت العجز (${win.label}). يوصى بتفعيل نداء الاستدعاء أو ساعات إضافية أو مراجعة الحد الأدنى المطلوب للفترة ${getPeriodLabelAr(primaryPeriod)}.`,
+                detailEn: `No surplus unit staff or eligible OFF staff are available during ${win.label}. Activate on-call/overtime coverage or review the minimum target for this ${getPeriodLabelEn(primaryPeriod)} window.`,
+                candidates: [],
+            });
+        }
+    });
+
+    // Deduplicate identical off-staff/oncall noise if many windows exist: keep top 8 highest-value
+    const priorityRank = { high: 0, medium: 1, low: 2 };
+    return solutions.sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]).slice(0, 10);
+};
+
+const summarizeModalityDays = (
+    days: ModalityDayDetail[],
+    modalityKey: ModalityKey,
+    rules: ModalityTimeRule[],
+    fallbackLabel?: string
+): ModalityPeriodSummary => {
+    if (days.length === 0) {
+        return {
+            days: [],
+            totalHours: 0,
+            coveredHours: 0,
+            shortageHours: 0,
+            shortageDays: 0,
+            zeroDays: 0,
+            readinessPct: 100,
+            avgActivePerDay: 0,
+            avgMorning: 0,
+            avgEvening: 0,
+            avgNight: 0,
+            peakCount: 0,
+            totalStaffDays: 0,
+            worstDay: null,
+            frequentStaff: [],
+            recurringWindows: [],
+            summarySolutions: [],
+        };
+    }
+
+    const totalHours = days.length * 24;
+    const coveredHours = days.reduce((s, d) => s + d.coveredHoursCount, 0);
+    const shortageHours = totalHours - coveredHours;
+    const shortageDays = days.filter(d => d.shortageHoursCount > 0).length;
+    const zeroDays = days.filter(d => d.uniqueStaffCount === 0).length;
+    const readinessPct = totalHours > 0 ? Math.round((coveredHours / totalHours) * 100) : 100;
+    const totalStaffDays = days.reduce((s, d) => s + d.uniqueStaffCount, 0);
+    const avgActivePerDay = Math.round((totalStaffDays / days.length) * 10) / 10;
+    const avgMorning = Math.round((days.reduce((s, d) => s + d.morningCount, 0) / days.length) * 10) / 10;
+    const avgEvening = Math.round((days.reduce((s, d) => s + d.eveningCount, 0) / days.length) * 10) / 10;
+    const avgNight = Math.round((days.reduce((s, d) => s + d.nightCount, 0) / days.length) * 10) / 10;
+    const peakCount = days.reduce((mx, d) => Math.max(mx, d.maxCount), 0);
+
+    let worstDay: ModalityDayDetail | null = null;
+    days.forEach(d => {
+        if (d.shortageHoursCount > 0) {
+            if (
+                !worstDay ||
+                d.maxDeficit > worstDay.maxDeficit ||
+                (d.maxDeficit === worstDay.maxDeficit && d.shortageHoursCount > worstDay.shortageHoursCount)
+            ) {
+                worstDay = d;
+            }
+        }
+    });
+
+    // Frequent staff roster
+    const staffAgg = new Map<
+        string,
+        {
+            staffKey: string;
+            name: string;
+            category: StaffCategoryKey;
+            daysCount: number;
+            morningDays: number;
+            eveningDays: number;
+            nightDays: number;
+            locations: Set<string>;
+        }
+    >();
+    days.forEach(d => {
+        d.staffList.forEach(st => {
+            if (!staffAgg.has(st.staffKey)) {
+                staffAgg.set(st.staffKey, {
+                    staffKey: st.staffKey,
+                    name: st.name,
+                    category: st.category,
+                    daysCount: 0,
+                    morningDays: 0,
+                    eveningDays: 0,
+                    nightDays: 0,
+                    locations: new Set(),
+                });
+            }
+            const cur = staffAgg.get(st.staffKey)!;
+            cur.daysCount += 1;
+            if (st.worksMorning) cur.morningDays += 1;
+            if (st.worksEvening) cur.eveningDays += 1;
+            if (st.worksNight) cur.nightDays += 1;
+            st.locations.forEach(l => cur.locations.add(l));
+        });
+    });
+    const frequentStaff: ModalityFrequentStaff[] = Array.from(staffAgg.values())
+        .map(s => ({
+            staffKey: s.staffKey,
+            name: s.name,
+            category: s.category,
+            daysCount: s.daysCount,
+            morningDays: s.morningDays,
+            eveningDays: s.eveningDays,
+            nightDays: s.nightDays,
+            locations: Array.from(s.locations),
+        }))
+        .sort((a, b) => b.daysCount - a.daysCount);
+
+    // Recurring shortage windows
+    const winMap = new Map<
+        string,
+        { label: string; startHour: number; endHour: number; daysCount: number; maxDeficit: number; period: 'night' | 'morning' | 'evening' | 'mixed' }
+    >();
+    days.forEach(d => {
+        d.shortageWindows.forEach(w => {
+            const rawP = w.periodLabels.length === 1 ? w.periodLabels[0] : 'mixed';
+            const p: 'night' | 'morning' | 'evening' | 'mixed' =
+                rawP === 'morning' || rawP === 'evening' || rawP === 'night' ? rawP : 'mixed';
+            if (!winMap.has(w.label)) {
+                winMap.set(w.label, {
+                    label: w.label,
+                    startHour: w.startHour,
+                    endHour: w.endHour,
+                    daysCount: 0,
+                    maxDeficit: 0,
+                    period: p,
+                });
+            }
+            const cur = winMap.get(w.label)!;
+            cur.daysCount += 1;
+            cur.maxDeficit = Math.max(cur.maxDeficit, w.maxDeficit);
+        });
+    });
+    const recurringWindows = Array.from(winMap.values())
+        .sort((a, b) => b.daysCount - a.daysCount || b.maxDeficit - a.maxDeficit)
+        .slice(0, 6);
+
+    // Period-level strategic solutions aggregated from shortage days
+    const meta = getModalityMeta(modalityKey, fallbackLabel);
+    const fridayMaxTarget = [0, 6, 12, 18].reduce(
+        (mx, h) => Math.max(mx, resolveHourRuleFromRules(rules, h, true).target),
+        0
+    );
+    const hasFridayRule = fridayMaxTarget > 0;
+    const nightMaxTarget = [0, 2, 4, 6].reduce(
+        (mx, h) => Math.max(mx, resolveHourRuleFromRules(rules, h, false).target),
+        0
+    );
+    const hasNightRule = nightMaxTarget > 0;
+    const summarySolutions: DeficitSolution[] = [];
+    if (shortageHours > 0) {
+        const morningGapDays = days.filter(d => d.hourly.some(h => h.period === 'morning' && h.deficit > 0)).length;
+        const eveningGapDays = days.filter(d => d.hourly.some(h => h.period === 'evening' && h.deficit > 0)).length;
+        const nightGapDays = days.filter(d => d.hourly.some(h => h.period === 'night' && h.deficit > 0)).length;
+        const fridayGapDays = days.filter(d => d.dayOfWeek === 5 && d.shortageHoursCount > 0).length;
+
+        if (recurringWindows.length > 0) {
+            const topW = recurringWindows[0];
+            summarySolutions.push({
+                id: 'strat_top_window',
+                type: 'extend_shift',
+                priority: 'high',
+                targetWindow: topW.label,
+                deficitCount: topW.maxDeficit,
+                coversCount: topW.maxDeficit,
+                titleAr: `معالجة أكثر فترة يتكرر فيها العجز (${topW.label})`,
+                titleEn: `Fix Top Recurring Gap (${topW.label})`,
+                detailAr: `هذه الفترة تتكرر في ${topW.daysCount} يوم من أصل ${days.length} يوم (أقصى نقص ${topW.maxDeficit}). يوصى بإنشاء مناوبة ثابتة أو تعديل أوقات الوردية لتغطيتها بشكل دائم بدلاً من الحلول اليومية المؤقتة.`,
+                detailEn: `This window falls short on ${topW.daysCount} of ${days.length} days (max deficit ${topW.maxDeficit}). Create a standing shift or adjust start/end times to close it permanently.`,
+                candidates: [],
+            });
+        }
+
+        const solutionTypeCounts = new Map<DeficitSolutionType, { count: number; staff: Map<string, DeficitSolutionCandidate> }>();
+        days.forEach(d => {
+            d.solutions.forEach(sol => {
+                if (!solutionTypeCounts.has(sol.type)) {
+                    solutionTypeCounts.set(sol.type, { count: 0, staff: new Map() });
+                }
+                const bucket = solutionTypeCounts.get(sol.type)!;
+                bucket.count += 1;
+                sol.candidates.forEach(c => {
+                    if (!bucket.staff.has(c.staffKey)) bucket.staff.set(c.staffKey, c);
+                });
+            });
+        });
+
+        const surplusStats = solutionTypeCounts.get('reassign_surplus');
+        if (surplusStats && surplusStats.count > 0) {
+            summarySolutions.push({
+                id: 'strat_surplus',
+                type: 'reassign_surplus',
+                priority: 'high',
+                targetWindow: isArLabel(morningGapDays, eveningGapDays, nightGapDays),
+                deficitCount: shortageDays,
+                coversCount: surplusStats.staff.size,
+                titleAr: `إعادة توزيع الفائض من الأقسام الأخرى (${surplusStats.count} فرصة)`,
+                titleEn: `Cross-Unit Rebalancing (${surplusStats.count} opportunities)`,
+                detailAr: `تم رصد ${surplusStats.count} حالة خلال الفترة يمكن فيها نقل موظف مؤقتاً من قسم آخر به فائض لتغطية عجز «${meta.ar}» دون التأثير على التغطية.`,
+                detailEn: `Detected ${surplusStats.count} slots where surplus staff from other units can cover ${meta.en} gaps without hurting those units.`,
+                candidates: Array.from(surplusStats.staff.values()).slice(0, 6),
+            });
+        }
+
+        const offStats = solutionTypeCounts.get('call_off_staff');
+        if (offStats && offStats.count > 0) {
+            summarySolutions.push({
+                id: 'strat_off',
+                type: 'call_off_staff',
+                priority: 'medium',
+                targetWindow: `${shortageDays}d`,
+                deficitCount: shortageDays,
+                coversCount: offStats.staff.size,
+                titleAr: `تدوير أيام الأوف (OFF) لسد ${shortageDays} أيام عجز`,
+                titleEn: `Rebalance Rotating OFF Days (${shortageDays} gap days)`,
+                detailAr: `إعادة جدولة أيام الراحة الأسبوعية للموظفين المسجلين في «${meta.ar}» لتجنب اجتماع أكثر من موظف أوف في نفس اليوم.`,
+                detailEn: `Stagger weekly OFF days among ${meta.en} staff to prevent multiple overlapping days off during shortage periods.`,
+                candidates: Array.from(offStats.staff.values()).slice(0, 6),
+            });
+        }
+
+        if (fridayGapDays > 0 && hasFridayRule) {
+            summarySolutions.push({
+                id: 'strat_friday',
+                type: 'overtime_oncall',
+                priority: 'high',
+                targetWindow: 'Friday',
+                deficitCount: fridayMaxTarget,
+                coversCount: fridayMaxTarget,
+                titleAr: `تغطية جدول الجمعة لقسم «${meta.ar}» (${fridayGapDays} جمعة)`,
+                titleEn: `Close Friday Coverage Gaps (${fridayGapDays} Fridays)`,
+                detailAr: `يوجد عجز في ${fridayGapDays} يوم جمعة مقارنة بالحد الأدنى المحدد (${fridayMaxTarget}). أضف موظفاً في عمود «${meta.ar}» ضمن جدول الجمعة أو عدّل قاعدة الجمعة لهذا القسم.`,
+                detailEn: `${fridayGapDays} Friday(s) fall below the target of ${fridayMaxTarget}. Assign staff in the Friday roster or adjust this modality's Friday rule.`,
+                candidates: frequentStaff.slice(0, 4).map(f => ({
+                    staffKey: f.staffKey,
+                    name: f.name,
+                    experienced: true,
+                })),
+            });
+        }
+
+        if (nightGapDays > 0 && hasNightRule) {
+            summarySolutions.push({
+                id: 'strat_night',
+                type: 'overtime_oncall',
+                priority: 'medium',
+                targetWindow: '00:00 – 08:00',
+                deficitCount: nightMaxTarget,
+                coversCount: nightMaxTarget,
+                titleAr: `تغطية الفترة الليلية (${nightGapDays} ليلة بها نقص)`,
+                titleEn: `Night Shift Reinforcement (${nightGapDays} nights)`,
+                detailAr: `تكرر النقص في الفترة الليلية (${nightGapDays} يوم). إذا كانت الوحدة تُغطى من شفت الليل المشترك، اختر «تغطية مشتركة من قسم آخر» في إعدادات الذروة أعلاه أو اجعل الحد الأدنى الليلي 0.`,
+                detailEn: `Night coverage fell short on ${nightGapDays} day(s). If shared with Night Shift, link that backup unit in the Time Rules editor above or set night target to 0.`,
+                candidates: frequentStaff.slice(0, 4).map(f => ({
+                    staffKey: f.staffKey,
+                    name: f.name,
+                    experienced: true,
+                })),
+            });
+        }
+    }
+
+    return {
+        days,
+        totalHours,
+        coveredHours,
+        shortageHours,
+        shortageDays,
+        zeroDays,
+        readinessPct,
+        avgActivePerDay,
+        avgMorning,
+        avgEvening,
+        avgNight,
+        peakCount,
+        totalStaffDays,
+        worstDay,
+        frequentStaff,
+        recurringWindows,
+        summarySolutions,
+    };
+};
+
+const isArLabel = (m: number, e: number, n: number) => {
+    const parts: string[] = [];
+    if (m > 0) parts.push(`ص:${m}`);
+    if (e > 0) parts.push(`م:${e}`);
+    if (n > 0) parts.push(`ل:${n}`);
+    return parts.join(' · ') || '—';
+};
+
+export function computeModalityShortageSummary(
+    reports: DailyCoverageReport[],
+    modalityKey: ModalityKey,
+    allRules: ModalityTimeRulesMap
+): { shortageHours: number; shortageDays: number; hasActiveRules: boolean } {
+    const rules = getEffectiveTimeRules(modalityKey, allRules);
+    const hasActiveRules = rules.some(r => r.minRequired > 0);
+    if (!hasActiveRules || reports.length === 0) {
+        return { shortageHours: 0, shortageDays: 0, hasActiveRules };
+    }
+    let shortageHours = 0;
+    let shortageDays = 0;
+    reports.forEach(rep => {
+        const isFriday = rep.dayOfWeek === 5;
+        const entry = (rep.modalityBreakdown || []).find(m => m.key === modalityKey);
+        const directShifts = entry?.staffShifts || [];
+        let dayHasGap = false;
+        for (let h = 0; h < 24; h++) {
+            const resolved = resolveHourRuleFromRules(rules, h, isFriday);
+            if (resolved.target <= 0) continue;
+            const hStart = h * 60;
+            const hEnd = (h + 1) * 60;
+            const seen = new Set<string>();
+            directShifts.forEach(sh => {
+                if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
+            });
+            if (resolved.sharedFromUnits.length > 0) {
+                resolved.sharedFromUnits.forEach(bk => {
+                    if (bk === modalityKey) return;
+                    const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
+                    (backupEntry?.staffShifts || []).forEach(sh => {
+                        if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
+                    });
+                });
+            }
+            if (seen.size < resolved.target) {
+                shortageHours += 1;
+                dayHasGap = true;
+            }
+        }
+        if (dayHasGap) shortageDays += 1;
+    });
+    return { shortageHours, shortageDays, hasActiveRules };
+}
+
+export function analyzeModalityDeepDive(params: {
+    modalityKey: ModalityKey;
+    reports: DailyCoverageReport[];
+    selectedDate: string;
+    selectedWeekDates: string[];
+    allRules: ModalityTimeRulesMap;
+}): ModalityDeepDiveResult {
+    const { modalityKey, reports, selectedDate, selectedWeekDates, allRules } = params;
+    const rules = getEffectiveTimeRules(modalityKey, allRules);
+
+    // Collect frequent staff, real display label, and raw units across the whole month for this modality
+    const frequentStaffKeys = new Set<string>();
+    const rawUnitsSet = new Set<string>();
+    let discoveredLabel: string | undefined;
+    reports.forEach(rep => {
+        const entry = (rep.modalityBreakdown || []).find(m => m.key === modalityKey);
+        if (!entry) return;
+        if (!discoveredLabel && entry.labelAr) discoveredLabel = entry.labelAr;
+        entry.rawUnits.forEach(u => rawUnitsSet.add(u));
+        (entry.staffShifts || []).forEach(sh => frequentStaffKeys.add(sh.staffKey));
+    });
+    const meta = getModalityMeta(modalityKey, discoveredLabel || Array.from(rawUnitsSet)[0]);
+
+    const days: ModalityDayDetail[] = reports.map(rep => {
+        const isFriday = rep.dayOfWeek === 5;
+        const entry = (rep.modalityBreakdown || []).find(m => m.key === modalityKey);
+        const shifts: ActiveShiftInstance[] = entry?.staffShifts || [];
+
+        const hourly: ModalityHourlyPoint[] = [];
+        for (let h = 0; h < 24; h++) {
+            const hStart = h * 60;
+            const hEnd = (h + 1) * 60;
+            const resolved = resolveHourRuleFromRules(rules, h, isFriday);
+
+            const seen = new Map<string, ModalityHourlyStaffEntry>();
+            let directCount = 0;
+            let sharedCount = 0;
+
+            shifts.forEach(sh => {
+                if (sh.startMin < hEnd && sh.endMin > hStart && !seen.has(sh.staffKey)) {
+                    seen.set(sh.staffKey, { ...sh, isSharedCoverage: false });
+                    directCount += 1;
+                }
+            });
+
+            // Include optional shared backup coverage configured by the user (e.g. Night Shift covers CT at night)
+            if (resolved.sharedFromUnits.length > 0) {
+                resolved.sharedFromUnits.forEach(bk => {
+                    if (bk === modalityKey) return;
+                    const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
+                    if (!backupEntry) return;
+                    (backupEntry.staffShifts || []).forEach(sh => {
+                        if (sh.startMin < hEnd && sh.endMin > hStart && !seen.has(sh.staffKey)) {
+                            seen.set(sh.staffKey, {
+                                ...sh,
+                                isSharedCoverage: true,
+                                sharedFromLabel: backupEntry.labelAr,
+                            });
+                            sharedCount += 1;
+                        }
+                    });
+                });
+            }
+
+            const staffInHour = Array.from(seen.values());
+            const period: 'night' | 'morning' | 'evening' = h < 8 ? 'night' : h < 16 ? 'morning' : 'evening';
+            const target = resolved.target;
+            const count = staffInHour.length;
+            const deficit = target > 0 ? Math.max(0, target - count) : 0;
+
+            let status: ModalityHourlyPoint['status'] = 'covered';
+            if (target === 0) status = 'no_target';
+            else if (count < target) status = 'shortage';
+            else if (count === target) status = 'tight';
+            else if (count >= target + 2) status = 'peak';
+
+            hourly.push({
+                hour: h,
+                hourLabel: `${String(h).padStart(2, '0')}:00`,
+                shortLabel: `${String(h).padStart(2, '0')}`,
+                period,
+                ruleLabel: resolved.label,
+                directCount,
+                sharedCount,
+                count,
+                target,
+                deficit,
+                status,
+                staff: staffInHour,
+            });
+        }
+
+        const shortageWindows: ShortageWindow[] = [];
+        let curShortage: ShortageWindow | null = null;
+        hourly.forEach(pt => {
+            if (pt.deficit > 0) {
+                if (!curShortage) {
+                    curShortage = {
+                        startHour: pt.hour,
+                        endHour: pt.hour + 1,
+                        label: formatHourRangeLabel(pt.hour, pt.hour + 1),
+                        minCount: pt.count,
+                        target: pt.target,
+                        maxDeficit: pt.deficit,
+                        periodLabels: [pt.period],
+                    };
+                } else {
+                    curShortage.endHour = pt.hour + 1;
+                    curShortage.label = formatHourRangeLabel(curShortage.startHour, curShortage.endHour);
+                    curShortage.minCount = Math.min(curShortage.minCount, pt.count);
+                    curShortage.target = Math.max(curShortage.target, pt.target);
+                    curShortage.maxDeficit = Math.max(curShortage.maxDeficit, pt.deficit);
+                    if (!curShortage.periodLabels.includes(pt.period)) {
+                        curShortage.periodLabels.push(pt.period);
+                    }
+                }
+            } else if (curShortage) {
+                shortageWindows.push(curShortage);
+                curShortage = null;
+            }
+        });
+        if (curShortage) shortageWindows.push(curShortage);
+
+        // Unique staff working directly in this modality today
+        const staffMap = new Map<string, ModalityDayStaffMember>();
+        shifts.forEach(sh => {
+            if (!staffMap.has(sh.staffKey)) {
+                staffMap.set(sh.staffKey, {
+                    staffKey: sh.staffKey,
+                    name: sh.name,
+                    category: sh.category,
+                    locations: [],
+                    shifts: [],
+                    worksMorning: false,
+                    worksEvening: false,
+                    worksNight: false,
+                });
+            }
+            const item = staffMap.get(sh.staffKey)!;
+            if (sh.location && !item.locations.includes(sh.location)) item.locations.push(sh.location);
+            item.shifts.push({
+                shiftLabel: sh.shiftLabel,
+                location: sh.location,
+                source: sh.source,
+                startMin: sh.startMin,
+                endMin: sh.endMin,
+                isCarryOver: sh.isCarryOver,
+                isShortDay: sh.isShortDay,
+            });
+            if (sh.startMin < 480 && sh.endMin > 0) item.worksNight = true;
+            if (sh.startMin < 960 && sh.endMin > 480) item.worksMorning = true;
+            if (sh.startMin < 1440 && sh.endMin > 960) item.worksEvening = true;
+        });
+
+        const staffList = Array.from(staffMap.values());
+        const morningStaff = staffList.filter(s => s.worksMorning);
+        const eveningStaff = staffList.filter(s => s.worksEvening);
+        const nightStaff = staffList.filter(s => s.worksNight);
+
+        const shortageHoursCount = hourly.filter(h => h.deficit > 0).length;
+        const coveredHoursCount = 24 - shortageHoursCount;
+        const minCount = hourly.reduce((mn, h) => Math.min(mn, h.count), Infinity);
+        const maxCount = hourly.reduce((mx, h) => Math.max(mx, h.count), 0);
+        const avgCount = Math.round((hourly.reduce((s, h) => s + h.count, 0) / 24) * 10) / 10;
+        const maxDeficit = hourly.reduce((mx, h) => Math.max(mx, h.deficit), 0);
+
+        const solutions = buildDeficitSolutionsForDay(
+            modalityKey,
+            meta,
+            rep,
+            shortageWindows,
+            staffList,
+            frequentStaffKeys,
+            allRules
+        );
+
+        return {
+            date: rep.date,
+            dayOfWeek: rep.dayOfWeek,
+            dayMode: rep.dayMode,
+            occasionLabel: rep.occasionLabel,
+            hourly,
+            shortageWindows,
+            shortageHoursCount,
+            coveredHoursCount,
+            minCount: minCount === Infinity ? 0 : minCount,
+            maxCount,
+            avgCount,
+            maxDeficit,
+            uniqueStaffCount: staffList.length,
+            morningCount: morningStaff.length,
+            eveningCount: eveningStaff.length,
+            nightCount: nightStaff.length,
+            rawUnits: entry?.rawUnits || [],
+            staffList,
+            morningStaff,
+            eveningStaff,
+            nightStaff,
+            solutions,
+        };
+    });
+
+    const activeDay = days.find(d => d.date === selectedDate) || days[0] || null;
+    const weekSet = new Set(selectedWeekDates);
+    const weekDays = weekSet.size > 0 ? days.filter(d => weekSet.has(d.date)) : days.slice(0, 7);
+
+    return {
+        key: modalityKey,
+        meta,
+        rules,
+        allRawUnits: Array.from(rawUnitsSet),
+        days,
+        activeDay,
+        weekSummary: summarizeModalityDays(weekDays, modalityKey, rules, meta.ar),
+        monthSummary: summarizeModalityDays(days, modalityKey, rules, meta.ar),
+    };
+}
+
 

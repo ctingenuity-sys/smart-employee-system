@@ -76,6 +76,10 @@ interface EmailRecipientsModalProps {
   titleAr?: string;
   titleEn?: string;
   loadingUsers?: boolean;
+  confirmLabelAr?: string;
+  confirmLabelEn?: string;
+  onConfirm?: () => void;
+  confirmLoading?: boolean;
 }
 
 const EmailRecipientsModal: React.FC<EmailRecipientsModalProps> = ({
@@ -88,6 +92,10 @@ const EmailRecipientsModal: React.FC<EmailRecipientsModalProps> = ({
   titleAr = 'اختيار مستلمي البريد الإلكتروني',
   titleEn = 'Select Email Recipients',
   loadingUsers = false,
+  confirmLabelAr,
+  confirmLabelEn,
+  onConfirm,
+  confirmLoading = false,
 }) => {
   const { isDark } = useTheme();
   const [search, setSearch] = useState('');
@@ -383,14 +391,15 @@ const EmailRecipientsModal: React.FC<EmailRecipientsModalProps> = ({
           </span>
           <button
             type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black shadow-md flex items-center justify-center gap-2 cursor-pointer shrink-0"
+            disabled={confirmLoading || (Boolean(onConfirm) && selectedSet.size === 0)}
+            onClick={() => (onConfirm ? onConfirm() : onClose())}
+            className="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-black shadow-md flex items-center justify-center gap-2 cursor-pointer shrink-0"
           >
-            <i className="fas fa-check"></i>
+            <i className={`fas ${confirmLoading ? 'fa-spinner fa-spin' : onConfirm ? 'fa-paper-plane' : 'fa-check'}`}></i>
             <span>
               {isAr
-                ? `اعتماد المستلمين (${selectedSet.size})`
-                : `Confirm Recipients (${selectedSet.size})`}
+                ? `${confirmLabelAr || 'اعتماد المستلمين'} (${selectedSet.size})`
+                : `${confirmLabelEn || 'Confirm Recipients'} (${selectedSet.size})`}
             </span>
           </button>
         </div>

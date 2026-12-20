@@ -118,9 +118,18 @@ const CommunicationPage: React.FC = () => {
     const [announcePickerUsers, setAnnouncePickerUsers] = useState<User[]>([]);
     const [loadingAnnouncePickerUsers, setLoadingAnnouncePickerUsers] = useState(false);
 
+    // Handover Email State
+    const [sendHandoverEmail, setSendHandoverEmail] = useState(false);
+    const [customHandoverEmails, setCustomHandoverEmails] = useState<string[] | null>(null);
+    const [isHandoverRecipientsModalOpen, setIsHandoverRecipientsModalOpen] = useState(false);
+    const [emailLogModal, setEmailLogModal] = useState<{ isOpen: boolean; log: ShiftLog | null }>({ isOpen: false, log: null });
+    const [emailLogSelectedEmails, setEmailLogSelectedEmails] = useState<string[]>([]);
+    const [isSendingLogEmail, setIsSendingLogEmail] = useState(false);
+
     useEffect(() => {
         setAnnouncePickerUsers([]);
         setCustomAnnounceEmails(null);
+        setCustomHandoverEmails(null);
     }, [selectedDepartmentId]);
 
     const [isPrinting, setIsPrinting] = useState(false);
@@ -350,7 +359,44 @@ const CommunicationPage: React.FC = () => {
 
         try {
             await addDoc(collection(db, 'shiftLogs'), newLogData);
-            setToast({ msg: t('save'), type: 'success' });
+            let toastMsg = t('save');
+
+            // Optional Handover Email Delivery
+            if (sendHandoverEmail) {
+                const deptUsers = users.filter(u =>
+                    !selectedDepartmentId ||
+                    u.departmentId === selectedDepartmentId ||
+                    (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                );
+                const targetUserEmail = logHandoverTo ? users.find(u => u.id === logHandoverTo)?.email : '';
+                const defaultRecipients = targetUserEmail
+                    ? getUniqueDeliverableEmails([{ email: targetUserEmail } as User])
+                    : getUniqueDeliverableEmails(deptUsers);
+                const finalRecipients = customHandoverEmails !== null ? customHandoverEmails : defaultRecipients;
+                if (finalRecipients.length > 0) {
+                    const emailRes = await sendOptionalEmail({
+                        category: 'general',
+                        recipients: finalRecipients,
+                        subject: `${logImportant ? '⚠️ [عاجل] ' : ''}تسليم وردية - ${logLocation} (${currentDepartment?.name || 'القسم'})`,
+                        title: `${logImportant ? 'تسليم وردية هام وعاجل' : 'تقرير تسليم وردية جديد'} — ${logLocation}`,
+                        body: fullText || (dir === 'rtl' ? 'تم تسجيل تسليم وردية جديد.' : 'A new shift handover has been logged.'),
+                        details: [
+                            { label: dir === 'rtl' ? 'المُسلّم' : 'From', value: userName || 'Employee' },
+                            { label: dir === 'rtl' ? 'الموقع' : 'Location', value: logLocation },
+                            { label: dir === 'rtl' ? 'الوردية' : 'Shift', value: t(`comm.shift.${logShiftType}`) },
+                            ...(targetColleagueName ? [{ label: dir === 'rtl' ? 'المُستلم المستهدف' : 'Handover To', value: targetColleagueName }] : []),
+                            ...(pendingTasks.length > 0 ? [{ label: dir === 'rtl' ? 'مهام معلقة' : 'Pending Tasks', value: String(pendingTasks.length) }] : []),
+                        ],
+                        actionPath: '/communication',
+                        actionLabel: dir === 'rtl' ? 'عرض سجل الهاند أوفر' : 'Open Shift Handover',
+                    });
+                    toastMsg += formatEmailOutcomeSuffix(emailRes, dir === 'rtl');
+                } else {
+                    toastMsg += dir === 'rtl' ? ' (لم يتم تحديد مستلمين للإيميل)' : ' (No email recipients selected)';
+                }
+            }
+
+            setToast({ msg: toastMsg, type: 'success' });
 
             // Reset Form
             setLogContent('');
@@ -360,6 +406,8 @@ const CommunicationPage: React.FC = () => {
             setSbarRecommendation('');
             setPendingTasks([]);
             setLogImportant(false);
+            setSendHandoverEmail(false);
+            setCustomHandoverEmails(null);
             setChecklist({
                 devices: false,
                 inventory: false,
@@ -373,6 +421,63 @@ const CommunicationPage: React.FC = () => {
             setToast({ msg: 'Error saving log', type: 'error' });
         } finally {
             setIsSubmitting(false);
+        }
+    };
+
+    const handleOpenEmailLogModal = (log: ShiftLog) => {
+        const targetEmail = log.handoverToUserId ? users.find(u => u.id === log.handoverToUserId)?.email : '';
+        const deptUsers = users.filter(u =>
+            !selectedDepartmentId ||
+            u.departmentId === selectedDepartmentId ||
+            (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+        );
+        const initial = targetEmail
+            ? getUniqueDeliverableEmails([{ email: targetEmail } as User])
+            : getUniqueDeliverableEmails(deptUsers);
+        setEmailLogSelectedEmails(initial);
+        setEmailLogModal({ isOpen: true, log });
+    };
+
+    const handleConfirmSendLogEmail = async () => {
+        const log = emailLogModal.log;
+        if (!log || emailLogSelectedEmails.length === 0) return;
+        setIsSendingLogEmail(true);
+        try {
+            const checklistDone = Object.entries(log.checklist || {})
+                .filter(([, v]) => Boolean(v))
+                .map(([k]) => k)
+                .join('، ');
+            const res = await sendOptionalEmail({
+                category: 'general',
+                recipients: emailLogSelectedEmails,
+                subject: `${log.isImportant ? '⚠️ [عاجل] ' : ''}تسليم وردية - ${log.location || ''} (${currentDepartment?.name || 'القسم'})`,
+                title: `${log.isImportant ? 'تسليم وردية هام' : 'تقرير تسليم وردية'} — ${log.location || ''}`,
+                body: log.content || (dir === 'rtl' ? 'تقرير تسليم وردية' : 'Shift handover report'),
+                details: [
+                    { label: dir === 'rtl' ? 'المُسلّم' : 'From', value: log.userName || 'Staff' },
+                    { label: dir === 'rtl' ? 'الموقع' : 'Location', value: log.location || '-' },
+                    ...(log.shiftType ? [{ label: dir === 'rtl' ? 'الوردية' : 'Shift', value: t(`comm.shift.${log.shiftType}`) }] : []),
+                    ...(log.handoverToUserName ? [{ label: dir === 'rtl' ? 'المُستلم' : 'To', value: log.handoverToUserName }] : []),
+                    ...(checklistDone ? [{ label: dir === 'rtl' ? 'قائمة الفحص' : 'Checklist', value: checklistDone }] : []),
+                    ...(log.pendingTasks?.length ? [{ label: dir === 'rtl' ? 'مهام معلقة' : 'Pending Tasks', value: log.pendingTasks.join(' • ') }] : []),
+                ],
+                actionPath: '/communication',
+                actionLabel: dir === 'rtl' ? 'فتح سجل الهاند أوفر' : 'Open Shift Handover',
+            });
+            if (res.ok && (res.sent || 0) > 0) {
+                setToast({
+                    msg: dir === 'rtl' ? `تم إرسال الهاند أوفر بالإيميل (${res.sent})` : `Handover emailed (${res.sent})`,
+                    type: 'success',
+                });
+                setEmailLogModal({ isOpen: false, log: null });
+            } else {
+                setToast({
+                    msg: res.error || formatEmailOutcomeSuffix(res, dir === 'rtl'),
+                    type: 'error',
+                });
+            }
+        } finally {
+            setIsSendingLogEmail(false);
         }
     };
 
@@ -1377,6 +1482,48 @@ const CommunicationPage: React.FC = () => {
                                         </label>
                                     </div>
 
+                                    {/* Optional Handover Email Toggle + Recipient Picker */}
+                                    <div className="space-y-2">
+                                        <EmailSendToggle
+                                            checked={sendHandoverEmail}
+                                            onChange={setSendHandoverEmail}
+                                            isAr={dir === 'rtl'}
+                                            className="w-full justify-center"
+                                            labelAr="إرسال تسليم الوردية بالإيميل أيضاً (اختياري)"
+                                            labelEn="Also email handover report (optional)"
+                                        />
+                                        {sendHandoverEmail && (() => {
+                                            const deptUsers = users.filter(u =>
+                                                !selectedDepartmentId ||
+                                                u.departmentId === selectedDepartmentId ||
+                                                (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                                            );
+                                            const targetUserEmail = logHandoverTo ? users.find(u => u.id === logHandoverTo)?.email : '';
+                                            const defaultCount = targetUserEmail
+                                                ? getUniqueDeliverableEmails([{ email: targetUserEmail } as User]).length
+                                                : getUniqueDeliverableEmails(deptUsers).length;
+                                            const chosenCount = customHandoverEmails === null ? defaultCount : customHandoverEmails.length;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsHandoverRecipientsModalOpen(true)}
+                                                    className={`w-full py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                                                        isDark
+                                                            ? 'bg-sky-950/40 border-sky-800 text-sky-300 hover:bg-sky-900/50'
+                                                            : 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
+                                                    }`}
+                                                >
+                                                    <i className="fas fa-user-check"></i>
+                                                    <span>
+                                                        {dir === 'rtl'
+                                                            ? `تحديد المستلمين بالإيميل (${chosenCount})`
+                                                            : `Choose Email Recipients (${chosenCount})`}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })()}
+                                    </div>
+
                                     {/* Submit Button */}
                                     <button
                                         type="submit"
@@ -1679,6 +1826,16 @@ const CommunicationPage: React.FC = () => {
 
                                                     {/* Utility Actions: Copy to WhatsApp, Edit, Delete */}
                                                     <div className="flex items-center gap-2">
+                                                        <button
+                                                            onClick={() => handleOpenEmailLogModal(log)}
+                                                            title={dir === 'rtl' ? 'إرسال الهاند أوفر بالإيميل' : 'Email Handover Report'}
+                                                            className={`p-2 rounded-xl transition-all cursor-pointer ${
+                                                                isDark ? 'text-slate-400 hover:text-sky-400 hover:bg-sky-950/50' : 'text-slate-400 hover:text-sky-600 hover:bg-sky-50'
+                                                            }`}
+                                                        >
+                                                            <i className="fas fa-envelope text-xs"></i>
+                                                        </button>
+
                                                         <button
                                                             onClick={() => handleCopyLogSummary(log)}
                                                             title="Copy Handover Report"
@@ -2302,6 +2459,54 @@ const CommunicationPage: React.FC = () => {
                 titleAr="اختيار مستلمي التعميم بالإيميل"
                 titleEn="Select Announcement Email Recipients"
                 loadingUsers={loadingAnnouncePickerUsers}
+            />
+            {/* Handover Form Email Recipients Picker */}
+            <EmailRecipientsModal
+                isOpen={isHandoverRecipientsModalOpen}
+                onClose={() => setIsHandoverRecipientsModalOpen(false)}
+                users={users.filter(u =>
+                    !selectedDepartmentId ||
+                    u.departmentId === selectedDepartmentId ||
+                    (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                )}
+                selectedEmails={
+                    customHandoverEmails === null
+                        ? (() => {
+                            const targetEmail = logHandoverTo ? users.find(u => u.id === logHandoverTo)?.email : '';
+                            if (targetEmail) return getUniqueDeliverableEmails([{ email: targetEmail } as User]);
+                            return getUniqueDeliverableEmails(
+                                users.filter(u =>
+                                    !selectedDepartmentId ||
+                                    u.departmentId === selectedDepartmentId ||
+                                    (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                                )
+                            );
+                        })()
+                        : customHandoverEmails
+                }
+                onChangeSelectedEmails={setCustomHandoverEmails}
+                isAr={dir === 'rtl'}
+                titleAr="اختيار مستلمي الهاند أوفر بالإيميل"
+                titleEn="Select Handover Email Recipients"
+            />
+            {/* Per-Log Direct Email Send Modal */}
+            <EmailRecipientsModal
+                isOpen={emailLogModal.isOpen}
+                onClose={() => setEmailLogModal({ isOpen: false, log: null })}
+                users={users.filter(u =>
+                    !selectedDepartmentId ||
+                    u.departmentId === selectedDepartmentId ||
+                    (Array.isArray(u.departments) && u.departments.includes(selectedDepartmentId))
+                )}
+                selectedEmails={emailLogSelectedEmails}
+                onChangeSelectedEmails={setEmailLogSelectedEmails}
+                isAr={dir === 'rtl'}
+                titleAr="إرسال تقرير الهاند أوفر بالإيميل"
+                titleEn="Email Handover Report"
+                confirmLabelAr="إرسال التقرير الآن"
+                confirmLabelEn="Send Report Now"
+                onConfirm={handleConfirmSendLogEmail}
+                confirmLoading={isSendingLogEmail}
             />
         </div>
     );

@@ -259,6 +259,13 @@ function getCategoryMeta(category: EmailCategory): { labelAr: string; accent: st
   }
 }
 
+export interface EmailTableSection {
+  title: string;
+  accent?: string;
+  headers: string[];
+  rows: string[][];
+}
+
 function buildBrandedEmailHtml(params: {
   category: EmailCategory;
   title: string;
@@ -266,10 +273,11 @@ function buildBrandedEmailHtml(params: {
   senderName: string;
   replyToEmail?: string;
   details?: Array<{ label: string; value: string }>;
+  tables?: EmailTableSection[];
   actionUrl?: string | null;
   actionLabel?: string;
 }): string {
-  const { category, title, bodyText, senderName, replyToEmail, details = [], actionUrl, actionLabel } = params;
+  const { category, title, bodyText, senderName, replyToEmail, details = [], tables = [], actionUrl, actionLabel } = params;
   const meta = getCategoryMeta(category);
 
   const safeTitle = escapeHtml(title);
@@ -296,6 +304,57 @@ function buildBrandedEmailHtml(params: {
   const detailsTable = detailsRows
     ? `<table role="presentation" style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;margin:18px 0;">${detailsRows}</table>`
     : '';
+
+  const tablesHtml = tables
+    .filter(tbl => tbl && tbl.title && Array.isArray(tbl.headers) && tbl.headers.length > 0 && Array.isArray(tbl.rows) && tbl.rows.length > 0)
+    .slice(0, 6)
+    .map(tbl => {
+      const accent = /^#[0-9a-fA-F]{6}$/.test(String(tbl.accent || '')) ? String(tbl.accent) : meta.accent;
+      const softHeaderBg =
+        accent.toLowerCase() === '#b45309'
+          ? '#fffbeb'
+          : accent.toLowerCase() === '#047857' || accent.toLowerCase() === '#0f766e'
+          ? '#ecfdf5'
+          : accent.toLowerCase() === '#7c3aed'
+          ? '#f5f3ff'
+          : accent.toLowerCase() === '#4338ca'
+          ? '#eef2ff'
+          : '#eff6ff';
+      const safeHeaders = tbl.headers.slice(0, 6);
+      const headerCells = safeHeaders
+        .map(
+          h =>
+            `<th style="padding:10px 12px;text-align:right;font-size:12px;font-weight:800;color:#ffffff;background:${accent};border-bottom:1px solid ${accent};white-space:nowrap;">${escapeHtml(h)}</th>`
+        )
+        .join('');
+      const bodyRows = tbl.rows
+        .slice(0, 60)
+        .map((row, rIdx) => {
+          const bg = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
+          const cells = safeHeaders
+            .map((_, cIdx) => {
+              const val = String((Array.isArray(row) ? row[cIdx] : '') ?? '').trim() || '—';
+              const isTimeCol = cIdx === 1 || (val.includes(':') && /\d{1,2}:\d{2}/.test(val));
+              const isDateCol = /^\d{4}-\d{2}-\d{2}/.test(val);
+              const dirAttr = isTimeCol || isDateCol ? ' dir="ltr"' : '';
+              return `<td${dirAttr} style="padding:11px 12px;text-align:right;font-size:13px;font-weight:${cIdx === 0 ? '800' : isTimeCol ? '700' : '600'};color:${cIdx === 0 ? '#0f172a' : isTimeCol ? accent : '#334155'};background:${bg};border-bottom:1px solid #e2e8f0;line-height:1.5;">${escapeHtml(val)}</td>`;
+            })
+            .join('');
+          return `<tr>${cells}</tr>`;
+        })
+        .join('');
+      return `
+        <div style="margin:22px 0;border:1px solid #cbd5e1;border-radius:14px;overflow:hidden;background:#ffffff;">
+          <div style="padding:11px 14px;background:${softHeaderBg};border-bottom:2px solid ${accent};font-size:14px;font-weight:900;color:${accent};">
+            ${escapeHtml(tbl.title)}
+          </div>
+          <table role="presentation" style="width:100%;border-collapse:collapse;">
+            <thead><tr>${headerCells}</tr></thead>
+            <tbody>${bodyRows}</tbody>
+          </table>
+        </div>`;
+    })
+    .join('');
 
   const buttonHtml = actionUrl
     ? `<div style="margin:24px 0 8px;text-align:center;">
@@ -335,6 +394,7 @@ function buildBrandedEmailHtml(params: {
     <div style="padding:22px 24px;font-size:14px;line-height:1.75;color:#1e293b;">
       <p style="margin:0;">${safeBody}</p>
       ${detailsTable}
+      ${tablesHtml}
       ${buttonHtml}
       ${replyNote}
     </div>
@@ -608,13 +668,40 @@ export async function handleEmailAction(
     const safeReplyName = stripHeaderBreaks(verifiedCallerName.replace(/["<>]/g, ''), 120);
     const displayFromName = stripHeaderBreaks(`${safeReplyName} — عبر نظام الأشعة`, 120);
 
+    const rawTables = Array.isArray(body?.tables) ? body.tables : [];
+    const tables: EmailTableSection[] = rawTables
+      .slice(0, 6)
+      .filter((tbl: any) => tbl && typeof tbl.title === 'string' && Array.isArray(tbl.headers) && Array.isArray(tbl.rows))
+      .map((tbl: any) => {
+        const safeHeaders = tbl.headers
+          .slice(0, 6)
+          .map((h: any) => stripHeaderBreaks(String(h ?? ''), 60))
+          .filter(Boolean);
+        const safeRows = tbl.rows
+          .slice(0, 60)
+          .filter((r: any) => Array.isArray(r))
+          .map((r: any[]) => safeHeaders.map((_: string, idx: number) => stripHeaderBreaks(String(r[idx] ?? ''), 160)));
+        const rawAccent = typeof tbl.accent === 'string' ? tbl.accent.trim() : '';
+        return {
+          title: stripHeaderBreaks(tbl.title, 100),
+          accent: /^#[0-9a-fA-F]{6}$/.test(rawAccent) ? rawAccent : undefined,
+          headers: safeHeaders,
+          rows: safeRows,
+        };
+      })
+      .filter((tbl: EmailTableSection) => tbl.title && tbl.headers.length > 0 && tbl.rows.length > 0);
+
+    const shortBody = typeof body?.shortBody === 'string' ? body.shortBody.trim().slice(0, 2000) : '';
+    const htmlBodyText = tables.length > 0 && shortBody ? shortBody : bodyText;
+
     const html = buildBrandedEmailHtml({
       category,
       title,
-      bodyText,
+      bodyText: htmlBodyText,
       senderName: verifiedCallerName,
       replyToEmail,
       details,
+      tables,
       actionUrl,
       actionLabel,
     });
@@ -622,11 +709,20 @@ export async function handleEmailAction(
     try {
       const transporter = createSmtpTransporter(cfg);
 
+      const tablesPlainText = tables
+        .map(tbl => {
+          const rowsTxt = tbl.rows
+            .map(r => `• ${r.filter(v => v && v !== '—').join(' | ')}`)
+            .join('\n');
+          return `\n\n[${tbl.title}]\n${rowsTxt}`;
+        })
+        .join('');
+
       // For single recipient send directly; for multi-recipient use BCC so staff emails stay private
       const mailOptions: SendMailOptions = {
         from: `"${displayFromName}" <${cfg.user}>`,
         subject,
-        text: `${title}\n\n${bodyText}${actionUrl ? `\n\n${actionUrl}` : ''}`,
+        text: `${title}\n\n${bodyText}${tablesPlainText}${actionUrl ? `\n\n${actionUrl}` : ''}`,
         html,
         ...(replyToEmail ? { replyTo: `"${safeReplyName}" <${replyToEmail}>` } : {}),
       };

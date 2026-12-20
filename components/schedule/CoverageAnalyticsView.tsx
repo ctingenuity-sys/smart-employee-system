@@ -30,18 +30,31 @@ import {
 } from '../../types';
 import { useLanguage } from '../../contexts/LanguageContext';
 import {
+    aggregateModalitiesAcrossReports,
     analyzeScheduleCoverage,
     CategoryFilterKey,
     CategoryTargetsMap,
+    computeModalityShortageSummary,
     DailyCoverageReport,
     DEFAULT_CATEGORY_TARGETS,
     formatHour12Compact,
+    getModalityMeta,
     HourlyCoveragePoint,
     mapJobCategoryToGroup,
+    ModalityKey,
+    ModalityTimeRule,
+    ModalityTimeRulesMap,
     STAFF_CATEGORIES,
     StaffCategoryKey,
 } from '../../utils/coverageAnalytics';
 import { printCoverageReport } from '../../utils/schedulePrintGenerators';
+import ModalityDetailModal, { AvailableModalityOption } from './ModalityDetailModal';
+import RebalanceScheduleModal from './RebalanceScheduleModal';
+import {
+    RebalanceAction,
+    RebalanceDatasetInput,
+    RebalanceSimulationResult,
+} from '../../utils/scheduleRebalancer';
 
 interface CoverageAnalyticsViewProps {
     publishMonth: string;
@@ -66,12 +79,17 @@ interface CoverageAnalyticsViewProps {
     doctorFridayData: DoctorFridayRow[];
     doctorFridayColumns: ScheduleColumn[];
     allUsers: User[];
+    onApplyRebalance?: (selectedActions: RebalanceAction[], summary: RebalanceSimulationResult) => void;
+    canUndoRebalance?: boolean;
+    onUndoRebalance?: () => void;
+    lastRebalanceSummary?: { count: number; resolvedHours: number } | null;
 }
 
 type ScopeMode = 'day' | 'week' | 'month';
 type SourceFilter = 'all' | 'general_only' | 'extended_only';
 
 const STORAGE_CATEGORY_TARGETS_KEY = 'schedule_coverage_category_targets_v2';
+const STORAGE_MODALITY_RULES_KEY = 'schedule_coverage_modality_rules_v1';
 
 const DAY_NAMES_AR = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const DAY_NAMES_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -116,6 +134,10 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     doctorFridayData,
     doctorFridayColumns,
     allUsers,
+    onApplyRebalance,
+    canUndoRebalance,
+    onUndoRebalance,
+    lastRebalanceSummary,
 }) => {
     const { language, dir } = useLanguage();
     const isAr = language === 'ar' || dir === 'rtl';
@@ -124,6 +146,7 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
     const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
     const [monthTableFilter, setMonthTableFilter] = useState<'all' | 'shortage'>('all');
+    const [showRebalanceModal, setShowRebalanceModal] = useState(false);
 
     const [showPrintModal, setShowPrintModal] = useState(false);
     const [printScope, setPrintScope] = useState<ScopeMode>('month');
@@ -164,6 +187,37 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
             // ignore
         }
     }, [categoryTargets]);
+
+    const [activeModalityKey, setActiveModalityKey] = useState<ModalityKey | null>(null);
+    const [modalityRules, setModalityRules] = useState<ModalityTimeRulesMap>(() => {
+        try {
+            const raw = localStorage.getItem(STORAGE_MODALITY_RULES_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    return parsed as ModalityTimeRulesMap;
+                }
+            }
+        } catch {
+            // ignore
+        }
+        return {};
+    });
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(STORAGE_MODALITY_RULES_KEY, JSON.stringify(modalityRules));
+        } catch {
+            // ignore
+        }
+    }, [modalityRules]);
+
+    const handleUpdateModalityRules = (key: ModalityKey, rules: ModalityTimeRule[]) => {
+        setModalityRules(prev => ({
+            ...prev,
+            [key]: rules,
+        }));
+    };
 
     const effectiveBounds = useMemo(() => {
         const fb = getMonthRangeFallback(publishMonth);
@@ -342,6 +396,34 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     }, [weeks.length, selectedWeekIndex]);
 
     const activeWeek = weeks[selectedWeekIndex] || weeks[0] || null;
+
+    const weekModalitySummary = useMemo(
+        () => aggregateModalitiesAcrossReports(activeWeek?.days || []),
+        [activeWeek]
+    );
+
+    const monthModalitySummary = useMemo(
+        () => aggregateModalitiesAcrossReports(reports),
+        [reports]
+    );
+
+    const availableModalities = useMemo<AvailableModalityOption[]>(() => {
+        return monthModalitySummary.map(m => ({
+            key: m.key,
+            labelAr: m.labelAr,
+            labelEn: m.labelEn,
+            color: m.color,
+            icon: m.icon || getModalityMeta(m.key, m.labelAr).icon,
+        }));
+    }, [monthModalitySummary]);
+
+    const modalityShortageByKey = useMemo(() => {
+        const map: Record<string, { shortageHours: number; shortageDays: number; hasActiveRules: boolean }> = {};
+        monthModalitySummary.forEach(m => {
+            map[m.key] = computeModalityShortageSummary(reports, m.key, modalityRules);
+        });
+        return map;
+    }, [monthModalitySummary, reports, modalityRules]);
 
     const openCoveragePrintModal = () => {
         setPrintScope(scope);
@@ -669,6 +751,18 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                         <option value="extended_only">{isAr ? 'الورديات الممتدة (+ جدول الجمع)' : 'Extended Shifts (+ Friday)'}</option>
                     </select>
 
+                    {onApplyRebalance && (
+                        <button
+                            type="button"
+                            onClick={() => setShowRebalanceModal(true)}
+                            className="print:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            title={isAr ? 'إعادة توزيع الموظفين تلقائياً لسد العجز بناءً على قواعد الأقسام' : 'Auto-rebalance schedule based on configured modality rules'}
+                        >
+                            <i className="fas fa-wand-magic-sparkles"></i>
+                            <span>{isAr ? 'إعادة تعيين لسد العجز' : 'Auto-Rebalance'}</span>
+                        </button>
+                    )}
+
                     <button
                         type="button"
                         onClick={openCoveragePrintModal}
@@ -680,6 +774,31 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     </button>
                 </div>
             </div>
+
+            {canUndoRebalance && onUndoRebalance && (
+                <div className="print:hidden bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                        <i className="fas fa-circle-check text-emerald-600"></i>
+                        <span>
+                            {lastRebalanceSummary
+                                ? isAr
+                                    ? `تم تطبيق ${lastRebalanceSummary.count} تعديل على الجدول (سد ${lastRebalanceSummary.resolvedHours} ساعة عجز). لا تنسَ الضغط على حفظ/نشر لتثبيت الجدول.`
+                                    : `Applied ${lastRebalanceSummary.count} changes (${lastRebalanceSummary.resolvedHours}h deficit resolved). Remember to save/publish.`
+                                : isAr
+                                ? 'تم تطبيق إعادة تعيين الجدول بنجاح. لا تنسَ حفظ أو نشر الجدول.'
+                                : 'Schedule rebalance applied. Remember to save or publish.'}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onUndoRebalance}
+                        className="px-3 py-1 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 text-xs font-black cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+                    >
+                        <i className="fas fa-rotate-left"></i>
+                        <span>{isAr ? 'تراجع عن التعديل' : 'Undo Rebalance'}</span>
+                    </button>
+                </div>
+            )}
 
             {/* Category Selector Tabs */}
             <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
@@ -847,6 +966,68 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     {isAr
                         ? 'لم يتم توزيع موظفين في الجداول حتى الآن — ستظهر الأعمدة صفرية حتى تتم إضافة موظفين في الجدول العام أو الأطباء أو توليد الورديات الممتدة.'
                         : 'No staff assigned in the active schedules yet — counts remain 0 until staff are assigned.'}
+                </div>
+            )}
+
+            {/* Interactive Modalities Quick-Access Bar */}
+            {monthModalitySummary.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-black text-slate-900">
+                            <i className="fas fa-layer-group text-indigo-600"></i>
+                            <span>
+                                {isAr
+                                    ? 'تفاصيل الأجهزة والوحدات (اليوم · الأسبوع · الشهر · العجز · الحلول · الأسماء)'
+                                    : 'Modality Deep-Dive (Day · Week · Month · Deficits · Solutions · Staff)'}
+                            </span>
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                            {isAr
+                                ? 'اضغط على أي جهاز لفتح التقرير الكامل وحلول سد العجز'
+                                : 'Click any modality for full analysis & deficit solutions'}
+                        </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        {monthModalitySummary.map(m => {
+                            const sum = modalityShortageByKey[m.key];
+                            const icon = m.icon || getModalityMeta(m.key, m.labelAr).icon;
+                            return (
+                                <button
+                                    key={m.key}
+                                    type="button"
+                                    onClick={() => setActiveModalityKey(m.key)}
+                                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-white hover:border-slate-400 hover:shadow-xs transition-all cursor-pointer text-xs"
+                                >
+                                    <span
+                                        className="w-5 h-5 rounded-md flex items-center justify-center text-white text-[10px] shrink-0"
+                                        style={{ backgroundColor: m.color }}
+                                    >
+                                        <i className={`fas ${icon}`}></i>
+                                    </span>
+                                    <span className="font-black text-slate-900">
+                                        {isAr ? m.labelAr : m.labelEn}
+                                    </span>
+                                    <span className="font-mono tabular-nums text-[11px] font-bold text-slate-500">
+                                        {m.avgPerDay}/{isAr ? 'ي' : 'd'}
+                                    </span>
+                                    {sum && !sum.hasActiveRules ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[10px] font-bold">
+                                            {isAr ? 'غير محدد' : 'No rules'}
+                                        </span>
+                                    ) : sum && sum.shortageHours > 0 ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-mono text-[10px] font-black">
+                                            {isAr ? `نقص ${sum.shortageHours}س` : `-${sum.shortageHours}h`}
+                                        </span>
+                                    ) : (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-black">
+                                            {isAr ? 'بدون عجز' : 'OK'}
+                                        </span>
+                                    )}
+                                    <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[9px] text-slate-400`}></i>
+                                </button>
+                            );
+                        })}
+                    </div>
                 </div>
             )}
 
@@ -1521,26 +1702,99 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
 
                         <div className="border border-slate-200 rounded-xl p-4 bg-white space-y-4">
                             <div>
-                                <h4 className="text-xs font-black text-slate-900 mb-2">
-                                    {isAr ? 'توزيع الوحدات اليوم' : 'Units Covered Today'}
-                                </h4>
-                                {activeDayReport.unitBreakdown.length === 0 ? (
+                                <div className="flex items-center justify-between gap-2 mb-2.5">
+                                    <h4 className="text-xs font-black text-slate-900">
+                                        {isAr ? 'توزيع الموظفين حسب الأجهزة اليوم' : 'Staff by Modality Today'}
+                                    </h4>
+                                    <span className="text-[10px] font-bold text-slate-500">
+                                        {isAr ? 'إجمالي · ص · م · ل' : 'Total · M · E · N'}
+                                    </span>
+                                </div>
+                                {activeDayReport.modalityBreakdown.length === 0 ? (
                                     <p className="text-xs text-slate-400">
-                                        {isAr ? 'لا توجد وحدات نشطة' : 'No active units'}
+                                        {isAr ? 'لا توجد أجهزة نشطة اليوم' : 'No active modalities today'}
                                     </p>
                                 ) : (
-                                    <div className="space-y-1.5">
-                                        {activeDayReport.unitBreakdown.slice(0, 8).map(u => (
-                                            <div
-                                                key={u.unit}
-                                                className="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-none"
-                                            >
-                                                <span className="font-semibold text-slate-700 truncate">{u.unit}</span>
-                                                <span className="font-mono tabular-nums font-black text-slate-900">
-                                                    {u.count}
-                                                </span>
-                                            </div>
-                                        ))}
+                                    <div className="space-y-2">
+                                        {activeDayReport.modalityBreakdown.map(m => {
+                                            const icon = m.icon || getModalityMeta(m.key, m.labelAr).icon;
+                                            const maxMod = Math.max(
+                                                1,
+                                                ...activeDayReport.modalityBreakdown.map(x => x.totalUnique)
+                                            );
+                                            const pct = Math.round((m.totalUnique / maxMod) * 100);
+                                            return (
+                                                <button
+                                                    key={m.key}
+                                                    type="button"
+                                                    onClick={() => setActiveModalityKey(m.key)}
+                                                    className="w-full text-start rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-white hover:border-slate-400 hover:shadow-xs transition-all cursor-pointer p-2.5 space-y-1.5 group"
+                                                >
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <span
+                                                                className="w-6 h-6 rounded-md flex items-center justify-center text-white text-[11px] shrink-0"
+                                                                style={{ backgroundColor: m.color }}
+                                                            >
+                                                                <i className={`fas ${icon}`}></i>
+                                                            </span>
+                                                            <div className="min-w-0">
+                                                                <div className="text-xs font-black text-slate-900 truncate flex items-center gap-1.5">
+                                                                    <span className="truncate">{isAr ? m.labelAr : m.labelEn}</span>
+                                                                    <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[9px] text-slate-400 group-hover:text-indigo-600`}></i>
+                                                                </div>
+                                                                {m.rawUnits.length > 0 && (
+                                                                    <div className="text-[10px] text-slate-500 truncate">
+                                                                        {m.rawUnits.join(' · ')}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center gap-1 shrink-0 font-mono tabular-nums text-[11px]">
+                                                            <span
+                                                                className="px-2 py-0.5 rounded font-black text-white"
+                                                                style={{ backgroundColor: m.color }}
+                                                                title={isAr ? 'إجمالي المداومين اليوم' : 'Total unique staff today'}
+                                                            >
+                                                                {m.totalUnique}
+                                                            </span>
+                                                            <span
+                                                                className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold"
+                                                                title={isAr ? 'صباح (8ص–4م)' : 'Morning (08–16)'}
+                                                            >
+                                                                {m.morningCount}
+                                                            </span>
+                                                            <span
+                                                                className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 font-bold"
+                                                                title={isAr ? 'مساء (4م–12ص)' : 'Evening (16–24)'}
+                                                            >
+                                                                {m.eveningCount}
+                                                            </span>
+                                                            <span
+                                                                className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold"
+                                                                title={isAr ? 'ليل (12ص–8ص)' : 'Night (00–08)'}
+                                                            >
+                                                                {m.nightCount}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <div className="h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                                                        <div
+                                                            className="h-full rounded-full transition-all"
+                                                            style={{ width: `${pct}%`, backgroundColor: m.color }}
+                                                        />
+                                                    </div>
+                                                    {m.staffNames.length > 0 && (
+                                                        <div className="text-[10px] text-slate-600 leading-relaxed flex items-center justify-between gap-2">
+                                                            <span className="truncate">{m.staffNames.join('، ')}</span>
+                                                            <span className="text-[10px] font-black text-indigo-700 shrink-0">
+                                                                {isAr ? 'التفاصيل والحلول' : 'Details'}
+                                                            </span>
+                                                        </div>
+                                                    )}
+                                                </button>
+                                            );
+                                        })}
                                     </div>
                                 )}
                             </div>
@@ -1755,6 +2009,83 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                             </table>
                         </div>
                     </div>
+
+                    {/* Weekly Modality Staffing Summary */}
+                    {weekModalitySummary.length > 0 && (
+                        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="text-sm font-black text-slate-900">
+                                        {isAr
+                                            ? 'ملخص توزيع الموظفين حسب الأجهزة خلال الأسبوع'
+                                            : 'Weekly Staffing Summary by Modality'}
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500">
+                                        {isAr
+                                            ? 'يوضح عدد الموظفين في الأشعة العادية، المقطعية، الرنين، السونار وغيرها يومياً وحسب الوردية'
+                                            : 'Average and peak daily staff assigned to X-Ray, CT, MRI, USG, and other units'}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead className="bg-slate-100 text-slate-700 font-black">
+                                        <tr>
+                                            <th className="px-4 py-2.5 text-start">{isAr ? 'الجهاز / الوحدة' : 'Modality / Unit'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'متوسط / يوم' : 'Avg / Day'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'أعلى يوم' : 'Peak / Day'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'صباح (متوسط)' : 'Morning Avg'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'مساء (متوسط)' : 'Evening Avg'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'ليل (متوسط)' : 'Night Avg'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'أيام مغطاة' : 'Covered Days'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'أيام بدون تغطية' : 'Uncovered Days'}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {weekModalitySummary.map(m => (
+                                            <tr
+                                                key={m.key}
+                                                onClick={() => setActiveModalityKey(m.key)}
+                                                className="hover:bg-indigo-50/60 cursor-pointer transition-colors"
+                                                title={isAr ? 'اضغط لعرض التفاصيل والعجز والحلول' : 'Click for details, deficits & solutions'}
+                                            >
+                                                <td className="px-4 py-2.5">
+                                                    <div className="flex items-center gap-2">
+                                                        <span
+                                                            className="w-6 h-6 rounded-md flex items-center justify-center text-white text-[11px] shrink-0"
+                                                            style={{ backgroundColor: m.color }}
+                                                        >
+                                                            <i className={`fas ${m.icon}`}></i>
+                                                        </span>
+                                                        <div>
+                                                            <div className="font-black text-slate-900 flex items-center gap-1.5">
+                                                                <span>{isAr ? m.labelAr : m.labelEn}</span>
+                                                                <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[9px] text-indigo-500`}></i>
+                                                            </div>
+                                                            <div className="text-[10px] text-slate-400">{m.rawUnits.join(' · ')}</div>
+                                                        </div>
+                                                    </div>
+                                                </td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-black text-slate-900">{m.avgPerDay}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold text-sky-700">{m.maxPerDay}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-800">{m.avgMorning}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-sky-800">{m.avgEvening}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-800">{m.avgNight}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold text-emerald-700">{m.coveredDays}/{activeWeek.days.length}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold">
+                                                    {m.zeroDays > 0 ? (
+                                                        <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800">{m.zeroDays}</span>
+                                                    ) : (
+                                                        <span className="text-emerald-700">0</span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -1876,6 +2207,115 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                             </ResponsiveContainer>
                         </div>
                     </div>
+
+                    {/* Monthly Modality Staffing Breakdown */}
+                    {monthModalitySummary.length > 0 && (
+                        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="text-sm font-black text-slate-900">
+                                        {isAr
+                                            ? 'توزيع القوى العاملة حسب الأجهزة والوحدات (الأشعة العادية، المقطعية، الرنين، ...)'
+                                            : 'Monthly Workforce Distribution by Radiology Modality'}
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500">
+                                        {isAr
+                                            ? 'ملخص شامل لكامل فترة الجدول: متوسط وذروة العاملين لكل جهاز وتوزيعهم على الصباح والمساء والليل'
+                                            : 'Full-month summary showing daily averages, peaks, shift splits, and uncovered days per modality'}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2.5 p-3 border-b border-slate-100">
+                                {monthModalitySummary.map(m => (
+                                    <button
+                                        key={m.key}
+                                        type="button"
+                                        onClick={() => setActiveModalityKey(m.key)}
+                                        className="text-start rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-400 hover:shadow-xs transition-all cursor-pointer p-3 flex flex-col gap-1 group"
+                                    >
+                                        <div className="flex items-center gap-2">
+                                            <span
+                                                className="w-6 h-6 rounded-md flex items-center justify-center text-white text-[10px] shrink-0"
+                                                style={{ backgroundColor: m.color }}
+                                            >
+                                                <i className={`fas ${m.icon}`}></i>
+                                            </span>
+                                            <span className="text-[11px] font-black text-slate-800 truncate flex-1">
+                                                {isAr ? m.labelAr : m.labelEn}
+                                            </span>
+                                            <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[9px] text-slate-400 group-hover:text-indigo-600`}></i>
+                                        </div>
+                                        <div className="flex items-baseline justify-between mt-1">
+                                            <span className="text-xl font-black font-mono tabular-nums" style={{ color: m.color }}>
+                                                {m.avgPerDay}
+                                            </span>
+                                            <span className="text-[10px] font-bold text-slate-500">
+                                                {isAr ? 'متوسط / يوم' : 'avg/day'}
+                                            </span>
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 font-semibold flex items-center justify-between">
+                                            <span>{isAr ? `أعلى: ${m.maxPerDay}` : `Peak: ${m.maxPerDay}`}</span>
+                                            <span className={m.zeroDays > 0 ? 'text-rose-600 font-black' : 'text-emerald-600'}>
+                                                {m.zeroDays > 0
+                                                    ? isAr ? `بدون: ${m.zeroDays}ي` : `0d: ${m.zeroDays}`
+                                                    : isAr ? 'مغطى' : 'Covered'}
+                                            </span>
+                                        </div>
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                    <thead className="bg-slate-100 text-slate-700 font-black">
+                                        <tr>
+                                            <th className="px-4 py-2.5 text-start">{isAr ? 'الجهاز / الوحدة' : 'Modality / Unit'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'إجمالي المناوبات (شخص-يوم)' : 'Total Staff-Days'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'متوسط / يوم' : 'Avg / Day'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'أعلى يوم' : 'Peak / Day'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'صباح (متوسط)' : 'Morning Avg'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'مساء (متوسط)' : 'Evening Avg'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'ليل (متوسط)' : 'Night Avg'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'أيام مغطاة' : 'Covered'}</th>
+                                            <th className="px-3 py-2.5 text-center">{isAr ? 'أيام صفرية' : 'Zero Days'}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {monthModalitySummary.map(m => (
+                                            <tr
+                                                key={m.key}
+                                                onClick={() => setActiveModalityKey(m.key)}
+                                                className="hover:bg-indigo-50/60 cursor-pointer transition-colors"
+                                                title={isAr ? 'اضغط لعرض التفاصيل والعجز والحلول' : 'Click for details, deficits & solutions'}
+                                            >
+                                                <td className="px-4 py-2.5">
+                                                    <div className="font-black text-slate-900 flex items-center gap-2">
+                                                        <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: m.color }}></span>
+                                                        <span>{isAr ? m.labelAr : m.labelEn}</span>
+                                                        <i className={`fas fa-chevron-${isAr ? 'left' : 'right'} text-[9px] text-indigo-500`}></i>
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-400">{m.rawUnits.join(' · ')}</div>
+                                                </td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold text-slate-700">{m.totalStaffDays}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-black text-slate-900">{m.avgPerDay}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold text-sky-700">{m.maxPerDay}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-800">{m.avgMorning}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-sky-800">{m.avgEvening}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-800">{m.avgNight}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold text-emerald-700">{m.coveredDays}/{reports.length}</td>
+                                                <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold">
+                                                    {m.zeroDays > 0 ? (
+                                                        <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800">{m.zeroDays}</span>
+                                                    ) : (
+                                                        <span className="text-emerald-700">0</span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Month Shortage & Daily Breakdown Table */}
                     <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
@@ -2238,6 +2678,43 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                         </div>
                     </div>
                 </div>
+            )}
+
+            {/* Interactive Modality Deep-Dive Modal */}
+            {activeModalityKey && (
+                <ModalityDetailModal
+                    isOpen={!!activeModalityKey}
+                    onClose={() => setActiveModalityKey(null)}
+                    modalityKey={activeModalityKey}
+                    onSelectModality={k => setActiveModalityKey(k)}
+                    availableModalities={availableModalities}
+                    reports={reports}
+                    initialScope={scope}
+                    initialDate={activeDayReport?.date || reports[0]?.date || ''}
+                    weeks={weeks}
+                    initialWeekIndex={selectedWeekIndex}
+                    modalityRules={modalityRules}
+                    onUpdateModalityRules={handleUpdateModalityRules}
+                    isAr={isAr}
+                    dir={dir === 'rtl' ? 'rtl' : 'ltr'}
+                />
+            )}
+
+            {/* Auto-Rebalance Preview & Apply Modal */}
+            {showRebalanceModal && onApplyRebalance && (
+                <RebalanceScheduleModal
+                    isOpen={showRebalanceModal}
+                    onClose={() => setShowRebalanceModal(false)}
+                    datasetInput={{
+                        ...datasetBase,
+                        categoryTargets,
+                        modalityRules,
+                    } as RebalanceDatasetInput}
+                    baseReports={sourceFilter === 'all' ? reports : undefined}
+                    onApplyActions={onApplyRebalance}
+                    isAr={isAr}
+                    dir={dir === 'rtl' ? 'rtl' : 'ltr'}
+                />
             )}
         </div>
     );

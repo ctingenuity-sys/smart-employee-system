@@ -10,6 +10,7 @@ import {
     toMinutes,
 } from './extendedScheduleGenerator';
 import {
+    aggregateModalitiesAcrossReports,
     CategoryFilterKey,
     DailyCoverageReport,
     FridayEntryShift,
@@ -1374,6 +1375,44 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
               ${shortageChips}
             </div>
 
+            ${
+                rep.modalityBreakdown && rep.modalityBreakdown.length > 0
+                    ? `
+                      <div class="panel-box">
+                        <div class="panel-title">${isAr ? 'توزيع الموظفين حسب الأجهزة والوحدات (إجمالي · صباح · مساء · ليل)' : 'Staffing by Modality (Total · Morning · Evening · Night)'}</div>
+                        <table class="data-table compact-24">
+                          <thead>
+                            <tr>
+                              <th style="width:18%;">${isAr ? 'الجهاز / الوحدة' : 'Modality'}</th>
+                              <th style="width:7%;">${isAr ? 'الإجمالي' : 'Total'}</th>
+                              <th style="width:7%;">${isAr ? 'صباح' : 'AM'}</th>
+                              <th style="width:7%;">${isAr ? 'مساء' : 'PM'}</th>
+                              <th style="width:7%;">${isAr ? 'ليل' : 'Night'}</th>
+                              <th>${isAr ? 'أسماء الموظفين' : 'Staff Names'}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            ${rep.modalityBreakdown
+                                .map(
+                                    m => `
+                                      <tr>
+                                        <td class="bold" style="text-align:start;"><span class="grp-dot" style="background:${m.color};"></span>${escapeHtml(isAr ? m.labelAr : m.labelEn)}</td>
+                                        <td class="bold">${m.totalUnique}</td>
+                                        <td>${m.morningCount}</td>
+                                        <td>${m.eveningCount}</td>
+                                        <td>${m.nightCount}</td>
+                                        <td class="names-cell">${escapeHtml(m.staffNames.join('، '))}</td>
+                                      </tr>
+                                    `
+                                )
+                                .join('')}
+                          </tbody>
+                        </table>
+                      </div>
+                    `
+                    : ''
+            }
+
             <div class="panel-box">
               <div class="panel-title">${isAr ? 'تفصيل الـ 24 ساعة وأسماء المناوبين' : '24-Hour Staffing Breakdown'}</div>
               <table class="data-table compact-24">
@@ -1503,6 +1542,48 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
               </table>
             </div>
 
+            ${(() => {
+                const wkMods = aggregateModalitiesAcrossReports(days);
+                if (wkMods.length === 0) return '';
+                return `
+                  <div class="panel-box">
+                    <div class="panel-title">${isAr ? 'توزيع الموظفين حسب الأجهزة خلال الأسبوع' : 'Weekly Staffing by Modality'}</div>
+                    <table class="data-table compact-24">
+                      <thead>
+                        <tr>
+                          <th>${isAr ? 'الجهاز / الوحدة' : 'Modality'}</th>
+                          <th>${isAr ? 'متوسط / يوم' : 'Avg/Day'}</th>
+                          <th>${isAr ? 'أعلى يوم' : 'Peak'}</th>
+                          <th>${isAr ? 'صباح' : 'AM'}</th>
+                          <th>${isAr ? 'مساء' : 'PM'}</th>
+                          <th>${isAr ? 'ليل' : 'Night'}</th>
+                          <th>${isAr ? 'أيام مغطاة' : 'Covered'}</th>
+                          <th>${isAr ? 'أيام صفرية' : 'Zero Days'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${wkMods
+                            .map(
+                                m => `
+                                  <tr>
+                                    <td class="bold" style="text-align:start;"><span class="grp-dot" style="background:${m.color};"></span>${escapeHtml(isAr ? m.labelAr : m.labelEn)}</td>
+                                    <td class="bold">${m.avgPerDay}</td>
+                                    <td>${m.maxPerDay}</td>
+                                    <td>${m.avgMorning}</td>
+                                    <td>${m.avgEvening}</td>
+                                    <td>${m.avgNight}</td>
+                                    <td class="txt-ok">${m.coveredDays}/${days.length}</td>
+                                    <td class="${m.zeroDays > 0 ? 'txt-gap' : 'txt-ok'}">${m.zeroDays}</td>
+                                  </tr>
+                                `
+                            )
+                            .join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                `;
+            })()}
+
             ${buildHospitalFooterHtml(isAr)}
           </div>
         `;
@@ -1628,6 +1709,50 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
             </div>
 
             ${catTableHtml}
+
+            ${(() => {
+                const moMods = aggregateModalitiesAcrossReports(allReports);
+                if (moMods.length === 0) return '';
+                return `
+                  <div class="panel-box">
+                    <div class="panel-title">${isAr ? 'ملخص توزيع القوى العاملة حسب الأجهزة والوحدات (أشعة عادية، مقطعية، رنين، ...)' : 'Monthly Workforce Summary by Modality'}</div>
+                    <table class="data-table compact-24">
+                      <thead>
+                        <tr>
+                          <th>${isAr ? 'الجهاز / الوحدة' : 'Modality'}</th>
+                          <th>${isAr ? 'إجمالي (شخص-يوم)' : 'Staff-Days'}</th>
+                          <th>${isAr ? 'متوسط / يوم' : 'Avg/Day'}</th>
+                          <th>${isAr ? 'أعلى يوم' : 'Peak'}</th>
+                          <th>${isAr ? 'صباح' : 'AM'}</th>
+                          <th>${isAr ? 'مساء' : 'PM'}</th>
+                          <th>${isAr ? 'ليل' : 'Night'}</th>
+                          <th>${isAr ? 'أيام مغطاة' : 'Covered'}</th>
+                          <th>${isAr ? 'أيام صفرية' : 'Zero'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${moMods
+                            .map(
+                                m => `
+                                  <tr>
+                                    <td class="bold" style="text-align:start;"><span class="grp-dot" style="background:${m.color};"></span>${escapeHtml(isAr ? m.labelAr : m.labelEn)}</td>
+                                    <td>${m.totalStaffDays}</td>
+                                    <td class="bold">${m.avgPerDay}</td>
+                                    <td>${m.maxPerDay}</td>
+                                    <td>${m.avgMorning}</td>
+                                    <td>${m.avgEvening}</td>
+                                    <td>${m.avgNight}</td>
+                                    <td class="txt-ok">${m.coveredDays}/${allReports.length}</td>
+                                    <td class="${m.zeroDays > 0 ? 'txt-gap' : 'txt-ok'}">${m.zeroDays}</td>
+                                  </tr>
+                                `
+                            )
+                            .join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                `;
+            })()}
 
             ${
                 includeMonthHeatmap

@@ -49,6 +49,7 @@ import {
 } from '../../utils/coverageAnalytics';
 import { printCoverageReport } from '../../utils/schedulePrintGenerators';
 import ModalityDetailModal, { AvailableModalityOption } from './ModalityDetailModal';
+import { DaySolutionApplyPayload } from './ApplySolutionModal';
 import RebalanceScheduleModal from './RebalanceScheduleModal';
 import {
     RebalanceAction,
@@ -80,6 +81,7 @@ interface CoverageAnalyticsViewProps {
     doctorFridayColumns: ScheduleColumn[];
     allUsers: User[];
     onApplyRebalance?: (selectedActions: RebalanceAction[], summary: RebalanceSimulationResult) => void;
+    onApplyDaySolution?: (payload: DaySolutionApplyPayload) => void;
     canUndoRebalance?: boolean;
     onUndoRebalance?: () => void;
     lastRebalanceSummary?: { count: number; resolvedHours: number } | null;
@@ -135,6 +137,7 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     doctorFridayColumns,
     allUsers,
     onApplyRebalance,
+    onApplyDaySolution,
     canUndoRebalance,
     onUndoRebalance,
     lastRebalanceSummary,
@@ -2695,6 +2698,14 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     initialWeekIndex={selectedWeekIndex}
                     modalityRules={modalityRules}
                     onUpdateModalityRules={handleUpdateModalityRules}
+                    allUsers={allUsers}
+                    availableUnitLocations={Array.from(
+                        new Set([
+                            ...generalData.map(c => c.title),
+                            ...commonDuties.map(d => d.section),
+                        ].filter(Boolean))
+                    )}
+                    onApplyDaySolution={onApplyDaySolution}
                     isAr={isAr}
                     dir={dir === 'rtl' ? 'rtl' : 'ltr'}
                 />

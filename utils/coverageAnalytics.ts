@@ -1215,6 +1215,47 @@ const getRawShiftsForDate = (
         });
     };
 
+    const pushExtendedStaffForDate = () => {
+        if (
+            allowExtended &&
+            (input.extendedSchedule.enabled || input.extendedSchedule.entries.length > 0) &&
+            getSaudiWorkdaySlot(dateStr) !== -1
+        ) {
+            input.extendedSchedule.entries.forEach(entry => {
+                const assign = entry.days?.[dateStr];
+                if (!assign) return;
+                const grp = input.extendedSchedule.groups.find(g => g.id === assign.shiftGroupId);
+                const loc = (assign.location || entry.defaultLocation || grp?.defaultLocation || assign.shiftTitle || 'Extended').trim();
+                const category = resolveStaffCategory(entry.userId, entry.name, loc, 'extended', userIndex);
+                if (input.categoryFilter !== 'all' && category !== input.categoryFilter) return;
+
+                if (assign.status === 'off') {
+                    offStaff.push({
+                        staffKey: entry.userId || normalizeStaffName(entry.name),
+                        userId: entry.userId,
+                        name: entry.name,
+                        category,
+                        groupTitle: assign.shiftTitle || grp?.title,
+                        note: assign.note,
+                    });
+                    return;
+                }
+                segments.push({
+                    staffKey: entry.userId || normalizeStaffName(entry.name),
+                    userId: entry.userId,
+                    name: entry.name,
+                    category,
+                    location: loc,
+                    source: 'extended',
+                    startTime: assign.startTime,
+                    endTime: assign.endTime,
+                    isShortDay: assign.status === 'work_8',
+                    note: assign.note || entry.note || grp?.groupNote,
+                });
+            });
+        }
+    };
+
     // 1. Check Exception Day
     const matchedEx = input.exceptions.find(ex => ex.date === dateStr);
     if (matchedEx) {
@@ -1229,6 +1270,9 @@ const getRawShiftsForDate = (
                     pushVisualStaff(list, formatScheduleColLabel(col), col.time || '09:00 - 17:00', 'doctor');
                 });
             });
+        }
+        if (matchedEx.includeExtended) {
+            pushExtendedStaffForDate();
         }
         return {
             dayMode: 'exception',
@@ -1374,44 +1418,7 @@ const getRawShiftsForDate = (
         });
     }
 
-    if (
-        allowExtended &&
-        (input.extendedSchedule.enabled || input.extendedSchedule.entries.length > 0) &&
-        getSaudiWorkdaySlot(dateStr) !== -1
-    ) {
-        input.extendedSchedule.entries.forEach(entry => {
-            const assign = entry.days?.[dateStr];
-            if (!assign) return;
-            const grp = input.extendedSchedule.groups.find(g => g.id === assign.shiftGroupId);
-            const loc = (assign.location || entry.defaultLocation || grp?.defaultLocation || assign.shiftTitle || 'Extended').trim();
-            const category = resolveStaffCategory(entry.userId, entry.name, loc, 'extended', userIndex);
-            if (input.categoryFilter !== 'all' && category !== input.categoryFilter) return;
-
-            if (assign.status === 'off') {
-                offStaff.push({
-                    staffKey: entry.userId || normalizeStaffName(entry.name),
-                    userId: entry.userId,
-                    name: entry.name,
-                    category,
-                    groupTitle: assign.shiftTitle || grp?.title,
-                    note: assign.note,
-                });
-                return;
-            }
-            segments.push({
-                staffKey: entry.userId || normalizeStaffName(entry.name),
-                userId: entry.userId,
-                name: entry.name,
-                category,
-                location: loc,
-                source: 'extended',
-                startTime: assign.startTime,
-                endTime: assign.endTime,
-                isShortDay: assign.status === 'work_8',
-                note: assign.note || entry.note || grp?.groupNote,
-            });
-        });
-    }
+    pushExtendedStaffForDate();
 
     return { dayMode: 'normal', segments, offStaff };
 };

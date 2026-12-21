@@ -19,6 +19,7 @@ import ExceptionScheduleView from '../components/schedule/ExceptionScheduleView'
 import RamadanScheduleView from '../components/schedule/RamadanScheduleView';
 import ExtendedRotationScheduleView from '../components/schedule/ExtendedRotationScheduleView';
 import CoverageAnalyticsView from '../components/schedule/CoverageAnalyticsView';
+import { DaySolutionApplyPayload } from '../components/schedule/ApplySolutionModal';
 import {
     applyRebalanceActions,
     RebalanceAction,
@@ -473,15 +474,19 @@ const ScheduleBuilder: React.FC = () => {
         });
     };
 
-    const [rebalanceUndoSnapshot, setRebalanceUndoSnapshot] = useState<RebalanceAppliedState | null>(null);
+    const [rebalanceUndoSnapshot, setRebalanceUndoSnapshot] = useState<
+        (RebalanceAppliedState & { exceptions?: DateException[]; fridayData?: FridayScheduleRow[] }) | null
+    >(null);
     const [lastRebalanceSummary, setLastRebalanceSummary] = useState<{ count: number; resolvedHours: number } | null>(null);
 
     const handleApplyRebalance = (selectedActions: RebalanceAction[], summary: RebalanceSimulationResult) => {
         if (selectedActions.length === 0) return;
-        const snapshot: RebalanceAppliedState = {
+        const snapshot: RebalanceAppliedState & { exceptions?: DateException[]; fridayData?: FridayScheduleRow[] } = {
             generalData: JSON.parse(JSON.stringify(generalData)),
             commonDuties: JSON.parse(JSON.stringify(commonDuties)),
             extendedSchedule: JSON.parse(JSON.stringify(extendedSchedule)),
+            exceptions: JSON.parse(JSON.stringify(exceptions)),
+            fridayData: JSON.parse(JSON.stringify(fridayData)),
         };
         const updated = applyRebalanceActions(snapshot, selectedActions);
         setRebalanceUndoSnapshot(snapshot);
@@ -501,11 +506,227 @@ const ScheduleBuilder: React.FC = () => {
         });
     };
 
+    const handleApplyDaySolution = (payload: DaySolutionApplyPayload) => {
+        const isAr = language === 'ar';
+        const snapshot = {
+            generalData: JSON.parse(JSON.stringify(generalData)),
+            commonDuties: JSON.parse(JSON.stringify(commonDuties)),
+            extendedSchedule: JSON.parse(JSON.stringify(extendedSchedule)),
+            exceptions: JSON.parse(JSON.stringify(exceptions)),
+            fridayData: JSON.parse(JSON.stringify(fridayData)),
+        };
+
+        const norm = (s?: string) => String(s || '').trim().toLowerCase();
+        const matchesStaff = (s: VisualStaff) =>
+            (payload.userId && s.userId && s.userId === payload.userId) ||
+            norm(s.name) === norm(payload.staffName);
+
+        const timeStr = `${payload.newStartTime} - ${payload.newEndTime}`;
+        const calcHours = (start: string, end: string) => {
+            const [sh, sm] = start.split(':').map(Number);
+            const [eh, em] = end.split(':').map(Number);
+            if ([sh, sm, eh, em].some(Number.isNaN)) return 8;
+            let diff = eh * 60 + em - (sh * 60 + sm);
+            if (diff <= 0) diff += 1440;
+            return Math.round((diff / 60) * 10) / 10;
+        };
+
+        // 1) Extended-pool staff: update ONLY that single date entry
+        if (payload.source === 'extended') {
+            const nextExt = JSON.parse(JSON.stringify(extendedSchedule)) as ExtendedScheduleConfig;
+            const entry = nextExt.entries.find(
+                e =>
+                    (payload.userId && e.userId === payload.userId) ||
+                    norm(e.name) === norm(payload.staffName)
+            );
+            if (entry) {
+                const hrs = calcHours(payload.newStartTime, payload.newEndTime);
+                const prevDay = entry.days?.[payload.date];
+                const fallbackGroupId = prevDay?.shiftGroupId || entry.initialGroupId || nextExt.groups[0]?.id || 'default';
+                entry.days = {
+                    ...(entry.days || {}),
+                    [payload.date]: {
+                        shiftGroupId: fallbackGroupId,
+                        shiftTitle: prevDay?.shiftTitle || payload.targetLocation,
+                        startTime: payload.newStartTime,
+                        endTime: payload.newEndTime,
+                        hours: hrs,
+                        status: hrs >= 9.5 ? 'work_10' : 'work_8',
+                        location: payload.targetLocation,
+                        note: payload.note,
+                    },
+                };
+                setRebalanceUndoSnapshot(snapshot);
+                setExtendedSchedule(nextExt);
+                setLastRebalanceSummary({ count: 1, resolvedHours: Math.round(hrs) });
+                setToast({
+                    msg: isAr
+                        ? `تم تعديل دوام «${payload.staffName}» في يوم ${payload.date} فقط: ${payload.targetLocation} (${timeStr})`
+                        : `Updated ${payload.staffName} on ${payload.date} only: ${payload.targetLocation} (${timeStr})`,
+                    type: 'success',
+                });
+                return;
+            }
+        }
+
+        // 2) Friday roster: update ONLY that specific Friday row
+        if (payload.source === 'friday') {
+            const fallbackYear = parseInt((payload.date || publishMonth).split('-')[0], 10) || new Date().getFullYear();
+            const nextFri = JSON.parse(JSON.stringify(fridayData)) as FridayScheduleRow[];
+            let row = nextFri.find(r => (extractDateFromText(r.date || '', fallbackYear) || r.date) === payload.date);
+            if (!row) {
+                row = { id: `fri_${Date.now()}`, date: payload.date };
+                nextFri.push(row);
+            }
+            // Remove from previous Friday columns on this row
+            fridayColumns.forEach(c => {
+                if (Array.isArray(row![c.id])) {
+                    row![c.id] = (row![c.id] as VisualStaff[]).filter(s => !matchesStaff(s));
+                }
+            });
+            // Match target column by title or fallback to first column
+            const targetCol =
+                fridayColumns.find(c => norm(c.title) === norm(payload.targetLocation)) ||
+                fridayColumns.find(c => norm(payload.targetLocation).includes(norm(c.title)) || norm(c.title).includes(norm(payload.targetLocation))) ||
+                fridayColumns[0];
+            if (targetCol) {
+                const list = Array.isArray(row[targetCol.id]) ? (row[targetCol.id] as VisualStaff[]) : [];
+                list.push({
+                    name: payload.staffName,
+                    userId: payload.userId,
+                    time: timeStr,
+                    note: payload.note || payload.targetLocation,
+                });
+                row[targetCol.id] = list;
+                setRebalanceUndoSnapshot(snapshot);
+                setFridayData(nextFri);
+                setLastRebalanceSummary({ count: 1, resolvedHours: Math.round(calcHours(payload.newStartTime, payload.newEndTime)) });
+                setToast({
+                    msg: isAr
+                        ? `تم تعديل جمعة ${payload.date} لـ «${payload.staffName}» (${timeStr})`
+                        : `Updated Friday ${payload.date} for ${payload.staffName} (${timeStr})`,
+                    type: 'success',
+                });
+                return;
+            }
+        }
+
+        // Helper to apply move/time edit onto a pair of columns + commonDuties
+        const mutateColumnsAndDuties = (cols: ModalityColumn[], duties: CommonDuty[]) => {
+            const locNorm = norm(payload.targetLocation);
+            // Capture existing staff metadata before removing
+            let existingUserId: string | undefined;
+            let existingEntry: VisualStaff | null = null;
+            cols.forEach(c => {
+                const found = (c.staff || []).find(matchesStaff);
+                if (found && !existingEntry) {
+                    existingEntry = { ...found };
+                    existingUserId = found.userId;
+                }
+                c.staff = (c.staff || []).filter(s => !matchesStaff(s));
+            });
+            duties.forEach(d => {
+                const found = (d.staff || []).find(matchesStaff);
+                if (found && !existingEntry) {
+                    existingEntry = { ...found };
+                    existingUserId = found.userId;
+                }
+                d.staff = (d.staff || []).filter(s => !matchesStaff(s));
+            });
+
+            const baseStaff: Partial<VisualStaff> = existingEntry || {};
+            const updatedStaff: VisualStaff = {
+                ...baseStaff,
+                name: payload.staffName,
+                userId: payload.userId || existingUserId,
+                time: timeStr,
+                note: payload.note,
+            };
+
+            const matchCol =
+                cols.find(c => norm(c.title) === locNorm) ||
+                cols.find(c => locNorm.includes(norm(c.title)) || norm(c.title).includes(locNorm));
+            if (matchCol) {
+                matchCol.staff = [...(matchCol.staff || []), updatedStaff];
+                return;
+            }
+            const matchDuty =
+                duties.find(d => norm(d.section) === locNorm) ||
+                duties.find(d => locNorm.includes(norm(d.section)) || norm(d.section).includes(locNorm));
+            if (matchDuty) {
+                matchDuty.staff = [...(matchDuty.staff || []), updatedStaff];
+                return;
+            }
+            // Otherwise create a dedicated column for the target unit
+            cols.push({
+                id: `col_${Date.now()}`,
+                title: payload.targetLocation,
+                defaultTime: timeStr,
+                colorClass: 'bg-sky-100 text-sky-900',
+                staff: [updatedStaff],
+            });
+        };
+
+        // 3) Single-day override via DateException (DEFAULT — does NOT touch other days!)
+        if (payload.scope === 'day_only') {
+            const nextExceptions = JSON.parse(JSON.stringify(exceptions)) as DateException[];
+            let ex = nextExceptions.find(item => item.date === payload.date);
+            if (!ex) {
+                ex = {
+                    id: `ex_${payload.date}_${Date.now()}`,
+                    date: payload.date,
+                    note: isAr ? `تعديل تغطية يوم ${payload.date}` : `Coverage override ${payload.date}`,
+                    columns: JSON.parse(JSON.stringify(generalData)),
+                    commonDuties: JSON.parse(JSON.stringify(commonDuties)),
+                    doctorData: JSON.parse(JSON.stringify(doctorData)),
+                    doctorColumns: JSON.parse(JSON.stringify(doctorColumns)),
+                    includeExtended: true,
+                };
+                nextExceptions.push(ex);
+            } else {
+                if (!ex.commonDuties) ex.commonDuties = JSON.parse(JSON.stringify(commonDuties));
+                if (ex.includeExtended === undefined) ex.includeExtended = true;
+            }
+            mutateColumnsAndDuties(ex.columns, ex.commonDuties!);
+            setRebalanceUndoSnapshot(snapshot);
+            setExceptions(nextExceptions);
+            setLastRebalanceSummary({ count: 1, resolvedHours: Math.round(calcHours(payload.newStartTime, payload.newEndTime)) });
+            setToast({
+                msg: isAr
+                    ? `تم تنفيذ التعديل لـ «${payload.staffName}» في يوم ${payload.date} فقط: ${payload.targetLocation} (${timeStr})`
+                    : `Applied override for ${payload.staffName} on ${payload.date} only: ${payload.targetLocation} (${timeStr})`,
+                type: 'success',
+            });
+            return;
+        }
+
+        // 4) All general schedule days (only if user explicitly chose it)
+        const nextCols = JSON.parse(JSON.stringify(generalData)) as ModalityColumn[];
+        const nextDuties = JSON.parse(JSON.stringify(commonDuties)) as CommonDuty[];
+        mutateColumnsAndDuties(nextCols, nextDuties);
+        setRebalanceUndoSnapshot(snapshot);
+        setGeneralData(nextCols);
+        setCommonDuties(nextDuties);
+        setLastRebalanceSummary({ count: 1, resolvedHours: Math.round(calcHours(payload.newStartTime, payload.newEndTime)) });
+        setToast({
+            msg: isAr
+                ? `تم تحديث الجدول العام لـ «${payload.staffName}»: ${payload.targetLocation} (${timeStr})`
+                : `Updated general schedule for ${payload.staffName}: ${payload.targetLocation} (${timeStr})`,
+            type: 'success',
+        });
+    };
+
     const handleUndoRebalance = () => {
         if (!rebalanceUndoSnapshot) return;
         setGeneralData(rebalanceUndoSnapshot.generalData);
         setCommonDuties(rebalanceUndoSnapshot.commonDuties);
         setExtendedSchedule(rebalanceUndoSnapshot.extendedSchedule);
+        if (rebalanceUndoSnapshot.exceptions) {
+            setExceptions(rebalanceUndoSnapshot.exceptions);
+        }
+        if (rebalanceUndoSnapshot.fridayData) {
+            setFridayData(rebalanceUndoSnapshot.fridayData);
+        }
         setRebalanceUndoSnapshot(null);
         setLastRebalanceSummary(null);
         setToast({
@@ -2272,6 +2493,7 @@ const ScheduleBuilder: React.FC = () => {
                                 doctorFridayColumns={doctorFridayColumns}
                                 allUsers={employees}
                                 onApplyRebalance={handleApplyRebalance}
+                                onApplyDaySolution={handleApplyDaySolution}
                                 canUndoRebalance={Boolean(rebalanceUndoSnapshot)}
                                 onUndoRebalance={handleUndoRebalance}
                                 lastRebalanceSummary={lastRebalanceSummary}

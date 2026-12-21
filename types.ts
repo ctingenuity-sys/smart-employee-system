@@ -504,6 +504,7 @@ export interface DateException {
   commonDuties?: CommonDuty[]; // Added Common Duties for Exception
   doctorData?: DoctorScheduleRow[]; // Added for Doctor support
   doctorColumns?: ScheduleColumn[]; // Structure for Doctors
+  includeExtended?: boolean; // Keep extended-pool shifts active on single-day overrides
 }
 
 export interface HeaderMap {

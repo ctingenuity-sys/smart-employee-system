@@ -29,6 +29,8 @@ import {
     StaffCategoryKey,
     TimeRuleDayScope,
 } from '../../utils/coverageAnalytics';
+import { User } from '../../types';
+import ApplySolutionModal, { DaySolutionApplyPayload } from './ApplySolutionModal';
 
 export interface AvailableModalityOption {
     key: ModalityKey;
@@ -51,6 +53,9 @@ interface ModalityDetailModalProps {
     initialWeekIndex: number;
     modalityRules: ModalityTimeRulesMap;
     onUpdateModalityRules: (key: ModalityKey, rules: ModalityTimeRule[]) => void;
+    allUsers?: User[];
+    availableUnitLocations?: string[];
+    onApplyDaySolution?: (payload: DaySolutionApplyPayload) => void;
     isAr: boolean;
     dir: 'rtl' | 'ltr';
 }
@@ -136,10 +141,19 @@ const SOLUTION_STYLE: Record<
     },
 };
 
-const SolutionCard: React.FC<{ sol: DeficitSolution; isAr: boolean }> = ({ sol, isAr }) => {
+const SolutionCard: React.FC<{
+    sol: DeficitSolution;
+    isAr: boolean;
+    onExecute?: (sol: DeficitSolution, candidateStaffKey?: string) => void;
+    executeLabel?: string;
+}> = ({ sol, isAr, onExecute, executeLabel }) => {
     const st = SOLUTION_STYLE[sol.type];
     return (
-        <div className={`rounded-xl border ${st.border} ${st.bg} p-3.5 space-y-2`}>
+        <div
+            className={`rounded-xl border ${st.border} ${st.bg} p-3.5 space-y-2 transition-all ${
+                onExecute ? 'hover:shadow-md hover:border-slate-400' : ''
+            }`}
+        >
             <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex items-start gap-2.5 min-w-0">
                     <span
@@ -163,9 +177,21 @@ const SolutionCard: React.FC<{ sol: DeficitSolution; isAr: boolean }> = ({ sol, 
                         </h5>
                     </div>
                 </div>
-                <span className="px-2 py-0.5 rounded-md bg-white/90 border border-slate-200 font-mono tabular-nums text-[10px] font-black text-slate-700 shrink-0">
-                    {sol.targetWindow}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded-md bg-white/90 border border-slate-200 font-mono tabular-nums text-[10px] font-black text-slate-700">
+                        {sol.targetWindow}
+                    </span>
+                    {onExecute && (
+                        <button
+                            type="button"
+                            onClick={() => onExecute(sol, sol.candidates[0]?.staffKey)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white text-[10px] font-black transition-colors cursor-pointer shadow-2xs"
+                        >
+                            <i className="fas fa-bolt text-[9px]"></i>
+                            <span>{executeLabel || (isAr ? 'تنفيذ الحل' : 'Apply')}</span>
+                        </button>
+                    )}
+                </div>
             </div>
 
             <p className="text-[11px] text-slate-700 leading-relaxed">
@@ -173,35 +199,69 @@ const SolutionCard: React.FC<{ sol: DeficitSolution; isAr: boolean }> = ({ sol, 
             </p>
 
             {sol.candidates.length > 0 && (
-                <div className="pt-1 border-t border-slate-200/70">
-                    <div className="text-[10px] font-bold text-slate-500 mb-1.5">
-                        {isAr ? 'الأسماء المقترحة:' : 'Suggested staff:'}
+                <div className="pt-1.5 border-t border-slate-200/70">
+                    <div className="text-[10px] font-bold text-slate-500 mb-1.5 flex items-center justify-between gap-2">
+                        <span>{isAr ? 'الأسماء المقترحة:' : 'Suggested staff:'}</span>
+                        {onExecute && (
+                            <span className="text-[10px] text-emerald-700 font-black">
+                                {isAr ? 'اضغط على أي اسم لعرض دوامه وتعديله' : 'Click any name to edit their shift'}
+                            </span>
+                        )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                        {sol.candidates.map((c, idx) => (
-                            <span
-                                key={`${c.staffKey}_${idx}`}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-800 shadow-2xs"
-                            >
-                                <span className="font-black">{c.name}</span>
-                                {c.experienced && (
-                                    <span
-                                        className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
-                                        title={isAr ? 'خبرة بهذا القسم' : 'Works in this unit'}
-                                    />
-                                )}
-                                {c.currentLocation && (
-                                    <span className="text-[10px] text-slate-500">
-                                        · {c.currentLocation}
-                                    </span>
-                                )}
-                                {c.shiftLabel && (
-                                    <span className="text-[10px] font-mono text-indigo-700 font-bold">
-                                        ({c.shiftLabel})
-                                    </span>
-                                )}
-                            </span>
-                        ))}
+                        {sol.candidates.map((c, idx) =>
+                            onExecute ? (
+                                <button
+                                    key={`${c.staffKey}_${idx}`}
+                                    type="button"
+                                    onClick={() => onExecute(sol, c.staffKey)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 hover:border-emerald-400 border border-slate-200 text-[11px] text-slate-800 shadow-2xs transition-all cursor-pointer"
+                                    title={isAr ? `تنفيذ التعديل لـ ${c.name} في هذا اليوم` : `Edit ${c.name}'s shift for this day`}
+                                >
+                                    <span className="font-black">{c.name}</span>
+                                    {c.experienced && (
+                                        <span
+                                            className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                                            title={isAr ? 'خبرة بهذا القسم' : 'Works in this unit'}
+                                        />
+                                    )}
+                                    {c.currentLocation && (
+                                        <span className="text-[10px] text-slate-500">
+                                            · {c.currentLocation}
+                                        </span>
+                                    )}
+                                    {c.shiftLabel && (
+                                        <span className="text-[10px] font-mono text-indigo-700 font-bold">
+                                            ({c.shiftLabel})
+                                        </span>
+                                    )}
+                                    <i className="fas fa-pen-to-square text-[9px] text-emerald-600 ms-0.5"></i>
+                                </button>
+                            ) : (
+                                <span
+                                    key={`${c.staffKey}_${idx}`}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-800 shadow-2xs"
+                                >
+                                    <span className="font-black">{c.name}</span>
+                                    {c.experienced && (
+                                        <span
+                                            className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                                            title={isAr ? 'خبرة بهذا القسم' : 'Works in this unit'}
+                                        />
+                                    )}
+                                    {c.currentLocation && (
+                                        <span className="text-[10px] text-slate-500">
+                                            · {c.currentLocation}
+                                        </span>
+                                    )}
+                                    {c.shiftLabel && (
+                                        <span className="text-[10px] font-mono text-indigo-700 font-bold">
+                                            ({c.shiftLabel})
+                                        </span>
+                                    )}
+                                </span>
+                            )
+                        )}
                     </div>
                 </div>
             )}
@@ -222,6 +282,9 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
     initialWeekIndex,
     modalityRules,
     onUpdateModalityRules,
+    allUsers = [],
+    availableUnitLocations = [],
+    onApplyDaySolution,
     isAr,
     dir,
 }) => {
@@ -231,6 +294,10 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
     const [selectedHour, setSelectedHour] = useState<number>(9);
     const [monthFilter, setMonthFilter] = useState<'all' | 'shortage'>('all');
     const [showRulesEditor, setShowRulesEditor] = useState<boolean>(false);
+    const [executingSolution, setExecutingSolution] = useState<{
+        sol: DeficitSolution;
+        candidateKey?: string | null;
+    } | null>(null);
 
     useEffect(() => {
         if (isOpen) {
@@ -973,7 +1040,17 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
                                     ) : (
                                         <div className="space-y-2.5 max-h-[340px] overflow-y-auto pe-1">
                                             {activeDay.solutions.map(sol => (
-                                                <SolutionCard key={sol.id} sol={sol} isAr={isAr} />
+                                                <SolutionCard
+                                                    key={sol.id}
+                                                    sol={sol}
+                                                    isAr={isAr}
+                                                    onExecute={
+                                                        onApplyDaySolution
+                                                            ? (targetSol, candidateKey) =>
+                                                                  setExecutingSolution({ sol: targetSol, candidateKey })
+                                                            : undefined
+                                                    }
+                                                />
                                             ))}
                                         </div>
                                     )}
@@ -1802,6 +1879,31 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
                     </button>
                 </div>
             </div>
+
+            {executingSolution && onApplyDaySolution && activeDay && (
+                <ApplySolutionModal
+                    isOpen={Boolean(executingSolution)}
+                    onClose={() => setExecutingSolution(null)}
+                    solution={executingSolution.sol}
+                    initialCandidateStaffKey={executingSolution.candidateKey}
+                    date={activeDay.date}
+                    dayReport={reports.find(r => r.date === activeDay.date) || null}
+                    targetModalityKey={modalityKey}
+                    targetModalityLabel={deepDive.allRawUnits[0] || (isAr ? meta.ar : meta.en)}
+                    availableUnitLocations={
+                        availableUnitLocations.length > 0
+                            ? availableUnitLocations
+                            : Array.from(new Set([...deepDive.allRawUnits, ...switcherOptions.map(m => m.labelAr)]))
+                    }
+                    allUsers={allUsers}
+                    onApply={payload => {
+                        onApplyDaySolution(payload);
+                        setExecutingSolution(null);
+                    }}
+                    isAr={isAr}
+                    dir={dir}
+                />
+            )}
         </div>
     );
 };

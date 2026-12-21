@@ -247,7 +247,21 @@ const TechSupportPage: React.FC = () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: 'gemini-2.5-flash', contents: prompt }),
     });
-    const data = await res.json();
+    const rawText = await res.text();
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      throw new Error(
+        res.status === 404
+          ? isAr
+            ? 'مسار خدمة الذكاء الاصطناعي (/api/ai/generate) غير متوفر على الخادم المنشور بعد.'
+            : 'AI endpoint (/api/ai/generate) is not available on this deployment.'
+          : isAr
+          ? `خطأ من الخادم (${res.status}). يرجى التأكد من إعداد GEMINI_API_KEY.`
+          : `Server error (${res.status}). Please verify GEMINI_API_KEY.`
+      );
+    }
     if (!res.ok) throw new Error(data.error || 'Failed to reach AI service.');
     return data.text || (isAr ? 'لم يتم توليد رد.' : 'No response generated.');
   };

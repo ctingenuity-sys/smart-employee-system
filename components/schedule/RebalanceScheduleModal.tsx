@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { DailyCoverageReport, STAFF_CATEGORIES, StaffCategoryKey } from '../../utils/coverageAnalytics';
+import { DailyCoverageReport, ModalityKey, STAFF_CATEGORIES, StaffCategoryKey } from '../../utils/coverageAnalytics';
 import {
     evaluateRebalancePlan,
     generateScheduleRebalancePlan,
@@ -13,6 +13,8 @@ interface RebalanceScheduleModalProps {
     onClose: () => void;
     datasetInput: RebalanceDatasetInput;
     baseReports?: DailyCoverageReport[];
+    initialFocusModalityKey?: ModalityKey | null;
+    onOpenCrossCoverageRules?: () => void;
     onApplyActions: (selectedActions: RebalanceAction[], summary: RebalanceSimulationResult) => void;
     isAr: boolean;
     dir: 'rtl' | 'ltr';
@@ -55,20 +57,28 @@ export const RebalanceScheduleModal: React.FC<RebalanceScheduleModalProps> = ({
     onClose,
     datasetInput,
     baseReports,
+    initialFocusModalityKey = null,
+    onOpenCrossCoverageRules,
     onApplyActions,
     isAr,
     dir,
 }) => {
     const [actions, setActions] = useState<RebalanceAction[]>([]);
     const [filterKind, setFilterKind] = useState<'all' | 'general' | 'extended'>('all');
+    const [focusModalityKey, setFocusModalityKey] = useState<ModalityKey | null>(initialFocusModalityKey);
 
-    // Generate initial optimal plan whenever modal opens
     useEffect(() => {
         if (!isOpen) return;
-        const plan = generateScheduleRebalancePlan(datasetInput, baseReports);
+        setFocusModalityKey(initialFocusModalityKey || null);
+    }, [isOpen, initialFocusModalityKey]);
+
+    // Generate optimal full-month plan whenever modal opens, focus changes, or cross-coverage rules update
+    useEffect(() => {
+        if (!isOpen) return;
+        const plan = generateScheduleRebalancePlan(datasetInput, baseReports, focusModalityKey);
         setActions(plan.actions);
         setFilterKind('all');
-    }, [isOpen]);
+    }, [isOpen, focusModalityKey, datasetInput.crossCoverageConfig]);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -132,23 +142,41 @@ export const RebalanceScheduleModal: React.FC<RebalanceScheduleModalProps> = ({
                         </div>
                         <div className="min-w-0">
                             <h3 className="text-base sm:text-lg font-black tracking-tight truncate">
-                                {isAr ? 'إعادة تعيين الجدول لسد العجز تلقائياً' : 'Auto-Rebalance Schedule for Coverage'}
+                                {focusModalityKey
+                                    ? isAr
+                                        ? 'حل كل أيام العجز في الشهر للقسم المحدد مرة واحدة'
+                                        : 'Solve Full-Month Deficit for Selected Unit'
+                                    : isAr
+                                    ? 'إعادة تعيين الجدول لسد العجز تلقائياً (كل الأقسام)'
+                                    : 'Auto-Rebalance Full Month (All Units)'}
                             </h3>
                             <p className="text-[11px] text-white/80 truncate mt-0.5">
                                 {isAr
-                                    ? 'معاينة التعديلات المقترحة قبل التطبيق — النقل يتم داخل نفس التخصص فقط ودون التسبب في عجز بأي قسم آخر.'
-                                    : 'Preview exact Before → After changes before applying — strictly same-role and surplus-safe.'}
+                                    ? 'معاينة التعديلات المقترحة قبل التطبيق — يمكنك اختيار قسم واحد أو كل الأقسام معاً، مع احترام قواعد التغطية بين الأقسام.'
+                                    : 'Preview exact Before → After changes for one unit or all units, strictly following your cross-coverage rules.'}
                             </p>
                         </div>
                     </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0 transition-colors"
-                        aria-label={isAr ? 'إغلاق' : 'Close'}
-                    >
-                        <i className="fas fa-times"></i>
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                        {onOpenCrossCoverageRules && (
+                            <button
+                                type="button"
+                                onClick={onOpenCrossCoverageRules}
+                                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                                <i className="fas fa-diagram-project text-teal-300"></i>
+                                <span>{isAr ? 'قواعد التغطية' : 'Coverage Rules'}</span>
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0 transition-colors"
+                            aria-label={isAr ? 'إغلاق' : 'Close'}
+                        >
+                            <i className="fas fa-times"></i>
+                        </button>
+                    </div>
                 </div>
 
                 {/* Body */}
@@ -226,21 +254,43 @@ export const RebalanceScheduleModal: React.FC<RebalanceScheduleModalProps> = ({
                         </div>
                     </div>
 
-                    {/* Per-Modality Before → After Breakdown */}
+                    {/* Per-Modality Before → After Breakdown (Click any unit to solve ONLY that unit for the whole month) */}
                     {hasRulesConfigured && (
                         <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                            <h4 className="text-xs font-black text-slate-900 flex items-center gap-2">
-                                <i className="fas fa-chart-simple text-indigo-600"></i>
-                                {isAr ? 'مقارنة العجز قبل وبعد التعديل لكل قسم' : 'Before → After Deficit by Unit'}
-                            </h4>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h4 className="text-xs font-black text-slate-900 flex items-center gap-2">
+                                    <i className="fas fa-chart-simple text-indigo-600"></i>
+                                    {isAr
+                                        ? 'اختر قسماً لحل كل أيام العجز به للشهر كامل، أو اختر «كل الأقسام»'
+                                        : 'Pick a unit to solve all its deficit days across the month, or solve All Units'}
+                                </h4>
+                                <button
+                                    type="button"
+                                    onClick={() => setFocusModalityKey(null)}
+                                    className={`px-3 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition-colors ${
+                                        !focusModalityKey
+                                            ? 'bg-slate-900 text-white border-slate-900'
+                                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    {isAr ? 'كل الأقسام معاً' : 'All Units'}
+                                </button>
+                            </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                                 {simulation.modalityMetrics.map(m => {
                                     const diff = m.beforeShortageHours - m.afterShortageHours;
                                     const unchanged = diff === 0;
+                                    const isFocused = focusModalityKey === m.key;
                                     return (
-                                        <div
+                                        <button
                                             key={m.key}
-                                            className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 flex items-center justify-between gap-2"
+                                            type="button"
+                                            onClick={() => setFocusModalityKey(isFocused ? null : m.key)}
+                                            className={`w-full text-start rounded-lg border px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                                                isFocused
+                                                    ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600'
+                                                    : 'border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300'
+                                            }`}
                                         >
                                             <div className="flex items-center gap-2 min-w-0">
                                                 <span
@@ -249,9 +299,16 @@ export const RebalanceScheduleModal: React.FC<RebalanceScheduleModalProps> = ({
                                                 >
                                                     <i className={`fas ${m.icon}`}></i>
                                                 </span>
-                                                <span className="text-xs font-black text-slate-900 truncate">
-                                                    {isAr ? m.labelAr : m.labelEn}
-                                                </span>
+                                                <div className="min-w-0">
+                                                    <span className="text-xs font-black text-slate-900 truncate block">
+                                                        {isAr ? m.labelAr : m.labelEn}
+                                                    </span>
+                                                    {m.beforeShortageDays > 0 && (
+                                                        <span className="text-[10px] font-bold text-slate-500">
+                                                            {isAr ? `${m.beforeShortageDays} يوم عجز` : `${m.beforeShortageDays} gap days`}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
                                             <div className="flex items-center gap-1.5 font-mono tabular-nums text-[11px] shrink-0">
                                                 <span className={m.beforeShortageHours > 0 ? 'text-rose-700 font-bold' : 'text-emerald-700 font-bold'}>
@@ -267,7 +324,7 @@ export const RebalanceScheduleModal: React.FC<RebalanceScheduleModalProps> = ({
                                                     </span>
                                                 )}
                                             </div>
-                                        </div>
+                                        </button>
                                     );
                                 })}
                             </div>

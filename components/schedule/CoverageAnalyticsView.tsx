@@ -36,6 +36,7 @@ import {
     CategoryFilterKey,
     CategoryTargetsMap,
     computeModalityShortageSummary,
+    CrossCoverageConfig,
     DailyCoverageReport,
     DEFAULT_CATEGORY_TARGETS,
     formatHour12Compact,
@@ -51,6 +52,7 @@ import {
 import { printCoverageReport } from '../../utils/schedulePrintGenerators';
 import ModalityDetailModal, { AvailableModalityOption } from './ModalityDetailModal';
 import AbsenceRiskModal from './AbsenceRiskModal';
+import CrossCoverageRulesModal from './CrossCoverageRulesModal';
 import { DaySolutionApplyPayload } from './ApplySolutionModal';
 import RebalanceScheduleModal from './RebalanceScheduleModal';
 import {
@@ -94,6 +96,7 @@ type SourceFilter = 'all' | 'general_only' | 'extended_only';
 
 const STORAGE_CATEGORY_TARGETS_KEY = 'schedule_coverage_category_targets_v2';
 const STORAGE_MODALITY_RULES_KEY = 'schedule_coverage_modality_rules_v1';
+const STORAGE_CROSS_COVERAGE_KEY = 'schedule_coverage_cross_rules_v1';
 
 const DAY_NAMES_AR = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const DAY_NAMES_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -152,7 +155,9 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
     const [monthTableFilter, setMonthTableFilter] = useState<'all' | 'shortage'>('all');
     const [showRebalanceModal, setShowRebalanceModal] = useState(false);
+    const [rebalanceFocusModality, setRebalanceFocusModality] = useState<ModalityKey | null>(null);
     const [showAbsenceRiskModal, setShowAbsenceRiskModal] = useState(false);
+    const [showCrossCoverageModal, setShowCrossCoverageModal] = useState(false);
 
     const [showPrintModal, setShowPrintModal] = useState(false);
     const [printScope, setPrintScope] = useState<ScopeMode>('month');
@@ -217,6 +222,29 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
             // ignore
         }
     }, [modalityRules]);
+
+    const [crossCoverageConfig, setCrossCoverageConfig] = useState<CrossCoverageConfig>(() => {
+        try {
+            const raw = localStorage.getItem(STORAGE_CROSS_COVERAGE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object' && parsed.pairs && typeof parsed.pairs === 'object') {
+                    return parsed as CrossCoverageConfig;
+                }
+            }
+        } catch {
+            // ignore
+        }
+        return { pairs: {} };
+    });
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(STORAGE_CROSS_COVERAGE_KEY, JSON.stringify(crossCoverageConfig));
+        } catch {
+            // ignore
+        }
+    }, [crossCoverageConfig]);
 
     const handleUpdateModalityRules = (key: ModalityKey, rules: ModalityTimeRule[]) => {
         setModalityRules(prev => ({
@@ -428,9 +456,10 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
             scopeReports,
             categoryFilter,
             allRules: modalityRules,
+            crossCoverageConfig,
             isAr,
         });
-    }, [reports, allRolesReports, scope, activeDayReport, activeWeek, categoryFilter, modalityRules, isAr]);
+    }, [reports, allRolesReports, scope, activeDayReport, activeWeek, categoryFilter, modalityRules, crossCoverageConfig, isAr]);
 
     const availableModalities = useMemo<AvailableModalityOption[]>(() => {
         return monthModalitySummary.map(m => ({
@@ -445,10 +474,10 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     const modalityShortageByKey = useMemo(() => {
         const map: Record<string, { shortageHours: number; shortageDays: number; hasActiveRules: boolean }> = {};
         monthModalitySummary.forEach(m => {
-            map[m.key] = computeModalityShortageSummary(reports, m.key, modalityRules);
+            map[m.key] = computeModalityShortageSummary(reports, m.key, modalityRules, crossCoverageConfig);
         });
         return map;
-    }, [monthModalitySummary, reports, modalityRules]);
+    }, [monthModalitySummary, reports, modalityRules, crossCoverageConfig]);
 
     const openCoveragePrintModal = () => {
         setPrintScope(scope);
@@ -791,15 +820,28 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                         )}
                     </button>
 
+                    <button
+                        type="button"
+                        onClick={() => setShowCrossCoverageModal(true)}
+                        className="print:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-black shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        title={isAr ? 'اختر أي قسم مسموح له يغطي أي قسم آخر أو يبقى مستقلاً' : 'Configure which units can cross-cover each other'}
+                    >
+                        <i className="fas fa-diagram-project"></i>
+                        <span>{isAr ? 'قواعد التغطية بين الأقسام' : 'Cross-Coverage Rules'}</span>
+                    </button>
+
                     {onApplyRebalance && (
                         <button
                             type="button"
-                            onClick={() => setShowRebalanceModal(true)}
+                            onClick={() => {
+                                setRebalanceFocusModality(null);
+                                setShowRebalanceModal(true);
+                            }}
                             className="print:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                            title={isAr ? 'إعادة توزيع الموظفين تلقائياً لسد العجز بناءً على قواعد الأقسام' : 'Auto-rebalance schedule based on configured modality rules'}
+                            title={isAr ? 'إعادة توزيع الموظفين تلقائياً لسد العجز لكامل أيام الشهر مرة واحدة' : 'Auto-rebalance schedule across the full month'}
                         >
                             <i className="fas fa-wand-magic-sparkles"></i>
-                            <span>{isAr ? 'إعادة تعيين لسد العجز' : 'Auto-Rebalance'}</span>
+                            <span>{isAr ? 'حل عجز الشهر كامل' : 'Solve Full Month'}</span>
                         </button>
                     )}
 
@@ -2787,6 +2829,16 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     initialWeekIndex={selectedWeekIndex}
                     modalityRules={modalityRules}
                     onUpdateModalityRules={handleUpdateModalityRules}
+                    crossCoverageConfig={crossCoverageConfig}
+                    onOpenCrossCoverageRules={() => setShowCrossCoverageModal(true)}
+                    onOpenBulkMonthSolve={
+                        onApplyRebalance
+                            ? (unitKey: ModalityKey) => {
+                                  setRebalanceFocusModality(unitKey);
+                                  setShowRebalanceModal(true);
+                              }
+                            : undefined
+                    }
                     allUsers={allUsers}
                     availableUnitLocations={Array.from(
                         new Set([
@@ -2800,7 +2852,7 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                 />
             )}
 
-            {/* Auto-Rebalance Preview & Apply Modal */}
+            {/* Auto-Rebalance Preview & Apply Modal (Single unit OR all units full month) */}
             {showRebalanceModal && onApplyRebalance && (
                 <RebalanceScheduleModal
                     isOpen={showRebalanceModal}
@@ -2809,13 +2861,27 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                         ...datasetBase,
                         categoryTargets,
                         modalityRules,
+                        crossCoverageConfig,
                     } as RebalanceDatasetInput}
                     baseReports={sourceFilter === 'all' ? reports : undefined}
+                    initialFocusModalityKey={rebalanceFocusModality}
+                    onOpenCrossCoverageRules={() => setShowCrossCoverageModal(true)}
                     onApplyActions={onApplyRebalance}
                     isAr={isAr}
                     dir={dir === 'rtl' ? 'rtl' : 'ltr'}
                 />
             )}
+
+            {/* Optional Cross-Department Coverage Rules Modal */}
+            <CrossCoverageRulesModal
+                isOpen={showCrossCoverageModal}
+                onClose={() => setShowCrossCoverageModal(false)}
+                units={availableModalities}
+                config={crossCoverageConfig}
+                onChangeConfig={setCrossCoverageConfig}
+                isAr={isAr}
+                dir={dir === 'rtl' ? 'rtl' : 'ltr'}
+            />
 
             {/* Absence Risk / Single-Point-of-Failure Analysis Modal */}
             <AbsenceRiskModal

@@ -18,10 +18,10 @@ import {
     CategoryTargetsMap,
     classifyModalityEntries,
     computeModalityShortageSummary,
+    CrossCoverageConfig,
     DailyCoverageReport,
     getEffectiveTimeRules,
     getModalityMeta,
-    isIsolatedUnit,
     isNightTimingLabel,
     mapJobCategoryToGroup,
     ModalityKey,
@@ -120,6 +120,7 @@ export interface RebalanceDatasetInput {
     allUsers: User[];
     categoryTargets: CategoryTargetsMap;
     modalityRules: ModalityTimeRulesMap;
+    crossCoverageConfig?: CrossCoverageConfig;
 }
 
 export interface RebalanceSimulationResult {
@@ -466,8 +467,8 @@ export function evaluateRebalancePlan(
     const modalityMetrics: ModalityRebalanceMetric[] = [];
 
     modalityKeysSet.forEach(key => {
-        const beforeSum = computeModalityShortageSummary(beforeReports, key, input.modalityRules);
-        const afterSum = computeModalityShortageSummary(afterReports, key, input.modalityRules);
+        const beforeSum = computeModalityShortageSummary(beforeReports, key, input.modalityRules, input.crossCoverageConfig);
+        const afterSum = computeModalityShortageSummary(afterReports, key, input.modalityRules, input.crossCoverageConfig);
         if (!beforeSum.hasActiveRules && beforeSum.shortageHours === 0 && afterSum.shortageHours === 0) {
             return;
         }
@@ -531,7 +532,8 @@ export function evaluateRebalancePlan(
  */
 export function generateScheduleRebalancePlan(
     input: RebalanceDatasetInput,
-    baseReports?: DailyCoverageReport[]
+    baseReports?: DailyCoverageReport[],
+    focusModalityKey?: ModalityKey | null
 ): RebalanceSimulationResult {
     const reports =
         baseReports ||
@@ -645,9 +647,9 @@ export function generateScheduleRebalancePlan(
                     if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
                 });
                 resolved.sharedFromUnits.forEach(bk => {
-                    if (!canCrossCover(bk, mKey)) return;
+                    if (!canCrossCover(bk, mKey, undefined, undefined, input.crossCoverageConfig)) return;
                     const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
-                    if (!backupEntry || !canCrossCover(bk, mKey, backupEntry.labelAr)) return;
+                    if (!backupEntry || !canCrossCover(bk, mKey, backupEntry.labelAr, undefined, input.crossCoverageConfig)) return;
                     (backupEntry.staffShifts || []).forEach(sh => {
                         if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
                     });
@@ -687,8 +689,12 @@ export function generateScheduleRebalancePlan(
         neededCat: StaffCategoryKey;
     }
 
+    const targetModalityKeys = focusModalityKey
+        ? Array.from(allModalityKeys).filter(k => k === focusModalityKey)
+        : Array.from(allModalityKeys);
+
     const deficitTasks: DeficitTask[] = [];
-    allModalityKeys.forEach(mKey => {
+    targetModalityKeys.forEach(mKey => {
         const rules = getEffectiveTimeRules(mKey, input.modalityRules);
         if (!rules.some(r => r.minRequired > 0)) return;
         const stats = satThuStats.get(mKey) || [];
@@ -901,8 +907,7 @@ export function generateScheduleRebalancePlan(
                 .filter(cand => {
                     if (usedGeneralStaffKeys.has(cand.staffKey)) return false;
                     if (cand.modalityKeys.includes(task.modalityKey)) return false;
-                    if (isIsolatedUnit(task.modalityKey, meta.ar)) return false;
-                    if (cand.modalityKeys.some(dk => !canCrossCover(dk, task.modalityKey, cand.containerTitle, meta.ar))) return false;
+                    if (cand.modalityKeys.some(dk => !canCrossCover(dk, task.modalityKey, cand.containerTitle, meta.ar, input.crossCoverageConfig))) return false;
                     if (!isCompatibleCategory(cand.category, task.neededCat)) return false;
                     return true;
                 })
@@ -1032,7 +1037,7 @@ export function generateScheduleRebalancePlan(
         });
 
         const extUsedPerDay = new Set<string>(); // "userId:date"
-        const extDayMaxActions = 30;
+        const extDayMaxActions = focusModalityKey ? 60 : 90;
         let extCount = 0;
 
         for (const rep of midReports) {
@@ -1040,7 +1045,7 @@ export function generateScheduleRebalancePlan(
             const isFriday = rep.dayOfWeek === 5;
             const dayModMap = new Map((rep.modalityBreakdown || []).map(m => [m.key, m]));
 
-            for (const mKey of allModalityKeys) {
+            for (const mKey of targetModalityKeys) {
                 if (extCount >= extDayMaxActions) break;
                 const rules = getEffectiveTimeRules(mKey, input.modalityRules);
                 if (!rules.some(r => r.minRequired > 0)) continue;
@@ -1061,9 +1066,9 @@ export function generateScheduleRebalancePlan(
                         if (sh.startMin < he && sh.endMin > hs) seen.add(sh.staffKey);
                     });
                     resolved.sharedFromUnits.forEach(bk => {
-                        if (!canCrossCover(bk, mKey, undefined, targetMeta.ar)) return;
+                        if (!canCrossCover(bk, mKey, undefined, targetMeta.ar, input.crossCoverageConfig)) return;
                         const bEntry = dayModMap.get(bk);
-                        if (!bEntry || !canCrossCover(bk, mKey, bEntry.labelAr, targetMeta.ar)) return;
+                        if (!bEntry || !canCrossCover(bk, mKey, bEntry.labelAr, targetMeta.ar, input.crossCoverageConfig)) return;
                         (bEntry.staffShifts || []).forEach(sh => {
                             if (sh.startMin < he && sh.endMin > hs) seen.add(sh.staffKey);
                         });
@@ -1072,10 +1077,7 @@ export function generateScheduleRebalancePlan(
                 }
                 if (deficitHours.length === 0) continue;
 
-                // Isolated units cannot receive cross-unit coverage from other departments
-                if (isIsolatedUnit(mKey, targetMeta.ar)) continue;
-
-                // Look for an Extended Schedule staff member working this day in a SURPLUS unit during deficitHours
+                // Look for an Extended Schedule staff member working this day in a SURPLUS unit allowed to cover mKey
                 const extDonor = input.extendedSchedule.entries
                     .map(entry => {
                         const dayAssign = entry.days[rep.date];
@@ -1085,7 +1087,7 @@ export function generateScheduleRebalancePlan(
                         if (!isCompatibleCategory(cat, neededCat)) return null;
                         const donorKeys = classifyModalityEntries(dayAssign.location || '', 'extended').map(e => e.key);
                         if (donorKeys.includes(mKey)) return null;
-                        if (donorKeys.some(dk => !canCrossCover(dk, mKey, dayAssign.location, targetMeta.ar))) return null;
+                        if (donorKeys.some(dk => !canCrossCover(dk, mKey, dayAssign.location, targetMeta.ar, input.crossCoverageConfig))) return null;
                         const win = parseWindowHours(`${dayAssign.startTime}-${dayAssign.endTime}`);
                         const coveredDef = deficitHours.filter(h => overlapsHour(win, h));
                         if (coveredDef.length === 0) return null;

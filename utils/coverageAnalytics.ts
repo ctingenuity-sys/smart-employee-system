@@ -265,7 +265,22 @@ export const MODALITY_META_MAP: Record<string, ModalityMeta> = RADIOLOGY_MODALIT
     {} as Record<string, ModalityMeta>
 );
 
-// Standalone / isolated departments: no cross-coverage allowed to OR from any other unit (nor between each other)
+export interface CrossCoverageConfig {
+    /**
+     * Explicit override per `${sourceKey}__to__${targetKey}` pair:
+     * true  = explicitly ALLOWED (even if normally standalone)
+     * false = explicitly BLOCKED
+     * undefined = falls back to default (isolated units blocked, general clinical units allowed)
+     */
+    pairs: Record<string, boolean>;
+}
+
+export const makeCrossCoveragePairKey = (
+    sourceKey: ModalityKey | string,
+    targetKey: ModalityKey | string
+): string => `${sourceKey}__to__${targetKey}`;
+
+// Standalone / isolated departments by default (can be overridden by user in CrossCoverageConfig)
 export const isIsolatedUnit = (key?: ModalityKey | string, label?: string): boolean => {
     const k = (key || '').toLowerCase();
     if (k === 'mri' || k === 'ct' || k === 'cath' || k === 'reception') return true;
@@ -280,9 +295,14 @@ export const canCrossCover = (
     sourceKey?: ModalityKey | string,
     targetKey?: ModalityKey | string,
     sourceLabel?: string,
-    targetLabel?: string
+    targetLabel?: string,
+    config?: CrossCoverageConfig
 ): boolean => {
     if (!sourceKey || !targetKey || sourceKey === targetKey) return false;
+    const pairKey = makeCrossCoveragePairKey(sourceKey, targetKey);
+    if (config?.pairs && Object.prototype.hasOwnProperty.call(config.pairs, pairKey)) {
+        return Boolean(config.pairs[pairKey]);
+    }
     if (isIsolatedUnit(sourceKey, sourceLabel) || isIsolatedUnit(targetKey, targetLabel)) {
         return false;
     }
@@ -2246,7 +2266,8 @@ const buildDeficitSolutionsForDay = (
     shortageWindows: ShortageWindow[],
     staffList: ModalityDayStaffMember[],
     frequentStaffKeys: Set<string>,
-    allRules: ModalityTimeRulesMap
+    allRules: ModalityTimeRulesMap,
+    crossCoverageConfig?: CrossCoverageConfig
 ): DeficitSolution[] => {
     if (shortageWindows.length === 0) return [];
     const isFriday = dayReport.dayOfWeek === 5;
@@ -2274,9 +2295,9 @@ const buildDeficitSolutionsForDay = (
     const experiencedOff = eligibleOff.filter(o => frequentStaffKeys.has(o.staffKey));
     const orderedOff = [...experiencedOff, ...eligibleOff.filter(o => !frequentStaffKeys.has(o.staffKey))];
 
-    // Precompute other active modalities on this day for surplus/rotation lookup (strictly excluding isolated units)
+    // Precompute other active modalities on this day for surplus/rotation lookup (respecting cross-coverage rules)
     const otherModalities = (dayReport.modalityBreakdown || []).filter(m =>
-        canCrossCover(m.key, modalityKey, m.labelAr, meta.ar)
+        canCrossCover(m.key, modalityKey, m.labelAr, meta.ar, crossCoverageConfig)
     );
 
     shortageWindows.forEach((win, winIdx) => {
@@ -2775,7 +2796,8 @@ const isArLabel = (m: number, e: number, n: number) => {
 export function computeModalityShortageSummary(
     reports: DailyCoverageReport[],
     modalityKey: ModalityKey,
-    allRules: ModalityTimeRulesMap
+    allRules: ModalityTimeRulesMap,
+    crossCoverageConfig?: CrossCoverageConfig
 ): { shortageHours: number; shortageDays: number; hasActiveRules: boolean } {
     const rules = getEffectiveTimeRules(modalityKey, allRules);
     const hasActiveRules = rules.some(r => r.minRequired > 0);
@@ -2800,9 +2822,9 @@ export function computeModalityShortageSummary(
             });
             if (resolved.sharedFromUnits.length > 0) {
                 resolved.sharedFromUnits.forEach(bk => {
-                    if (!canCrossCover(bk, modalityKey)) return;
+                    if (!canCrossCover(bk, modalityKey, undefined, undefined, crossCoverageConfig)) return;
                     const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
-                    if (!backupEntry || !canCrossCover(bk, modalityKey, backupEntry.labelAr)) return;
+                    if (!backupEntry || !canCrossCover(bk, modalityKey, backupEntry.labelAr, undefined, crossCoverageConfig)) return;
                     (backupEntry.staffShifts || []).forEach(sh => {
                         if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
                     });
@@ -2824,8 +2846,9 @@ export function analyzeModalityDeepDive(params: {
     selectedDate: string;
     selectedWeekDates: string[];
     allRules: ModalityTimeRulesMap;
+    crossCoverageConfig?: CrossCoverageConfig;
 }): ModalityDeepDiveResult {
-    const { modalityKey, reports, selectedDate, selectedWeekDates, allRules } = params;
+    const { modalityKey, reports, selectedDate, selectedWeekDates, allRules, crossCoverageConfig } = params;
     const rules = getEffectiveTimeRules(modalityKey, allRules);
 
     // Collect frequent staff, real display label, and raw units across the whole month for this modality
@@ -2863,12 +2886,12 @@ export function analyzeModalityDeepDive(params: {
                 }
             });
 
-            // Include optional shared backup coverage configured by the user (strictly respecting isolated units)
+            // Include optional shared backup coverage configured by the user (respecting cross-coverage rules)
             if (resolved.sharedFromUnits.length > 0) {
                 resolved.sharedFromUnits.forEach(bk => {
-                    if (!canCrossCover(bk, modalityKey, undefined, meta.ar)) return;
+                    if (!canCrossCover(bk, modalityKey, undefined, meta.ar, crossCoverageConfig)) return;
                     const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
-                    if (!backupEntry || !canCrossCover(bk, modalityKey, backupEntry.labelAr, meta.ar)) return;
+                    if (!backupEntry || !canCrossCover(bk, modalityKey, backupEntry.labelAr, meta.ar, crossCoverageConfig)) return;
                     (backupEntry.staffShifts || []).forEach(sh => {
                         if (sh.startMin < hEnd && sh.endMin > hStart && !seen.has(sh.staffKey)) {
                             seen.set(sh.staffKey, {
@@ -2991,7 +3014,8 @@ export function analyzeModalityDeepDive(params: {
             shortageWindows,
             staffList,
             frequentStaffKeys,
-            allRules
+            allRules,
+            crossCoverageConfig
         );
 
         return {
@@ -3126,9 +3150,10 @@ export function analyzeAbsenceRisk(params: {
     scopeReports: DailyCoverageReport[];
     categoryFilter: CategoryFilterKey;
     allRules: ModalityTimeRulesMap;
+    crossCoverageConfig?: CrossCoverageConfig;
     isAr?: boolean;
 }): AbsenceRiskReport {
-    const { allReports, unfilteredReports, scopeReports, categoryFilter, allRules, isAr = true } = params;
+    const { allReports, unfilteredReports, scopeReports, categoryFilter, allRules, crossCoverageConfig, isAr = true } = params;
     const baseReports = unfilteredReports && unfilteredReports.length > 0 ? unfilteredReports : allReports;
 
     if (scopeReports.length === 0) {
@@ -3358,12 +3383,9 @@ export function analyzeAbsenceRisk(params: {
         const isFriday = rep.dayOfWeek === 5;
 
         const targetMeta = unitMetaMap.get(targetUnitKey);
-        if (isIsolatedUnit(targetUnitKey, targetMeta?.labelAr)) {
-            return [];
-        }
 
         (rep.modalityBreakdown || []).forEach(entry => {
-            if (!canCrossCover(entry.key, targetUnitKey, entry.labelAr, targetMeta?.labelAr)) return;
+            if (!canCrossCover(entry.key, targetUnitKey, entry.labelAr, targetMeta?.labelAr, crossCoverageConfig)) return;
             const otherRules = getEffectiveTimeRules(entry.key, allRules);
             const midHour = Math.floor((startHour + endHour - 1) / 2);
             const otherResolved = resolveHourRuleFromRules(otherRules, midHour, isFriday);
@@ -3621,9 +3643,9 @@ export function analyzeAbsenceRisk(params: {
                 });
                 if (resolved.sharedFromUnits.length > 0) {
                     resolved.sharedFromUnits.forEach(bk => {
-                        if (!canCrossCover(bk, modKey, undefined, meta.labelAr)) return;
+                        if (!canCrossCover(bk, modKey, undefined, meta.labelAr, crossCoverageConfig)) return;
                         const bEntry = (unitRep.modalityBreakdown || []).find(m => m.key === bk);
-                        if (!bEntry || !canCrossCover(bk, modKey, bEntry.labelAr, meta.labelAr)) return;
+                        if (!bEntry || !canCrossCover(bk, modKey, bEntry.labelAr, meta.labelAr, crossCoverageConfig)) return;
                         (bEntry.staffShifts || []).forEach(sh => {
                             if (sh.startMin < hEnd && sh.endMin > hStart && !seen.has(sh.staffKey)) {
                                 seen.set(sh.staffKey, { staffKey: sh.staffKey, name: sh.name, category: sh.category });

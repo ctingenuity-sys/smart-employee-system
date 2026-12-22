@@ -16,13 +16,13 @@ import {
 import {
     analyzeModalityDeepDive,
     canCrossCover,
+    CrossCoverageConfig,
     DailyCoverageReport,
     DeficitSolution,
     formatHour12Compact,
     getDefaultTimeRulesForModality,
     getEffectiveTimeRules,
     getModalityMeta,
-    isIsolatedUnit,
     ModalityHourlyPoint,
     ModalityKey,
     ModalityTimeRule,
@@ -55,6 +55,9 @@ interface ModalityDetailModalProps {
     initialWeekIndex: number;
     modalityRules: ModalityTimeRulesMap;
     onUpdateModalityRules: (key: ModalityKey, rules: ModalityTimeRule[]) => void;
+    crossCoverageConfig?: CrossCoverageConfig;
+    onOpenCrossCoverageRules?: () => void;
+    onOpenBulkMonthSolve?: (modalityKey: ModalityKey) => void;
     allUsers?: User[];
     availableUnitLocations?: string[];
     onApplyDaySolution?: (payload: DaySolutionApplyPayload) => void;
@@ -284,6 +287,9 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
     initialWeekIndex,
     modalityRules,
     onUpdateModalityRules,
+    crossCoverageConfig,
+    onOpenCrossCoverageRules,
+    onOpenBulkMonthSolve,
     allUsers = [],
     availableUnitLocations = [],
     onApplyDaySolution,
@@ -329,8 +335,9 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
             selectedDate,
             selectedWeekDates,
             allRules: modalityRules,
+            crossCoverageConfig,
         });
-    }, [modalityKey, reports, selectedDate, selectedWeekDates, modalityRules]);
+    }, [modalityKey, reports, selectedDate, selectedWeekDates, modalityRules, crossCoverageConfig]);
 
     // Auto-select first shortage hour when switching modality or date
     useEffect(() => {
@@ -372,15 +379,11 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
         return list;
     }, [availableModalities, modalityKey, deepDive.meta.ar]);
 
-    const isCurrentUnitIsolated = useMemo(
-        () => isIsolatedUnit(modalityKey, deepDive.meta.ar),
-        [modalityKey, deepDive.meta.ar]
-    );
-
     const backupUnitChoices = useMemo<AvailableModalityOption[]>(() => {
-        if (isCurrentUnitIsolated) return [];
-        return switcherOptions.filter(m => canCrossCover(m.key, modalityKey, m.labelAr, deepDive.meta.ar));
-    }, [switcherOptions, modalityKey, deepDive.meta.ar, isCurrentUnitIsolated]);
+        return switcherOptions.filter(m =>
+            canCrossCover(m.key, modalityKey, m.labelAr, deepDive.meta.ar, crossCoverageConfig)
+        );
+    }, [switcherOptions, modalityKey, deepDive.meta.ar, crossCoverageConfig]);
 
     const unitLabelByKey = useMemo(() => {
         const map: Record<string, string> = {};
@@ -858,42 +861,52 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
                                                     </div>
                                                 </div>
 
-                                                {isCurrentUnitIsolated ? (
-                                                    <div className="pt-1.5 border-t border-slate-100 flex items-center gap-1.5 text-[10px] font-bold text-slate-500">
-                                                        <i className="fas fa-lock text-slate-400"></i>
-                                                        <span>
+                                                <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                                                    {backupUnitChoices.length === 0 ? (
+                                                        <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1.5">
+                                                            <i className="fas fa-lock text-slate-400"></i>
                                                             {isAr
-                                                                ? 'قسم مستقل: لا يقبل تغطية من أقسام أخرى ولا يغطي غيره.'
-                                                                : 'Standalone unit: cross-coverage to/from other units is disabled.'}
+                                                                ? 'قسم مستقل حالياً — لا توجد أقسام مسموح لها بتغطيته.'
+                                                                : 'Standalone right now — no donor units allowed.'}
                                                         </span>
-                                                    </div>
-                                                ) : backupUnitChoices.length > 0 && (
-                                                    <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                                                        <span className="text-[10px] font-bold text-slate-500 me-1">
-                                                            {isAr
-                                                                ? 'تغطية مشتركة من (اختياري):'
-                                                                : 'Shared backup from (optional):'}
-                                                        </span>
-                                                        {backupUnitChoices.map(u => {
-                                                            const selected = (rule.sharedFromUnits || []).includes(u.key);
-                                                            return (
-                                                                <button
-                                                                    key={u.key}
-                                                                    type="button"
-                                                                    onClick={() => handleToggleSharedUnit(rule.id, u.key)}
-                                                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
-                                                                        selected
-                                                                            ? 'bg-teal-600 text-white border-teal-600'
-                                                                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                                                                    }`}
-                                                                >
-                                                                    <i className={`fas ${selected ? 'fa-check' : u.icon} text-[9px]`}></i>
-                                                                    <span>{isAr ? u.labelAr : u.labelEn}</span>
-                                                                </button>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                )}
+                                                    ) : (
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <span className="text-[10px] font-bold text-slate-500 me-1">
+                                                                {isAr
+                                                                    ? 'تغطية مشتركة من (اختياري):'
+                                                                    : 'Shared backup from (optional):'}
+                                                            </span>
+                                                            {backupUnitChoices.map(u => {
+                                                                const selected = (rule.sharedFromUnits || []).includes(u.key);
+                                                                return (
+                                                                    <button
+                                                                        key={u.key}
+                                                                        type="button"
+                                                                        onClick={() => handleToggleSharedUnit(rule.id, u.key)}
+                                                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                                                                            selected
+                                                                                ? 'bg-teal-600 text-white border-teal-600'
+                                                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                                                        }`}
+                                                                    >
+                                                                        <i className={`fas ${selected ? 'fa-check' : u.icon} text-[9px]`}></i>
+                                                                        <span>{isAr ? u.labelAr : u.labelEn}</span>
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                    {onOpenCrossCoverageRules && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={onOpenCrossCoverageRules}
+                                                            className="text-[10px] font-black text-teal-700 hover:text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2 py-0.5 rounded-md cursor-pointer inline-flex items-center gap-1 shrink-0"
+                                                        >
+                                                            <i className="fas fa-diagram-project"></i>
+                                                            <span>{isAr ? 'تحديد الأقسام المسموح تغطيتها' : 'Edit Coverage Rules'}</span>
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </div>
                                         );
                                     })}
@@ -1724,10 +1737,29 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
                                 </div>
 
                                 <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
-                                    <h4 className="text-xs font-black text-slate-900 flex items-center gap-2">
-                                        <i className="fas fa-lightbulb text-amber-500"></i>
-                                        {isAr ? `خطة وحلول سد العجز في «${meta.ar}» للشهر كامل` : `Monthly Strategic Solutions for ${meta.en}`}
-                                    </h4>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <h4 className="text-xs font-black text-slate-900 flex items-center gap-2">
+                                            <i className="fas fa-lightbulb text-amber-500"></i>
+                                            {isAr ? `خطة وحلول سد العجز في «${meta.ar}» للشهر كامل` : `Monthly Strategic Solutions for ${meta.en}`}
+                                        </h4>
+                                        {onOpenBulkMonthSolve && deepDive.monthSummary.shortageDays > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    onClose();
+                                                    onOpenBulkMonthSolve(modalityKey);
+                                                }}
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black shadow-2xs cursor-pointer transition-colors"
+                                            >
+                                                <i className="fas fa-wand-magic-sparkles"></i>
+                                                <span>
+                                                    {isAr
+                                                        ? `حل كل أيام العجز بالشهر (${deepDive.monthSummary.shortageDays} يوم) مرة واحدة`
+                                                        : `Solve All ${deepDive.monthSummary.shortageDays} Gap Days at Once`}
+                                                </span>
+                                            </button>
+                                        )}
+                                    </div>
                                     {deepDive.monthSummary.summarySolutions.length === 0 ? (
                                         <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-600">
                                             {isAr ? 'التغطية ممتازة ولا توجد حلول مطلوبة لهذا الشهر.' : 'Coverage is complete for this month.'}

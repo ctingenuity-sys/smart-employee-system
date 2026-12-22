@@ -131,6 +131,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const [incMaterial, setIncMaterial] = useState('');
     const [incQuantity, setIncQuantity] = useState('');
     const [incExpiry, setIncExpiry] = useState('');
+    const [incGenericName, setIncGenericName] = useState('');
     const [incTradeName, setIncTradeName] = useState('');
     const [incManufacturer, setIncManufacturer] = useState('');
     const [incLotNumber, setIncLotNumber] = useState('');
@@ -1889,6 +1890,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             }
 
             const qty = parseFloat(incQuantity);
+            const gName = incGenericName.trim();
             const tName = incTradeName.trim();
             const mfg = incManufacturer.trim();
             const lot = incLotNumber.trim();
@@ -1896,6 +1898,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             const clampH = (v: string) => Math.max(0, Math.min(4, Math.round(Number(v) || 0)));
 
             const matPatch: Record<string, any> = { quantity: Math.round((mat.quantity + qty) * 100) / 100 };
+            if (gName) matPatch.genericName = gName;
             if (tName) matPatch.tradeName = tName;
             if (mfg) matPatch.manufacturer = mfg;
             if (lot) matPatch.lotNumber = lot;
@@ -1919,6 +1922,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                     existingBatches[matchIdx] = {
                         ...prevB,
                         quantity: Math.round(((Number(prevB.quantity) || 0) + qty) * 100) / 100,
+                        genericName: gName || prevB.genericName || mat.genericName || mat.name,
                         physicalState: incPhysicalState || prevB.physicalState || mat.physicalState || 'Liquid',
                         healthHazard: clampH(incHealthHazard) || prevB.healthHazard || mat.healthHazard || 0,
                         fireHazard: clampH(incFireHazard) || prevB.fireHazard || mat.fireHazard || 0,
@@ -1936,7 +1940,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                         lotNumber: lot,
                         expireDate: exp,
                         physicalState: incPhysicalState || mat.physicalState || 'Liquid',
-                        genericName: mat.genericName || mat.name,
+                        genericName: gName || mat.genericName || mat.name,
                         volume: mat.volume || '',
                         permittedQty: mat.permittedQty || '',
                         healthHazard: clampH(incHealthHazard) || mat.healthHazard || 0,
@@ -1960,6 +1964,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 expiryDate: exp || null,
                 batchId: linkedBatchId || null,
                 batchLabel: linkedBatchLabel || null,
+                genericName: gName || null,
                 tradeName: tName || null,
                 manufacturer: mfg || null,
                 lotNumber: lot || null,
@@ -1972,6 +1977,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
 
             setIncQuantity('');
             setIncExpiry('');
+            setIncGenericName('');
             setIncTradeName('');
             setIncManufacturer('');
             setIncLotNumber('');
@@ -1992,6 +1998,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             if (!navigator.onLine || err?.message?.includes('network') || err?.code === 'unavailable') {
                 setIncQuantity('');
                 setIncExpiry('');
+                setIncGenericName('');
                 setIncTradeName('');
                 setIncManufacturer('');
                 setIncLotNumber('');
@@ -2398,17 +2405,99 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const handleDeleteInvoice = async (inv: Invoice | string) => {
         const id = typeof inv === 'string' ? inv : inv.id;
         if (deletingInvoiceIds.includes(id)) return;
-        if (!confirm(language === 'en' ? 'Delete this incoming invoice record?' : 'هل أنت متأكد من حذف سجل الفاتورة/الوارد هذا؟')) return;
+        const targetInv = typeof inv === 'string' ? invoices.find(i => i.id === id) : inv;
+        const qtyToSubtract = Math.round((Number(targetInv?.quantityAdded) || 0) * 100) / 100;
+        const mat = targetInv
+            ? materials.find(m => m.name.trim().toLowerCase() === (targetInv.material || '').trim().toLowerCase())
+            : undefined;
+
+        const confirmMsg = targetInv && mat && qtyToSubtract !== 0
+            ? (language === 'en'
+                ? `Delete this incoming record for "${targetInv.material}"? This will subtract ${qtyToSubtract} from stock${targetInv.batchLabel ? ` (${targetInv.batchLabel})` : ''}.`
+                : `هل أنت متأكد من حذف فاتورة الوارد لـ "${targetInv.material}"؟ سيتم خصم ${qtyToSubtract} من رصيد المخزن${targetInv.batchLabel ? ` ومن دفعة (${targetInv.batchLabel})` : ''}.`)
+            : (language === 'en'
+                ? 'Delete this incoming invoice record?'
+                : 'هل أنت متأكد من حذف سجل الفاتورة/الوارد هذا؟');
+        if (!confirm(confirmMsg)) return;
 
         setDeletingInvoiceIds(prev => [...prev, id]);
-        const removed = invoices.find(i => i.id === id);
+        const removed = targetInv || invoices.find(i => i.id === id);
+        const prevMatSnapshot = mat ? { ...mat, batches: mat.batches ? mat.batches.map(b => ({ ...b })) : undefined } : undefined;
+
+        // Compute updated material stock and batch quantities
+        let nextMatQty: number | undefined;
+        let nextBatches: MaterialBatch[] | undefined;
+        if (mat && qtyToSubtract !== 0) {
+            nextMatQty = Math.max(0, Math.round((mat.quantity - qtyToSubtract) * 100) / 100);
+            if (Array.isArray(mat.batches) && mat.batches.length > 0 && targetInv) {
+                let matchIdx = -1;
+                if (targetInv.batchId) {
+                    matchIdx = mat.batches.findIndex(b => b.id === targetInv.batchId);
+                }
+                if (matchIdx === -1 && (targetInv.tradeName || targetInv.manufacturer || targetInv.lotNumber || targetInv.expiryDate)) {
+                    const tLow = (targetInv.tradeName || '').trim().toLowerCase();
+                    const mLow = (targetInv.manufacturer || '').trim().toLowerCase();
+                    const lLow = (targetInv.lotNumber || '').trim().toLowerCase();
+                    const exp = (targetInv.expiryDate || '').trim();
+                    matchIdx = mat.batches.findIndex(b =>
+                        (b.tradeName || '').trim().toLowerCase() === tLow &&
+                        (b.manufacturer || '').trim().toLowerCase() === mLow &&
+                        (b.lotNumber || '').trim().toLowerCase() === lLow &&
+                        (b.expireDate || '').trim() === exp
+                    );
+                }
+                if (matchIdx !== -1) {
+                    const matchedBatch = mat.batches[matchIdx];
+                    const nextBatchQty = Math.max(0, Math.round(((Number(matchedBatch.quantity) || 0) - qtyToSubtract) * 100) / 100);
+                    const batchReferenced =
+                        usages.some(u => u.batchId === matchedBatch.id) ||
+                        distributions.some(d => d.batchId === matchedBatch.id) ||
+                        invoices.some(other => other.id !== id && other.batchId === matchedBatch.id);
+                    if (nextBatchQty === 0 && !batchReferenced) {
+                        nextBatches = mat.batches.filter((_, idx) => idx !== matchIdx);
+                    } else {
+                        nextBatches = mat.batches.map((b, idx) =>
+                            idx === matchIdx ? { ...b, quantity: nextBatchQty } : b
+                        );
+                    }
+                }
+            }
+        }
+
+        // Optimistic UI updates
         setInvoices(prev => prev.filter(i => i.id !== id));
+        if (mat && nextMatQty !== undefined) {
+            setMaterials(prev =>
+                prev.map(m =>
+                    m.id === mat.id
+                        ? { ...m, quantity: nextMatQty!, ...(nextBatches !== undefined ? { batches: nextBatches } : {}) }
+                        : m
+                )
+            );
+        }
 
         try {
+            if (mat && nextMatQty !== undefined) {
+                const matPatch: Record<string, any> = { quantity: nextMatQty };
+                if (nextBatches !== undefined) {
+                    matPatch.batches = nextBatches;
+                }
+                await updateDoc(doc(inventoryDb, 'materials', mat.id), matPatch);
+            }
             await deleteDoc(doc(inventoryDb, 'invoices', id));
-            setToast({ msg: language === 'en' ? 'Invoice deleted' : 'تم حذف السجل بنجاح ✅', type: 'success' });
+            setToast({
+                msg: mat && qtyToSubtract !== 0
+                    ? (language === 'en'
+                        ? `Invoice deleted and ${qtyToSubtract} deducted from stock`
+                        : `تم حذف الفاتورة وخصم ${qtyToSubtract} من رصيد "${mat.name}" بنجاح ✅`)
+                    : (language === 'en' ? 'Invoice deleted' : 'تم حذف السجل بنجاح ✅'),
+                type: 'success'
+            });
         } catch (e) {
             if (removed) setInvoices(prev => [removed, ...prev]);
+            if (prevMatSnapshot) {
+                setMaterials(prev => prev.map(m => m.id === prevMatSnapshot.id ? prevMatSnapshot : m));
+            }
             setToast({ msg: language === 'en' ? 'Error deleting invoice' : 'حدث خطأ أثناء الحذف', type: 'error' });
         } finally {
             setDeletingInvoiceIds(prev => prev.filter(itemId => itemId !== id));
@@ -4347,7 +4436,18 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                             <select 
                                                 className="col-span-2 w-full bg-slate-50 border border-slate-200 rounded-xl p-4 outline-none font-bold text-slate-700 focus:ring-2 focus:ring-emerald-200 transition-all"
                                                 value={incMaterial}
-                                                onChange={e => setIncMaterial(e.target.value)}
+                                                onChange={e => {
+                                                    const next = e.target.value;
+                                                    setIncMaterial(next);
+                                                    const mObj = materials.find(m => m.name === next);
+                                                    if (mObj) {
+                                                        setIncGenericName(mObj.genericName || '');
+                                                        if (mObj.physicalState) setIncPhysicalState(mObj.physicalState);
+                                                        if (mObj.purpose) setIncPurpose(mObj.purpose);
+                                                    } else {
+                                                        setIncGenericName('');
+                                                    }
+                                                }}
                                             >
                                                 <option value="">...</option>
                                                 {materials.map(m => <option key={m.id} value={m.name}>{m.name}</option>)}
@@ -4360,7 +4460,19 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                 <label className="block text-xs font-bold text-slate-500 mb-1">{t('inv.inc.exp')}</label>
                                                 <input type="date" className="w-full bg-slate-50 border border-slate-200 rounded-xl p-4 font-bold outline-none text-slate-600 focus:ring-2 focus:ring-emerald-200 transition-all" value={incExpiry} onChange={e => setIncExpiry(e.target.value)} />
                                             </div>
-                                            <div className="col-span-2 bg-indigo-50/60 border border-indigo-100 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                            <div className="col-span-2 bg-indigo-50/60 border border-indigo-100 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                <div>
+                                                    <label className="block text-[11px] font-bold text-indigo-700 mb-1">
+                                                        {language === 'en' ? 'Generic Name (optional)' : 'الاسم العلمي Generic Name (اختياري)'}
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        className="w-full bg-white border border-indigo-200 rounded-lg px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-200"
+                                                        placeholder="Iohexol, Iopromide, Ultrasound Gel..."
+                                                        value={incGenericName}
+                                                        onChange={e => setIncGenericName(e.target.value)}
+                                                    />
+                                                </div>
                                                 <div>
                                                     <label className="block text-[11px] font-bold text-indigo-700 mb-1">
                                                         {language === 'en' ? 'Brand / Trade Name (optional)' : 'الماركة / الاسم التجاري (اختياري)'}
@@ -4397,7 +4509,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                         onChange={e => setIncLotNumber(e.target.value)}
                                                     />
                                                 </div>
-                                                <div className="sm:col-span-3 grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-indigo-100">
+                                                <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-indigo-100">
                                                     <div>
                                                         <label className="block text-[10px] font-bold text-indigo-600 mb-0.5">{language === 'en' ? 'State' : 'الحالة'}</label>
                                                         <select
@@ -4430,7 +4542,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                         <input type="text" placeholder="Contrast..." value={incPurpose} onChange={e => setIncPurpose(e.target.value)} className="w-full bg-white border border-indigo-200 rounded-lg px-2 py-1.5 text-[11px] font-semibold outline-none" />
                                                     </div>
                                                 </div>
-                                                <div className="sm:col-span-3 text-[10px] font-bold text-indigo-700 flex items-center gap-1.5">
+                                                <div className="sm:col-span-2 text-[10px] font-bold text-indigo-700 flex items-center gap-1.5">
                                                     <i className="fas fa-layer-group"></i>
                                                     <span>
                                                         {language === 'en'
@@ -4560,9 +4672,10 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                             <div key={inv.id} className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden hover:shadow-xl hover:-translate-y-1 transition-all group flex flex-col relative">
                                                 {canManageInventory && (
                                                     <button 
-                                                        onClick={() => handleDeleteInvoice(inv.id)}
-                                                        className="absolute top-2 left-2 z-20 text-red-400 hover:text-red-600 bg-white/80 p-1.5 rounded-full hover:bg-white shadow-sm opacity-0 group-hover:opacity-100 transition-all"
-                                                        title="Delete Invoice Record"
+                                                        onClick={() => handleDeleteInvoice(inv)}
+                                                        disabled={deletingInvoiceIds.includes(inv.id)}
+                                                        className="absolute top-2 left-2 z-20 text-red-400 hover:text-red-600 bg-white/80 p-1.5 rounded-full hover:bg-white shadow-sm opacity-0 group-hover:opacity-100 transition-all disabled:opacity-50"
+                                                        title={language === 'en' ? 'Delete Invoice & Deduct Stock' : 'حذف الفاتورة وخصم الكمية من المخزن'}
                                                     >
                                                         <i className="fas fa-trash"></i>
                                                     </button>

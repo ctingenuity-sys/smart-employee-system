@@ -668,6 +668,7 @@ export interface Invoice {
   expiryDate?: string; // YYYY-MM-DD
   batchId?: string;
   batchLabel?: string;
+  genericName?: string;
   tradeName?: string;
   manufacturer?: string;
   lotNumber?: string;

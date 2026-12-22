@@ -313,7 +313,8 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
               userRole === UserRole.SUPERVISOR ||
               userRole === UserRole.MANAGER ||
               permissions?.includes('inventory') || 
-              permissions?.includes('custody_distribution')
+              permissions?.includes('custody_distribution') ||
+              permissions?.includes('inventory_incoming')
           );
       }
       if (!permissions || permissions.length === 0) return true; // Legacy users

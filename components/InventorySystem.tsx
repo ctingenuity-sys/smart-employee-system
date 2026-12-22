@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { inventoryDb, inventoryStorage } from '../firebaseInventory';
 import { db } from '../firebase';
 // @ts-ignore
-import { collection, addDoc, doc, updateDoc, onSnapshot, Timestamp, deleteDoc, writeBatch, getDocs, query, where, increment } from 'firebase/firestore';
+import { collection, addDoc, doc, updateDoc, onSnapshot, Timestamp, deleteDoc, writeBatch, getDocs, query, where, increment, arrayUnion, arrayRemove } from 'firebase/firestore';
 // @ts-ignore
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { Material, MaterialBatch, Invoice, MaterialUsage, ForecastResult, MaterialDistribution, User, CustodyTransfer } from '../types';
@@ -77,6 +77,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const canDistribute = canManageInventory || 
         normalizedRole === 'custody_clerk' || 
         Boolean(userPermissions?.includes('custody_distribution') || userPermissions?.includes('inventory_distribution'));
+    const canAddIncoming = canManageInventory || Boolean(userPermissions?.includes('inventory_incoming'));
 
     const currentDept = departments?.find(d => d.id === selectedDepartmentId);
     const currentDeptName = currentDept?.name || 'الأشعة والتصوير الطبي (Radiology)';
@@ -96,13 +97,15 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     // Safety guard against unauthorized activeTab access
     useEffect(() => {
         if (!canManageInventory) {
-            if (['usage', 'incoming', 'materials', 'reports'].includes(activeTab)) {
+            if (['usage', 'materials', 'reports'].includes(activeTab)) {
+                setActiveTab('dashboard');
+            } else if (activeTab === 'incoming' && !canAddIncoming) {
                 setActiveTab('dashboard');
             } else if (activeTab === 'distribution' && !canDistribute) {
                 setActiveTab('dashboard');
             }
         }
-    }, [activeTab, canManageInventory, canDistribute]);
+    }, [activeTab, canManageInventory, canDistribute, canAddIncoming]);
     const [materials, setMaterials] = useState<Material[]>([]);
     const [invoices, setInvoices] = useState<Invoice[]>([]);
     const [usages, setUsages] = useState<MaterialUsage[]>([]);
@@ -233,6 +236,17 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const [managingBatchesMat, setManagingBatchesMat] = useState<Material | null>(null);
     const [batchDrafts, setBatchDrafts] = useState<MaterialBatch[]>([]);
     const [savingBatches, setSavingBatches] = useState(false);
+
+    // Incoming Stock Permissions Manager Modal state
+    const [isIncomingPermsModalOpen, setIsIncomingPermsModalOpen] = useState(false);
+    const [incomingPermsSearch, setIncomingPermsSearch] = useState('');
+    const [togglingPermEmpId, setTogglingPermEmpId] = useState<string | null>(null);
+
+    // Quick Add New Material inline state (inside Incoming tab)
+    const [isQuickAddMatOpen, setIsQuickAddMatOpen] = useState(false);
+    const [quickMatName, setQuickMatName] = useState('');
+    const [quickMatGenericName, setQuickMatGenericName] = useState('');
+    const [savingQuickMat, setSavingQuickMat] = useState(false);
 
     // Supervisor Custody Dashboard & Handover state
     const [distSubTab, setDistSubTab] = useState<'distribute' | 'monitoring' | 'handovers'>('distribute');
@@ -1861,6 +1875,10 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const handleIncomingSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (uploading || submittingOp) return;
+        if (!canAddIncoming) {
+            setToast({ msg: 'ليس لديك صلاحية إضافة وارد جديد', type: 'error' });
+            return;
+        }
 
         if (!incMaterial || !incQuantity) {
             setToast({ msg: 'يرجى تحديد المادة والكمية الواردة', type: 'error' });
@@ -1970,7 +1988,9 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 lotNumber: lot || null,
                 imageUrl: imageUrl,
                 imageSizeKB: compressedPreview?.compressedSizeKB || (fileToUpload ? Math.round(fileToUpload.size / 1024) : null),
-                createdBy: userName,
+                createdBy: userName || userEmail || 'غير محدد',
+                createdByEmail: userEmail || null,
+                createdById: userId || null,
                 isCorrection: false,
                 departmentId: selectedDepartmentId
             });
@@ -2011,6 +2031,99 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
         } finally {
             setUploading(false);
             setSubmittingOp(null);
+        }
+    };
+
+    const handleToggleIncomingPerm = async (emp: User) => {
+        if (!canManageInventory || !emp.id || togglingPermEmpId) return;
+        const currentPerms = Array.isArray(emp.permissions) ? emp.permissions : [];
+        const hasPerm = currentPerms.includes('inventory_incoming');
+        setTogglingPermEmpId(emp.id);
+
+        // Optimistic update
+        const nextPerms = hasPerm
+            ? currentPerms.filter(p => p !== 'inventory_incoming')
+            : [...currentPerms, 'inventory_incoming'];
+        setEmployees(prev => prev.map(u => u.id === emp.id ? { ...u, permissions: nextPerms } : u));
+
+        try {
+            await updateDoc(doc(db, 'users', emp.id), {
+                permissions: hasPerm ? arrayRemove('inventory_incoming') : arrayUnion('inventory_incoming')
+            });
+            setToast({
+                msg: hasPerm
+                    ? (language === 'en' ? `Removed incoming access from ${emp.name}` : `تم إلغاء صلاحية إضافة الوارد من ${emp.name}`)
+                    : (language === 'en' ? `Granted incoming access to ${emp.name}` : `تم منح صلاحية إضافة الوارد والمواد الجديدة لـ ${emp.name}`),
+                type: 'success'
+            });
+        } catch (err: any) {
+            console.error('Failed to update incoming permission:', err);
+            // Rollback
+            setEmployees(prev => prev.map(u => u.id === emp.id ? { ...u, permissions: currentPerms } : u));
+            setToast({
+                msg: (language === 'en' ? 'Failed to update permission: ' : 'فشل تحديث الصلاحية: ') + (err?.message || ''),
+                type: 'error'
+            });
+        } finally {
+            setTogglingPermEmpId(null);
+        }
+    };
+
+    const handleQuickAddMaterial = async () => {
+        if (!canAddIncoming || savingQuickMat) return;
+        const trimmedName = quickMatName.trim();
+        const trimmedGeneric = quickMatGenericName.trim();
+        if (!trimmedName) {
+            setToast({ msg: language === 'en' ? 'Enter material name' : 'يرجى إدخال اسم المادة الجديدة', type: 'error' });
+            return;
+        }
+        const normNew = normalizeArabic(trimmedName);
+        const dup = materials.find(m => normalizeArabic(m.name) === normNew);
+        if (dup) {
+            setIncMaterial(dup.name);
+            if (dup.genericName) setIncGenericName(dup.genericName);
+            setIsQuickAddMatOpen(false);
+            setQuickMatName('');
+            setQuickMatGenericName('');
+            setToast({
+                msg: language === 'en'
+                    ? `"${dup.name}" already exists — selected automatically`
+                    : `الصنف "${dup.name}" موجود بالفعل — تم اختياره تلقائياً لتفادي التكرار`,
+                type: 'info'
+            });
+            return;
+        }
+        setSavingQuickMat(true);
+        try {
+            await addDoc(collection(inventoryDb, 'materials'), {
+                name: trimmedName,
+                quantity: 0,
+                genericName: trimmedGeneric,
+                physicalState: incPhysicalState || 'Liquid',
+                departmentId: selectedDepartmentId,
+                createdBy: userName || userEmail || 'غير محدد',
+                createdByEmail: userEmail || null,
+                createdById: userId || null,
+            });
+            setIncMaterial(trimmedName);
+            if (trimmedGeneric) setIncGenericName(trimmedGeneric);
+            setQuickMatName('');
+            setQuickMatGenericName('');
+            setIsQuickAddMatOpen(false);
+            setToast({
+                msg: language === 'en'
+                    ? `Material "${trimmedName}" created and selected`
+                    : `تمت إضافة الصنف "${trimmedName}" واختياره تلقائياً`,
+                type: 'success'
+            });
+        } catch (err: any) {
+            console.error('Error creating quick material:', err);
+            setToast({
+                msg: (language === 'en' ? 'Failed to add material: ' : 'تعذر إضافة المادة الجديدة: ') + (err?.message || ''),
+                type: 'error'
+            });
+        } finally {
+            setSavingQuickMat(false);
         }
     };
 
@@ -2984,8 +3097,8 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                         </button>
                     )}
 
-                    {/* 6. وارد جديد (Incoming) - للمشرف والأدمن والمدير فقط */}
-                    {canManageInventory && (
+                    {/* 6. وارد جديد (Incoming) - للمشرف والأدمن والمدير والموظفين المصرح لهم */}
+                    {canAddIncoming && (
                         <button 
                             onClick={() => setActiveTab('incoming')} 
                             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${activeTab === 'incoming' ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-300' : 'text-slate-500 hover:bg-slate-50'}`}
@@ -3036,9 +3149,12 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 <div className="lg:hidden flex overflow-x-auto gap-2 mb-6 pb-2 no-scrollbar print:hidden">
                     {(canManageInventory 
                         ? ['dashboard', 'custody', 'usage', 'distribution', 'reports', 'incoming', 'materials'] 
-                        : (canDistribute
-                            ? ['dashboard', 'custody', 'distribution']
-                            : ['dashboard', 'custody'])
+                        : [
+                            'dashboard',
+                            'custody',
+                            ...(canDistribute ? ['distribution'] : []),
+                            ...(canAddIncoming ? ['incoming'] : [])
+                          ]
                     ).map(tab => (
                         <button key={tab} onClick={() => setActiveTab(tab as any)} className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap ${activeTab === tab ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}>
                             {t(`inv.${tab}`)}
@@ -3209,29 +3325,31 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                         {/* Quick Actions Bar */}
                         <div className="flex flex-wrap items-center gap-2">
                             {canManageInventory && (
-                                <>
-                                    <button
-                                        onClick={() => setActiveTab('usage')}
-                                        className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer"
-                                    >
-                                        <i className="fas fa-hand-holding-medical"></i>
-                                        <span>{language === 'en' ? 'Record Usage' : 'تسجيل استهلاك'}</span>
-                                    </button>
-                                    <button
-                                        onClick={() => setActiveTab('incoming')}
-                                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer"
-                                    >
-                                        <i className="fas fa-truck-loading"></i>
-                                        <span>{language === 'en' ? 'Add Incoming' : 'إضافة توريد'}</span>
-                                    </button>
-                                    <button
-                                        onClick={() => { setMaterialStatusFilter('all'); setActiveTab('materials'); }}
-                                        className="px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-black flex items-center gap-2 cursor-pointer"
-                                    >
-                                        <i className="fas fa-boxes-stacked"></i>
-                                        <span>{language === 'en' ? 'Manage Stock' : 'إدارة الأصناف والجرد'}</span>
-                                    </button>
-                                </>
+                                <button
+                                    onClick={() => setActiveTab('usage')}
+                                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer"
+                                >
+                                    <i className="fas fa-hand-holding-medical"></i>
+                                    <span>{language === 'en' ? 'Record Usage' : 'تسجيل استهلاك'}</span>
+                                </button>
+                            )}
+                            {canAddIncoming && (
+                                <button
+                                    onClick={() => setActiveTab('incoming')}
+                                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer"
+                                >
+                                    <i className="fas fa-truck-loading"></i>
+                                    <span>{language === 'en' ? 'Add Incoming' : 'إضافة توريد'}</span>
+                                </button>
+                            )}
+                            {canManageInventory && (
+                                <button
+                                    onClick={() => { setMaterialStatusFilter('all'); setActiveTab('materials'); }}
+                                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-black flex items-center gap-2 cursor-pointer"
+                                >
+                                    <i className="fas fa-boxes-stacked"></i>
+                                    <span>{language === 'en' ? 'Manage Stock' : 'إدارة الأصناف والجرد'}</span>
+                                </button>
                             )}
                             {canDistribute && (
                                 <button
@@ -4420,38 +4538,99 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 )}
 
                 {/* --- MATERIALS & INCOMING --- */}
-                {canManageInventory && (activeTab === 'materials' || activeTab === 'incoming') && (
+                {(activeTab === 'incoming' ? canAddIncoming : (activeTab === 'materials' && canManageInventory)) && (
                     <div className="animate-fade-in-up">
                         {activeTab === 'incoming' ? (
                             <div className="space-y-10">
                                 {/* Top: Add New Invoice Form */}
                                 <div className="max-w-3xl mx-auto bg-white p-8 rounded-[2rem] shadow-xl border border-emerald-50 relative overflow-hidden">
                                     <div className="absolute top-0 left-0 w-full h-2 bg-emerald-500"></div>
-                                    <h2 className="text-2xl font-black text-slate-800 mb-6 flex items-center gap-3">
-                                        <span className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center shadow-md shadow-emerald-100"><i className="fas fa-truck-loading"></i></span>
-                                        {t('inv.inc.title')}
-                                    </h2>
+                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+                                        <h2 className="text-2xl font-black text-slate-800 flex items-center gap-3">
+                                            <span className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center shadow-md shadow-emerald-100"><i className="fas fa-truck-loading"></i></span>
+                                            {t('inv.inc.title')}
+                                        </h2>
+                                        {canManageInventory && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsIncomingPermsModalOpen(true)}
+                                                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-all cursor-pointer shrink-0"
+                                            >
+                                                <i className="fas fa-user-shield text-emerald-400"></i>
+                                                <span>{language === 'en' ? 'Authorized Staff' : 'صلاحيات إضافة الوارد'}</span>
+                                                <span className="bg-emerald-500/25 text-emerald-200 px-1.5 py-0.5 rounded-md font-mono text-[10px]">
+                                                    {employees.filter(emp => Array.isArray(emp.permissions) && emp.permissions.includes('inventory_incoming')).length}
+                                                </span>
+                                            </button>
+                                        )}
+                                    </div>
                                     <form onSubmit={handleIncomingSubmit} className="space-y-6">
                                         <div className="grid grid-cols-2 gap-4">
-                                            <select 
-                                                className="col-span-2 w-full bg-slate-50 border border-slate-200 rounded-xl p-4 outline-none font-bold text-slate-700 focus:ring-2 focus:ring-emerald-200 transition-all"
-                                                value={incMaterial}
-                                                onChange={e => {
-                                                    const next = e.target.value;
-                                                    setIncMaterial(next);
-                                                    const mObj = materials.find(m => m.name === next);
-                                                    if (mObj) {
-                                                        setIncGenericName(mObj.genericName || '');
-                                                        if (mObj.physicalState) setIncPhysicalState(mObj.physicalState);
-                                                        if (mObj.purpose) setIncPurpose(mObj.purpose);
-                                                    } else {
-                                                        setIncGenericName('');
-                                                    }
-                                                }}
-                                            >
-                                                <option value="">...</option>
-                                                {materials.map(m => <option key={m.id} value={m.name}>{m.name}</option>)}
-                                            </select>
+                                            <div className="col-span-2 space-y-2">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <label className="text-xs font-bold text-slate-500">
+                                                        {language === 'en' ? 'Select Material' : 'اختر المادة / الصنف'}
+                                                    </label>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setIsQuickAddMatOpen(prev => !prev)}
+                                                        className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                                                    >
+                                                        <i className={`fas ${isQuickAddMatOpen ? 'fa-times' : 'fa-plus'}`}></i>
+                                                        <span>{isQuickAddMatOpen ? (language === 'en' ? 'Cancel' : 'إلغاء') : (language === 'en' ? 'New Material' : 'مادة جديدة غير موجودة')}</span>
+                                                    </button>
+                                                </div>
+                                                {isQuickAddMatOpen && (
+                                                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-2.5">
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                            <input
+                                                                type="text"
+                                                                className="bg-white border border-emerald-200 rounded-lg px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-200"
+                                                                placeholder={language === 'en' ? 'New material name (e.g. Contrast 50ml)' : 'اسم المادة الجديدة (مثال: Contrast 50ml)'}
+                                                                value={quickMatName}
+                                                                onChange={e => setQuickMatName(e.target.value)}
+                                                            />
+                                                            <input
+                                                                type="text"
+                                                                className="bg-white border border-emerald-200 rounded-lg px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-200"
+                                                                placeholder={language === 'en' ? 'Generic Name (optional)' : 'الاسم العلمي Generic Name (اختياري)'}
+                                                                value={quickMatGenericName}
+                                                                onChange={e => setQuickMatGenericName(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div className="flex justify-end">
+                                                            <button
+                                                                type="button"
+                                                                disabled={savingQuickMat || !quickMatName.trim()}
+                                                                onClick={handleQuickAddMaterial}
+                                                                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                                            >
+                                                                <i className={`fas ${savingQuickMat ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>
+                                                                <span>{language === 'en' ? 'Add & Select' : 'إضافة الصنف واختياره'}</span>
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                                <select 
+                                                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-4 outline-none font-bold text-slate-700 focus:ring-2 focus:ring-emerald-200 transition-all"
+                                                    value={incMaterial}
+                                                    onChange={e => {
+                                                        const next = e.target.value;
+                                                        setIncMaterial(next);
+                                                        const mObj = materials.find(m => m.name === next);
+                                                        if (mObj) {
+                                                            setIncGenericName(mObj.genericName || '');
+                                                            if (mObj.physicalState) setIncPhysicalState(mObj.physicalState);
+                                                            if (mObj.purpose) setIncPurpose(mObj.purpose);
+                                                        } else {
+                                                            setIncGenericName('');
+                                                        }
+                                                    }}
+                                                >
+                                                    <option value="">...</option>
+                                                    {materials.map(m => <option key={m.id} value={m.name}>{m.name}</option>)}
+                                                </select>
+                                            </div>
                                             <div className="col-span-2 md:col-span-1">
                                                 <label className="block text-xs font-bold text-slate-500 mb-1">{t('inv.inc.qty')}</label>
                                                 <input type="number" className="w-full bg-slate-50 border border-slate-200 rounded-xl p-4 font-bold outline-none focus:ring-2 focus:ring-emerald-200 transition-all" value={incQuantity} onChange={e => setIncQuantity(e.target.value)} placeholder="0" />
@@ -4719,14 +4898,21 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
 
                                                 {/* Content */}
                                                 <div className="p-5 flex-1 flex flex-col">
-                                                    <div className="flex justify-between items-start mb-4">
-                                                        <h4 className="font-bold text-slate-800 text-lg truncate pr-2" title={inv.material}>{inv.material}</h4>
+                                                    <div className="flex justify-between items-start mb-3">
+                                                        <div className="min-w-0 pr-2">
+                                                            <h4 className="font-bold text-slate-800 text-lg truncate" title={inv.material}>{inv.material}</h4>
+                                                            {(inv.genericName || inv.batchLabel) && (
+                                                                <p className="text-[11px] font-bold text-indigo-600 truncate mt-0.5" title={[inv.genericName, inv.batchLabel].filter(Boolean).join(' • ')}>
+                                                                    {[inv.genericName, inv.batchLabel].filter(Boolean).join(' • ')}
+                                                                </p>
+                                                            )}
+                                                        </div>
                                                         <div className="w-8 h-8 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-500 font-bold text-sm shrink-0 border border-emerald-100">
                                                             <i className="fas fa-arrow-down"></i>
                                                         </div>
                                                     </div>
                                                     
-                                                    <div className="mt-auto space-y-3">
+                                                    <div className="mt-auto space-y-2.5">
                                                         <div className="flex items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-100">
                                                             <span className="text-xs font-bold text-slate-500">{t('inv.inc.qty')}</span>
                                                             <span className="text-xl font-black text-emerald-600">+{inv.quantityAdded}</span>
@@ -4738,6 +4924,15 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                                 <span>Exp: <span className="font-mono">{inv.expiryDate}</span></span>
                                                             </div>
                                                         )}
+
+                                                        <div
+                                                            className="flex items-center gap-2 text-xs font-bold text-slate-700 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200/80"
+                                                            title={inv.createdByEmail || inv.createdBy || ''}
+                                                        >
+                                                            <i className="fas fa-user-check text-emerald-600 shrink-0"></i>
+                                                            <span className="text-slate-500 shrink-0">{language === 'en' ? 'Added by:' : 'أضافه:'}</span>
+                                                            <span className="truncate font-black text-slate-800">{inv.createdBy || (language === 'en' ? 'Unknown' : 'غير محدد')}</span>
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </div>
@@ -6707,6 +6902,118 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                     >
                                         <i className={`fas ${savingBatches ? 'fa-spinner fa-spin' : 'fa-save'}`}></i>
                                         <span>{language === 'en' ? 'Save Batches' : 'حفظ الشركات والدفعات'}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
+
+                {/* Employee Incoming Stock Permissions Modal */}
+                {isIncomingPermsModalOpen && canManageInventory && (() => {
+                    const q = incomingPermsSearch.trim().toLowerCase();
+                    const filteredEmps = employees.filter(emp => {
+                        if (!q) return true;
+                        return (emp.name || '').toLowerCase().includes(q) || (emp.email || '').toLowerCase().includes(q);
+                    });
+                    const authorizedCount = employees.filter(emp => Array.isArray(emp.permissions) && emp.permissions.includes('inventory_incoming')).length;
+
+                    return (
+                        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" dir={dir}>
+                            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden border border-slate-200">
+                                <div className="px-6 py-4 bg-gradient-to-l from-emerald-700 to-slate-900 text-white flex items-center justify-between">
+                                    <div>
+                                        <h3 className="text-base font-black flex items-center gap-2">
+                                            <i className="fas fa-user-shield text-emerald-300"></i>
+                                            <span>{language === 'en' ? 'Incoming Stock Permissions' : 'تحديد الموظفين المصرح لهم بإضافة الوارد والمواد'}</span>
+                                        </h3>
+                                        <p className="text-[11px] text-emerald-100 font-bold mt-0.5">
+                                            {language === 'en'
+                                                ? `${authorizedCount} employee(s) allowed to add incoming stock and new materials`
+                                                : `المصرح لهم حالياً: ${authorizedCount} موظف (المشرفون والمديرون لديهم الصلاحية دائماً)`}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setIsIncomingPermsModalOpen(false); setIncomingPermsSearch(''); }}
+                                        className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer"
+                                    >
+                                        <i className="fas fa-times"></i>
+                                    </button>
+                                </div>
+
+                                <div className="p-4 border-b border-slate-100 bg-slate-50">
+                                    <div className="relative">
+                                        <i className="fas fa-search absolute right-3 top-3 text-slate-400 text-xs"></i>
+                                        <input
+                                            type="text"
+                                            value={incomingPermsSearch}
+                                            onChange={e => setIncomingPermsSearch(e.target.value)}
+                                            placeholder={language === 'en' ? 'Search employee name or email...' : 'ابحث باسم الموظف أو البريد الإلكتروني...'}
+                                            className="w-full bg-white border border-slate-200 rounded-xl py-2.5 pr-9 pl-4 text-xs font-bold outline-none focus:ring-2 focus:ring-emerald-200"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="p-4 overflow-y-auto flex-1 space-y-2">
+                                    {filteredEmps.length === 0 ? (
+                                        <div className="py-10 text-center text-xs font-bold text-slate-400">
+                                            {language === 'en' ? 'No matching employees found' : 'لا يوجد موظفون مطابقون للبحث'}
+                                        </div>
+                                    ) : (
+                                        filteredEmps.map(emp => {
+                                            const hasPerm = Array.isArray(emp.permissions) && emp.permissions.includes('inventory_incoming');
+                                            const isToggling = togglingPermEmpId === emp.id;
+                                            return (
+                                                <div
+                                                    key={emp.id}
+                                                    className={`flex items-center justify-between gap-3 p-3 rounded-2xl border transition-all ${
+                                                        hasPerm ? 'bg-emerald-50/60 border-emerald-200' : 'bg-white border-slate-200'
+                                                    }`}
+                                                >
+                                                    <div className="min-w-0">
+                                                        <div className="text-sm font-black text-slate-800 truncate">{emp.name || emp.email}</div>
+                                                        <div className="text-[11px] font-bold text-slate-500 truncate">{emp.email}</div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        disabled={isToggling}
+                                                        onClick={() => handleToggleIncomingPerm(emp)}
+                                                        className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shrink-0 transition-all cursor-pointer disabled:opacity-60 ${
+                                                            hasPerm
+                                                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300'
+                                                        }`}
+                                                    >
+                                                        {isToggling ? (
+                                                            <i className="fas fa-spinner fa-spin"></i>
+                                                        ) : (
+                                                            <i className={`fas ${hasPerm ? 'fa-check-circle' : 'fa-plus-circle'}`}></i>
+                                                        )}
+                                                        <span>
+                                                            {hasPerm
+                                                                ? (language === 'en' ? 'Allowed' : 'مصرّح له')
+                                                                : (language === 'en' ? 'Grant' : 'منح الصلاحية')}
+                                                        </span>
+                                                    </button>
+                                                </div>
+                                            );
+                                        })
+                                    )}
+                                </div>
+
+                                <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+                                    <span className="text-[11px] font-bold text-slate-500">
+                                        {language === 'en'
+                                            ? 'Authorized staff can add incoming stock & new materials, and their name is stamped on each invoice.'
+                                            : 'الموظف المصرّح له يستطيع إضافة الوارد والأصناف الجديدة ويظهر اسمه تلقائياً على كل فاتورة.'}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setIsIncomingPermsModalOpen(false); setIncomingPermsSearch(''); }}
+                                        className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shrink-0 cursor-pointer"
+                                    >
+                                        {language === 'en' ? 'Done' : 'تم'}
                                     </button>
                                 </div>
                             </div>

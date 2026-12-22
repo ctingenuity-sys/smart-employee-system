@@ -31,6 +31,7 @@ import {
 import { useLanguage } from '../../contexts/LanguageContext';
 import {
     aggregateModalitiesAcrossReports,
+    analyzeAbsenceRisk,
     analyzeScheduleCoverage,
     CategoryFilterKey,
     CategoryTargetsMap,
@@ -49,6 +50,7 @@ import {
 } from '../../utils/coverageAnalytics';
 import { printCoverageReport } from '../../utils/schedulePrintGenerators';
 import ModalityDetailModal, { AvailableModalityOption } from './ModalityDetailModal';
+import AbsenceRiskModal from './AbsenceRiskModal';
 import { DaySolutionApplyPayload } from './ApplySolutionModal';
 import RebalanceScheduleModal from './RebalanceScheduleModal';
 import {
@@ -150,6 +152,7 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
     const [monthTableFilter, setMonthTableFilter] = useState<'all' | 'shortage'>('all');
     const [showRebalanceModal, setShowRebalanceModal] = useState(false);
+    const [showAbsenceRiskModal, setShowAbsenceRiskModal] = useState(false);
 
     const [showPrintModal, setShowPrintModal] = useState(false);
     const [printScope, setPrintScope] = useState<ScopeMode>('month');
@@ -409,6 +412,25 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
         () => aggregateModalitiesAcrossReports(reports),
         [reports]
     );
+
+    const absenceRiskReport = useMemo(() => {
+        const scopeReports =
+            scope === 'day'
+                ? activeDayReport
+                    ? [activeDayReport]
+                    : []
+                : scope === 'week'
+                ? activeWeek?.days || []
+                : reports;
+        return analyzeAbsenceRisk({
+            allReports: reports,
+            unfilteredReports: allRolesReports,
+            scopeReports,
+            categoryFilter,
+            allRules: modalityRules,
+            isAr,
+        });
+    }, [reports, allRolesReports, scope, activeDayReport, activeWeek, categoryFilter, modalityRules, isAr]);
 
     const availableModalities = useMemo<AvailableModalityOption[]>(() => {
         return monthModalitySummary.map(m => ({
@@ -754,6 +776,21 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                         <option value="extended_only">{isAr ? 'الورديات الممتدة (+ جدول الجمع)' : 'Extended Shifts (+ Friday)'}</option>
                     </select>
 
+                    <button
+                        type="button"
+                        onClick={() => setShowAbsenceRiskModal(true)}
+                        className="print:hidden inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        title={isAr ? 'اكتشاف الأوقات والأقسام التي لو غاب فيها موظف واحد يحصل عجز فوراً' : 'Detect slots where a single absence triggers a deficit'}
+                    >
+                        <i className="fas fa-shield-halved"></i>
+                        <span>{isAr ? 'مخاطر الغياب (لو غاب 1)' : 'Absence Risk'}</span>
+                        {absenceRiskReport.spofHours > 0 && (
+                            <span className="bg-white/25 text-white px-1.5 py-0.5 rounded font-mono text-[10px]">
+                                {absenceRiskReport.spofHours}h
+                            </span>
+                        )}
+                    </button>
+
                     {onApplyRebalance && (
                         <button
                             type="button"
@@ -846,6 +883,58 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     );
                 })}
             </div>
+
+            {/* Automatic Absence Risk / Fragility Summary Strip */}
+            {(absenceRiskReport.spofHours > 0 || absenceRiskReport.alreadyShortHours > 0) && (
+                <div className="print:hidden rounded-xl border border-amber-200 bg-gradient-to-l from-amber-50/90 via-orange-50/50 to-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                        <span className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                            <i className="fas fa-triangle-exclamation"></i>
+                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs font-black text-slate-900 flex flex-wrap items-center gap-2">
+                                <span>
+                                    {isAr
+                                        ? `تنبيه مخاطر الغياب (${scope === 'day' ? 'اليوم' : scope === 'week' ? 'الأسبوع' : 'الشهر'}):`
+                                        : `Absence Risk Alert (${scope}):`}
+                                </span>
+                                {absenceRiskReport.spofHours > 0 && (
+                                    <span className="text-[11px] font-black text-amber-800 bg-amber-100 px-2 py-0.5 rounded font-mono">
+                                        {isAr
+                                            ? `${absenceRiskReport.spofHours} ساعة على الحافة (لو غاب 1 يحصل عجز)`
+                                            : `${absenceRiskReport.spofHours}h fragile (1 absence away)`}
+                                    </span>
+                                )}
+                                {absenceRiskReport.alreadyShortHours > 0 && (
+                                    <span className="text-[11px] font-black text-rose-700 bg-rose-100 px-2 py-0.5 rounded font-mono">
+                                        {isAr
+                                            ? `${absenceRiskReport.alreadyShortHours} ساعة عجز حالي`
+                                            : `${absenceRiskReport.alreadyShortHours}h current deficit`}
+                                    </span>
+                                )}
+                            </div>
+                            {absenceRiskReport.keyStaff.length > 0 && (
+                                <p className="text-[11px] font-bold text-slate-600 truncate">
+                                    {isAr ? 'أكثر الموظفين تأثيراً عند الغياب: ' : 'Highest single-absence impact: '}
+                                    <span className="text-slate-900">
+                                        {absenceRiskReport.keyStaff
+                                            .slice(0, 3)
+                                            .map(s => `${s.name} (${s.criticalHours}h)`)
+                                            .join(' · ')}
+                                    </span>
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setShowAbsenceRiskModal(true)}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shrink-0 cursor-pointer transition-colors"
+                    >
+                        {isAr ? 'عرض الأوقات الحرجة والبدلاء' : 'Inspect Risks & Backups'}
+                    </button>
+                </div>
+            )}
 
             {/* Per-Category Readiness Summary Strip (Click any role card to isolate it) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
@@ -2727,6 +2816,25 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     dir={dir === 'rtl' ? 'rtl' : 'ltr'}
                 />
             )}
+
+            {/* Absence Risk / Single-Point-of-Failure Analysis Modal */}
+            <AbsenceRiskModal
+                isOpen={showAbsenceRiskModal}
+                onClose={() => setShowAbsenceRiskModal(false)}
+                riskReport={absenceRiskReport}
+                scope={scope}
+                onChangeScope={setScope}
+                categoryFilter={categoryFilter}
+                onChangeCategory={setCategoryFilter}
+                visibleCategories={visibleCategories}
+                onJumpToModality={(unitKey, date, hour) => {
+                    setSelectedDate(date);
+                    setSelectedHour(hour);
+                    setActiveModalityKey(unitKey);
+                }}
+                isAr={isAr}
+                dir={dir === 'rtl' ? 'rtl' : 'ltr'}
+            />
         </div>
     );
 };

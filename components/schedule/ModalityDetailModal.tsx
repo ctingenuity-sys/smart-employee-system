@@ -15,12 +15,14 @@ import {
 } from 'recharts';
 import {
     analyzeModalityDeepDive,
+    canCrossCover,
     DailyCoverageReport,
     DeficitSolution,
     formatHour12Compact,
     getDefaultTimeRulesForModality,
     getEffectiveTimeRules,
     getModalityMeta,
+    isIsolatedUnit,
     ModalityHourlyPoint,
     ModalityKey,
     ModalityTimeRule,
@@ -370,9 +372,15 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
         return list;
     }, [availableModalities, modalityKey, deepDive.meta.ar]);
 
+    const isCurrentUnitIsolated = useMemo(
+        () => isIsolatedUnit(modalityKey, deepDive.meta.ar),
+        [modalityKey, deepDive.meta.ar]
+    );
+
     const backupUnitChoices = useMemo<AvailableModalityOption[]>(() => {
-        return switcherOptions.filter(m => m.key !== modalityKey);
-    }, [switcherOptions, modalityKey]);
+        if (isCurrentUnitIsolated) return [];
+        return switcherOptions.filter(m => canCrossCover(m.key, modalityKey, m.labelAr, deepDive.meta.ar));
+    }, [switcherOptions, modalityKey, deepDive.meta.ar, isCurrentUnitIsolated]);
 
     const unitLabelByKey = useMemo(() => {
         const map: Record<string, string> = {};
@@ -850,7 +858,16 @@ export const ModalityDetailModal: React.FC<ModalityDetailModalProps> = ({
                                                     </div>
                                                 </div>
 
-                                                {backupUnitChoices.length > 0 && (
+                                                {isCurrentUnitIsolated ? (
+                                                    <div className="pt-1.5 border-t border-slate-100 flex items-center gap-1.5 text-[10px] font-bold text-slate-500">
+                                                        <i className="fas fa-lock text-slate-400"></i>
+                                                        <span>
+                                                            {isAr
+                                                                ? 'قسم مستقل: لا يقبل تغطية من أقسام أخرى ولا يغطي غيره.'
+                                                                : 'Standalone unit: cross-coverage to/from other units is disabled.'}
+                                                        </span>
+                                                    </div>
+                                                ) : backupUnitChoices.length > 0 && (
                                                     <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
                                                         <span className="text-[10px] font-bold text-slate-500 me-1">
                                                             {isAr

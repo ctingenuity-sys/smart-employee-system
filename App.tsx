@@ -330,7 +330,7 @@ const AppRoutes: React.FC = () => {
           <Route path="/radiology-logbook" element={<ProtectedRoute requiredPermission="radiology_log"><StandaloneRadiologyLogbook /></ProtectedRoute>} />
           <Route path="/safety-forms" element={<ProtectedRoute requiredPermission="safety_forms"><SafetyFormsPage /></ProtectedRoute>} />
           <Route path="/communications" element={<ProtectedRoute requiredPermission="communications"><CommunicationPage /></ProtectedRoute>} />
-          <Route path="/inventory" element={<ProtectedRoute requiredPermission={['inventory', 'custody_distribution', 'my_custody']}><InventoryPage /></ProtectedRoute>} />
+          <Route path="/inventory" element={<ProtectedRoute requiredPermission={['inventory', 'custody_distribution', 'my_custody', 'inventory_incoming']}><InventoryPage /></ProtectedRoute>} />
           <Route path="/cath-lab-usage" element={<ProtectedRoute allowedRoles={[UserRole.CATH_LAB, UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER, UserRole.USER, UserRole.DOCTOR, 'cath_lab', 'cath', 'cathlab']} requiredPermission="catheter_supplies"><CathLabUsage /></ProtectedRoute>} />
           <Route path="/tasks" element={<ProtectedRoute requiredPermission="tasks"><TasksPage /></ProtectedRoute>} />
           <Route path="/tech-support" element={<ProtectedRoute requiredPermission="tech_support"><TechSupportPage /></ProtectedRoute>} />

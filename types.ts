@@ -674,6 +674,8 @@ export interface Invoice {
   lotNumber?: string;
   imageUrl?: string | null;
   createdBy?: string;
+  createdByEmail?: string | null;
+  createdById?: string | null;
   isCorrection?: boolean;
   imagePurged?: boolean;
   imagePurgedAt?: any;

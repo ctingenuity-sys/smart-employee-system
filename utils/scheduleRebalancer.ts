@@ -14,12 +14,14 @@ import {
 import { normalizeStaffName } from './staffUtils';
 import {
     analyzeScheduleCoverage,
+    canCrossCover,
     CategoryTargetsMap,
     classifyModalityEntries,
     computeModalityShortageSummary,
     DailyCoverageReport,
     getEffectiveTimeRules,
     getModalityMeta,
+    isIsolatedUnit,
     isNightTimingLabel,
     mapJobCategoryToGroup,
     ModalityKey,
@@ -643,9 +645,10 @@ export function generateScheduleRebalancePlan(
                     if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
                 });
                 resolved.sharedFromUnits.forEach(bk => {
-                    if (bk === mKey) return;
+                    if (!canCrossCover(bk, mKey)) return;
                     const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
-                    (backupEntry?.staffShifts || []).forEach(sh => {
+                    if (!backupEntry || !canCrossCover(bk, mKey, backupEntry.labelAr)) return;
+                    (backupEntry.staffShifts || []).forEach(sh => {
                         if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
                     });
                 });
@@ -898,6 +901,8 @@ export function generateScheduleRebalancePlan(
                 .filter(cand => {
                     if (usedGeneralStaffKeys.has(cand.staffKey)) return false;
                     if (cand.modalityKeys.includes(task.modalityKey)) return false;
+                    if (isIsolatedUnit(task.modalityKey, meta.ar)) return false;
+                    if (cand.modalityKeys.some(dk => !canCrossCover(dk, task.modalityKey, cand.containerTitle, meta.ar))) return false;
                     if (!isCompatibleCategory(cand.category, task.neededCat)) return false;
                     return true;
                 })
@@ -1056,14 +1061,19 @@ export function generateScheduleRebalancePlan(
                         if (sh.startMin < he && sh.endMin > hs) seen.add(sh.staffKey);
                     });
                     resolved.sharedFromUnits.forEach(bk => {
-                        if (bk === mKey) return;
-                        (dayModMap.get(bk)?.staffShifts || []).forEach(sh => {
+                        if (!canCrossCover(bk, mKey, undefined, targetMeta.ar)) return;
+                        const bEntry = dayModMap.get(bk);
+                        if (!bEntry || !canCrossCover(bk, mKey, bEntry.labelAr, targetMeta.ar)) return;
+                        (bEntry.staffShifts || []).forEach(sh => {
                             if (sh.startMin < he && sh.endMin > hs) seen.add(sh.staffKey);
                         });
                     });
                     if (seen.size < resolved.target) deficitHours.push(h);
                 }
                 if (deficitHours.length === 0) continue;
+
+                // Isolated units cannot receive cross-unit coverage from other departments
+                if (isIsolatedUnit(mKey, targetMeta.ar)) continue;
 
                 // Look for an Extended Schedule staff member working this day in a SURPLUS unit during deficitHours
                 const extDonor = input.extendedSchedule.entries
@@ -1075,6 +1085,7 @@ export function generateScheduleRebalancePlan(
                         if (!isCompatibleCategory(cat, neededCat)) return null;
                         const donorKeys = classifyModalityEntries(dayAssign.location || '', 'extended').map(e => e.key);
                         if (donorKeys.includes(mKey)) return null;
+                        if (donorKeys.some(dk => !canCrossCover(dk, mKey, dayAssign.location, targetMeta.ar))) return null;
                         const win = parseWindowHours(`${dayAssign.startTime}-${dayAssign.endTime}`);
                         const coveredDef = deficitHours.filter(h => overlapsHour(win, h));
                         if (coveredDef.length === 0) return null;

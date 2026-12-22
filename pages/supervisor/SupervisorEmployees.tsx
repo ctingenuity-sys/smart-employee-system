@@ -41,6 +41,7 @@ const ALL_PERMISSIONS = [
     { key: 'inventory', label: 'المخزون (Inventory)' },
     { key: 'my_custody', label: 'عهدتي (My Custody)' },
     { key: 'custody_distribution', label: 'توزيع العهد (Custody Distribution)' },
+    { key: 'inventory_incoming', label: 'إضافة وارد / مواد جديدة (Add Incoming Stock)' },
     { key: 'catheter_supplies', label: 'مستلزمات القسطرة (Cath-Lab Supplies)' },
     { key: 'radiology_log', label: 'سجل الأشعة المستقل (Radiology Logbook)' },
     { key: 'safety_forms', label: 'نماذج السلامة والتعقيم (HazMat & Probe Log)' },
@@ -680,7 +681,7 @@ const SupervisorEmployees: React.FC = () => {
             const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, password);
             const newUserId = userCredential.user.uid;
             
-            const defaultUserPerms = ALL_PERMISSIONS.filter(p => !p.key.startsWith('sup_') && p.key !== 'custody_distribution' && p.key !== 'safety_forms').map(p => p.key);
+            const defaultUserPerms = ALL_PERMISSIONS.filter(p => !p.key.startsWith('sup_') && p.key !== 'custody_distribution' && p.key !== 'inventory_incoming' && p.key !== 'safety_forms').map(p => p.key);
             const defaultSupPerms = ALL_PERMISSIONS.map(p => p.key);
             const assignedPermissions = ['supervisor', 'manager', 'admin'].includes(newUserRole) ? defaultSupPerms : defaultUserPerms;
 

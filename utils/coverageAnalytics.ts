@@ -265,6 +265,30 @@ export const MODALITY_META_MAP: Record<string, ModalityMeta> = RADIOLOGY_MODALIT
     {} as Record<string, ModalityMeta>
 );
 
+// Standalone / isolated departments: no cross-coverage allowed to OR from any other unit (nor between each other)
+export const isIsolatedUnit = (key?: ModalityKey | string, label?: string): boolean => {
+    const k = (key || '').toLowerCase();
+    if (k === 'mri' || k === 'ct' || k === 'cath' || k === 'reception') return true;
+    const normalized = `${k} ${label || ''}`.toLowerCase().replace(/[_:/-]+/g, ' ');
+    return (
+        /\b(mri|ct|cath|cathlab|cath lab|cleaner|cleaners|cleaning|housekeeping|janitor|reception|services|service)\b/.test(normalized) ||
+        /رنين|مقطع|مقطعي|قسطر|كاثلاب|نظاف|عامل|عمال|استقبال|خدمات|خدمه|خدمة/.test(normalized)
+    );
+};
+
+export const canCrossCover = (
+    sourceKey?: ModalityKey | string,
+    targetKey?: ModalityKey | string,
+    sourceLabel?: string,
+    targetLabel?: string
+): boolean => {
+    if (!sourceKey || !targetKey || sourceKey === targetKey) return false;
+    if (isIsolatedUnit(sourceKey, sourceLabel) || isIsolatedUnit(targetKey, targetLabel)) {
+        return false;
+    }
+    return true;
+};
+
 const CUSTOM_UNIT_PALETTE = [
     '#0369a1',
     '#6d28d9',
@@ -524,7 +548,7 @@ export const getDefaultTimeRulesForModality = (key: ModalityKey): ModalityTimeRu
             return [
                 mk('m', 'صباح', 8, 16, 1, 'sat_thu'),
                 mk('e', 'مساء', 16, 23, 1, 'sat_thu'),
-                mk('n', 'ليل (شفت مشترك)', 23, 8, 0, 'sat_thu'),
+                mk('n', 'ليل (مستقل)', 23, 8, 0, 'sat_thu'),
                 mk('fri', 'الجمعة', 0, 24, 1, 'friday'),
             ];
         case 'mri':
@@ -2229,10 +2253,15 @@ const buildDeficitSolutionsForDay = (
     const solutions: DeficitSolution[] = [];
     const currentModKeys = new Set(staffList.map(s => s.staffKey));
 
-    // Only suggest clinical/relevant roles for clinical modalities (except reception)
-    const isClinicalMod = modalityKey !== 'reception';
+    // Strictly match role families and never cross-suggest between Cleaner, Reception/Services, and clinical units
+    const lowerUnitLabel = `${modalityKey} ${meta.ar} ${meta.en}`.toLowerCase();
+    const isCleanerUnit = /cleaner|cleaning|housekeeping|janitor|نظاف|عامل|عمال/.test(lowerUnitLabel);
+    const isServicesUnit = /services|service|خدمات|خدمة|خدمه/.test(lowerUnitLabel);
+    const isReceptionUnit = modalityKey === 'reception' || /reception|استقبال/.test(lowerUnitLabel);
+    const isClinicalMod = !isCleanerUnit && !isReceptionUnit && !isServicesUnit;
     const isEligibleCategory = (cat: StaffCategoryKey) => {
-        if (modalityKey === 'reception') return cat === 'reception' || cat === 'other';
+        if (isCleanerUnit) return cat === 'worker';
+        if (isReceptionUnit || isServicesUnit) return cat === 'reception';
         if (modalityKey === 'usg') return cat === 'usg' || cat === 'tech_pool' || cat === 'doctor';
         if (isClinicalMod) return cat === 'tech_pool' || cat === 'usg';
         return true;
@@ -2245,8 +2274,10 @@ const buildDeficitSolutionsForDay = (
     const experiencedOff = eligibleOff.filter(o => frequentStaffKeys.has(o.staffKey));
     const orderedOff = [...experiencedOff, ...eligibleOff.filter(o => !frequentStaffKeys.has(o.staffKey))];
 
-    // Precompute other active modalities on this day for surplus/rotation lookup
-    const otherModalities = (dayReport.modalityBreakdown || []).filter(m => m.key !== modalityKey);
+    // Precompute other active modalities on this day for surplus/rotation lookup (strictly excluding isolated units)
+    const otherModalities = (dayReport.modalityBreakdown || []).filter(m =>
+        canCrossCover(m.key, modalityKey, m.labelAr, meta.ar)
+    );
 
     shortageWindows.forEach((win, winIdx) => {
         const wStartMin = win.startHour * 60;
@@ -2769,9 +2800,10 @@ export function computeModalityShortageSummary(
             });
             if (resolved.sharedFromUnits.length > 0) {
                 resolved.sharedFromUnits.forEach(bk => {
-                    if (bk === modalityKey) return;
+                    if (!canCrossCover(bk, modalityKey)) return;
                     const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
-                    (backupEntry?.staffShifts || []).forEach(sh => {
+                    if (!backupEntry || !canCrossCover(bk, modalityKey, backupEntry.labelAr)) return;
+                    (backupEntry.staffShifts || []).forEach(sh => {
                         if (sh.startMin < hEnd && sh.endMin > hStart) seen.add(sh.staffKey);
                     });
                 });
@@ -2831,12 +2863,12 @@ export function analyzeModalityDeepDive(params: {
                 }
             });
 
-            // Include optional shared backup coverage configured by the user (e.g. Night Shift covers CT at night)
+            // Include optional shared backup coverage configured by the user (strictly respecting isolated units)
             if (resolved.sharedFromUnits.length > 0) {
                 resolved.sharedFromUnits.forEach(bk => {
-                    if (bk === modalityKey) return;
+                    if (!canCrossCover(bk, modalityKey, undefined, meta.ar)) return;
                     const backupEntry = (rep.modalityBreakdown || []).find(m => m.key === bk);
-                    if (!backupEntry) return;
+                    if (!backupEntry || !canCrossCover(bk, modalityKey, backupEntry.labelAr, meta.ar)) return;
                     (backupEntry.staffShifts || []).forEach(sh => {
                         if (sh.startMin < hEnd && sh.endMin > hStart && !seen.has(sh.staffKey)) {
                             seen.set(sh.staffKey, {
@@ -3003,5 +3035,686 @@ export function analyzeModalityDeepDive(params: {
         monthSummary: summarizeModalityDays(days, modalityKey, rules, meta.ar),
     };
 }
+
+// --- Absence Risk & Single-Point-of-Failure (SPOF) Analysis ---
+
+export interface AbsenceRiskStaffRef {
+    staffKey: string;
+    name: string;
+    category: StaffCategoryKey;
+}
+
+export interface AbsenceRiskBackupCandidate {
+    staffKey: string;
+    name: string;
+    category: StaffCategoryKey;
+    source: 'off' | 'surplus';
+    fromUnit?: string;
+    experienced?: boolean;
+}
+
+export interface AbsenceFragileWindow {
+    id: string;
+    date: string;
+    dayOfWeek: number;
+    dayMode: DayModeType;
+    unitKey: string;
+    unitLabelAr: string;
+    unitLabelEn: string;
+    unitColor: string;
+    isCategoryLevel: boolean;
+    startHour: number;
+    endHour: number;
+    durationHours: number;
+    label: string;
+    minCount: number;
+    target: number;
+    status: 'already_short' | 'spof';
+    soleStaff: AbsenceRiskStaffRef[];
+    suggestedBackups: AbsenceRiskBackupCandidate[];
+}
+
+export interface KeyStaffRiskEntry {
+    staffKey: string;
+    name: string;
+    category: StaffCategoryKey;
+    criticalHours: number;
+    criticalDays: number;
+    affectedUnits: { key: string; labelAr: string; labelEn: string; color: string; hours: number }[];
+    sampleWindows: {
+        date: string;
+        label: string;
+        unitKey: string;
+        unitLabelAr: string;
+        unitLabelEn: string;
+        isCategoryLevel: boolean;
+        ratio: string;
+        startHour: number;
+    }[];
+}
+
+export interface AbsenceRiskDaySummary {
+    date: string;
+    dayOfWeek: number;
+    spofHours: number;
+    alreadyShortHours: number;
+    affectedUnitsCount: number;
+}
+
+export interface AbsenceRiskReport {
+    totalEvaluatedHours: number;
+    alreadyShortHours: number;
+    spofHours: number;
+    safeHours: number;
+    riskPct: number;
+    categorySpofWindows: AbsenceFragileWindow[];
+    unitSpofWindows: AbsenceFragileWindow[];
+    alreadyShortWindows: AbsenceFragileWindow[];
+    keyStaff: KeyStaffRiskEntry[];
+    riskiestDays: AbsenceRiskDaySummary[];
+}
+
+const formatWindowLabelArEn = (startHour: number, endHour: number, isAr: boolean): string => {
+    const startLbl = formatHour12Compact(startHour, isAr);
+    const endLbl = formatHour12Compact(endHour % 24, isAr);
+    return `${startLbl} – ${endLbl}`;
+};
+
+export function analyzeAbsenceRisk(params: {
+    allReports: DailyCoverageReport[];
+    unfilteredReports?: DailyCoverageReport[];
+    scopeReports: DailyCoverageReport[];
+    categoryFilter: CategoryFilterKey;
+    allRules: ModalityTimeRulesMap;
+    isAr?: boolean;
+}): AbsenceRiskReport {
+    const { allReports, unfilteredReports, scopeReports, categoryFilter, allRules, isAr = true } = params;
+    const baseReports = unfilteredReports && unfilteredReports.length > 0 ? unfilteredReports : allReports;
+
+    if (scopeReports.length === 0) {
+        return {
+            totalEvaluatedHours: 0,
+            alreadyShortHours: 0,
+            spofHours: 0,
+            safeHours: 0,
+            riskPct: 0,
+            categorySpofWindows: [],
+            unitSpofWindows: [],
+            alreadyShortWindows: [],
+            keyStaff: [],
+            riskiestDays: [],
+        };
+    }
+
+    // Build experience, metadata, and role-presence indices from unfiltered reports so headcounts are always accurate
+    const unitExperience = new Map<string, Set<string>>();
+    const unitRolesMap = new Map<string, Set<StaffCategoryKey>>();
+    const unitMetaMap = new Map<string, { labelAr: string; labelEn: string; color: string }>();
+    const unfilteredByDate = new Map<string, DailyCoverageReport>();
+
+    baseReports.forEach(rep => {
+        unfilteredByDate.set(rep.date, rep);
+        (rep.modalityBreakdown || []).forEach(entry => {
+            if (!unitMetaMap.has(entry.key)) {
+                const meta = getModalityMeta(entry.key, entry.labelAr);
+                unitMetaMap.set(entry.key, {
+                    labelAr: entry.labelAr || meta.ar,
+                    labelEn: entry.labelEn || meta.en,
+                    color: entry.color || meta.color,
+                });
+            }
+            let set = unitExperience.get(entry.key);
+            if (!set) {
+                set = new Set<string>();
+                unitExperience.set(entry.key, set);
+            }
+            let rSet = unitRolesMap.get(entry.key);
+            if (!rSet) {
+                rSet = new Set<StaffCategoryKey>();
+                unitRolesMap.set(entry.key, rSet);
+            }
+            (entry.staffShifts || []).forEach(sh => {
+                set!.add(sh.staffKey);
+                rSet!.add(sh.category);
+            });
+        });
+    });
+
+    // Also include any modality keys that have rules configured
+    Object.keys(allRules || {}).forEach(k => {
+        if (!unitMetaMap.has(k)) {
+            const meta = getModalityMeta(k);
+            unitMetaMap.set(k, { labelAr: meta.ar, labelEn: meta.en, color: meta.color });
+        }
+    });
+
+    const activeModalityKeys = Array.from(unitMetaMap.keys()).filter(k => {
+        const rules = getEffectiveTimeRules(k, allRules);
+        return rules.some(r => r.minRequired > 0);
+    });
+
+    const unitBelongsToCategory = (modKey: string, cat: StaffCategoryKey): boolean => {
+        const roles = unitRolesMap.get(modKey);
+        const meta = unitMetaMap.get(modKey);
+        const text = `${modKey} ${meta?.labelAr || ''} ${meta?.labelEn || ''}`.toLowerCase();
+        const isCleanerUnit = /cleaner|cleaning|housekeeping|janitor|نظاف|عامل|عمال/.test(text);
+        const isReceptionOrServices =
+            modKey === 'reception' || /reception|services|service|استقبال|خدمات|خدمة|خدمه/.test(text);
+
+        if (cat === 'tech_pool') {
+            if (roles?.has('tech_pool')) return true;
+            return !isCleanerUnit && !isReceptionOrServices && modKey !== 'usg';
+        }
+        if (cat === 'usg') {
+            return modKey === 'usg' || Boolean(roles?.has('usg'));
+        }
+        if (cat === 'reception') {
+            return isReceptionOrServices || Boolean(roles?.has('reception'));
+        }
+        if (cat === 'worker') {
+            return isCleanerUnit || Boolean(roles?.has('worker'));
+        }
+        return Boolean(roles?.has(cat));
+    };
+
+    const relevantModalityKeys =
+        categoryFilter === 'all'
+            ? activeModalityKeys
+            : activeModalityKeys.filter(k => unitBelongsToCategory(k, categoryFilter));
+
+    // When a specific category has matching units (e.g. tech_pool), drive headline KPIs from those unit checks so totals match "All Categories"
+    const useUnitsForTotals = categoryFilter === 'all' || relevantModalityKeys.length > 0;
+
+    // When filtering a specific category, compute category-level fragility too
+    const catMeta = categoryFilter !== 'all'
+        ? STAFF_CATEGORIES.find(c => c.key === categoryFilter) || null
+        : null;
+
+    let totalEvaluatedHours = 0;
+    let alreadyShortHours = 0;
+    let spofHours = 0;
+    let safeHours = 0;
+
+    const categorySpofWindows: AbsenceFragileWindow[] = [];
+    const unitSpofWindows: AbsenceFragileWindow[] = [];
+    const alreadyShortWindows: AbsenceFragileWindow[] = [];
+
+    const dayRiskMap = new Map<string, { dayOfWeek: number; spofHours: number; alreadyShortHours: number; units: Set<string> }>();
+    const staffImpactMap = new Map<string, {
+        staffKey: string;
+        name: string;
+        category: StaffCategoryKey;
+        hours: number;
+        days: Set<string>;
+        units: Map<string, { key: string; labelAr: string; labelEn: string; color: string; hours: number }>;
+        samples: KeyStaffRiskEntry['sampleWindows'];
+    }>();
+
+    const recordStaffImpact = (
+        person: AbsenceRiskStaffRef,
+        date: string,
+        unitKey: string,
+        unitLabelAr: string,
+        unitLabelEn: string,
+        unitColor: string,
+        isCategoryLevel: boolean,
+        hoursCount: number,
+        winLabel: string,
+        ratio: string,
+        startHour: number
+    ) => {
+        let entry = staffImpactMap.get(person.staffKey);
+        if (!entry) {
+            entry = {
+                staffKey: person.staffKey,
+                name: person.name,
+                category: person.category,
+                hours: 0,
+                days: new Set<string>(),
+                units: new Map(),
+                samples: [],
+            };
+            staffImpactMap.set(person.staffKey, entry);
+        }
+        entry.hours += hoursCount;
+        entry.days.add(date);
+        const uPrev = entry.units.get(unitKey);
+        if (uPrev) uPrev.hours += hoursCount;
+        else entry.units.set(unitKey, { key: unitKey, labelAr: unitLabelAr, labelEn: unitLabelEn, color: unitColor, hours: hoursCount });
+        if (entry.samples.length < 12) {
+            entry.samples.push({
+                date,
+                label: winLabel,
+                unitKey,
+                unitLabelAr,
+                unitLabelEn,
+                isCategoryLevel,
+                ratio,
+                startHour,
+            });
+        }
+    };
+
+    const ensureDayRisk = (date: string, dayOfWeek: number) => {
+        let d = dayRiskMap.get(date);
+        if (!d) {
+            d = { dayOfWeek, spofHours: 0, alreadyShortHours: 0, units: new Set() };
+            dayRiskMap.set(date, d);
+        }
+        return d;
+    };
+
+    const buildOffBackups = (
+        rep: DailyCoverageReport,
+        targetCategory: StaffCategoryKey | null,
+        unitKey: string | null,
+        excludeKeys: Set<string>
+    ): AbsenceRiskBackupCandidate[] => {
+        const expSet = unitKey ? unitExperience.get(unitKey) : undefined;
+        const unitMeta = unitKey ? unitMetaMap.get(unitKey) : undefined;
+        const uText = `${unitKey || ''} ${unitMeta?.labelAr || ''} ${unitMeta?.labelEn || ''}`.toLowerCase();
+        const isCleanerUnit = /cleaner|cleaning|housekeeping|janitor|نظاف|عامل|عمال/.test(uText);
+        const isReceptionOrServices =
+            unitKey === 'reception' || /reception|services|service|استقبال|خدمات|خدمة|خدمه/.test(uText);
+        const isIsolatedTarget = unitKey ? isIsolatedUnit(unitKey, unitMeta?.labelAr) : false;
+
+        const candidates: AbsenceRiskBackupCandidate[] = [];
+        (rep.offStaff || []).forEach(off => {
+            if (excludeKeys.has(off.staffKey)) return;
+            if (targetCategory) {
+                if (off.category !== targetCategory) return;
+            } else if (unitKey) {
+                // Keep Cleaner, Reception/Services, and Clinical units strictly separated
+                if (isCleanerUnit && off.category !== 'worker') return;
+                if (isReceptionOrServices && off.category !== 'reception') return;
+                if (!isCleanerUnit && !isReceptionOrServices && (off.category === 'worker' || off.category === 'reception')) return;
+            }
+            const experienced = expSet ? expSet.has(off.staffKey) : false;
+            // For isolated standalone units (MRI, CT, Cath Lab, Cleaner, Reception, Services), only suggest staff experienced in that same unit
+            if (isIsolatedTarget && expSet && expSet.size > 0 && !experienced) return;
+            candidates.push({
+                staffKey: off.staffKey,
+                name: off.name,
+                category: off.category,
+                source: 'off',
+                experienced,
+            });
+        });
+        candidates.sort((a, b) => Number(Boolean(b.experienced)) - Number(Boolean(a.experienced)));
+        return candidates.slice(0, 6);
+    };
+
+    const buildSurplusBackupsForUnit = (
+        rep: DailyCoverageReport,
+        targetUnitKey: string,
+        startHour: number,
+        endHour: number,
+        excludeKeys: Set<string>
+    ): AbsenceRiskBackupCandidate[] => {
+        const expSet = unitExperience.get(targetUnitKey);
+        const hStart = startHour * 60;
+        const hEnd = endHour * 60;
+        const found = new Map<string, AbsenceRiskBackupCandidate>();
+        const isFriday = rep.dayOfWeek === 5;
+
+        const targetMeta = unitMetaMap.get(targetUnitKey);
+        if (isIsolatedUnit(targetUnitKey, targetMeta?.labelAr)) {
+            return [];
+        }
+
+        (rep.modalityBreakdown || []).forEach(entry => {
+            if (!canCrossCover(entry.key, targetUnitKey, entry.labelAr, targetMeta?.labelAr)) return;
+            const otherRules = getEffectiveTimeRules(entry.key, allRules);
+            const midHour = Math.floor((startHour + endHour - 1) / 2);
+            const otherResolved = resolveHourRuleFromRules(otherRules, midHour, isFriday);
+            const otherActive = (entry.staffShifts || []).filter(sh => sh.startMin < hEnd && sh.endMin > hStart);
+            // Deduplicate by staffKey
+            const uniqueActive = new Map<string, ActiveShiftInstance>();
+            otherActive.forEach(sh => {
+                if (!uniqueActive.has(sh.staffKey)) uniqueActive.set(sh.staffKey, sh);
+            });
+            // Only suggest from units that have at least 1 surplus over their target
+            if (otherResolved.target > 0 && uniqueActive.size <= otherResolved.target) return;
+            uniqueActive.forEach(sh => {
+                if (excludeKeys.has(sh.staffKey) || found.has(sh.staffKey)) return;
+                found.set(sh.staffKey, {
+                    staffKey: sh.staffKey,
+                    name: sh.name,
+                    category: sh.category,
+                    source: 'surplus',
+                    fromUnit: isAr ? entry.labelAr : entry.labelEn,
+                    experienced: expSet ? expSet.has(sh.staffKey) : false,
+                });
+            });
+        });
+
+        return Array.from(found.values())
+            .sort((a, b) => Number(Boolean(b.experienced)) - Number(Boolean(a.experienced)))
+            .slice(0, 4);
+    };
+
+    const mergeHourlyFlags = (
+        date: string,
+        dayOfWeek: number,
+        dayMode: DayModeType,
+        rep: DailyCoverageReport,
+        unitKey: string,
+        unitLabelAr: string,
+        unitLabelEn: string,
+        unitColor: string,
+        isCategoryLevel: boolean,
+        targetCategory: StaffCategoryKey | null,
+        hourSlots: {
+            hour: number;
+            count: number;
+            target: number;
+            status: 'already_short' | 'spof' | 'safe';
+            staff: AbsenceRiskStaffRef[];
+        }[]
+    ) => {
+        let cur: {
+            status: 'already_short' | 'spof';
+            startHour: number;
+            endHour: number;
+            minCount: number;
+            target: number;
+            staffMap: Map<string, AbsenceRiskStaffRef>;
+        } | null = null;
+
+        const flush = () => {
+            if (!cur) return;
+            const durationHours = cur.endHour - cur.startHour;
+            const label = formatWindowLabelArEn(cur.startHour, cur.endHour, isAr);
+            const soleStaff = Array.from(cur.staffMap.values());
+            const excludeSet = new Set(soleStaff.map(s => s.staffKey));
+
+            const offBackups = buildOffBackups(
+                rep,
+                targetCategory,
+                isCategoryLevel ? null : unitKey,
+                excludeSet
+            );
+            const surplusBackups = isCategoryLevel
+                ? []
+                : buildSurplusBackupsForUnit(rep, unitKey, cur.startHour, cur.endHour, excludeSet);
+            const suggestedBackups = [...surplusBackups, ...offBackups].slice(0, 6);
+
+            const win: AbsenceFragileWindow = {
+                id: `${date}_${unitKey}_${cur.status}_${cur.startHour}`,
+                date,
+                dayOfWeek,
+                dayMode,
+                unitKey,
+                unitLabelAr,
+                unitLabelEn,
+                unitColor,
+                isCategoryLevel,
+                startHour: cur.startHour,
+                endHour: cur.endHour,
+                durationHours,
+                label,
+                minCount: cur.minCount,
+                target: cur.target,
+                status: cur.status,
+                soleStaff,
+                suggestedBackups,
+            };
+
+            if (cur.status === 'already_short') {
+                alreadyShortWindows.push(win);
+            } else {
+                if (isCategoryLevel) categorySpofWindows.push(win);
+                else unitSpofWindows.push(win);
+
+                const ratio = `${cur.minCount}/${cur.target}`;
+                soleStaff.forEach(person => {
+                    recordStaffImpact(
+                        person,
+                        date,
+                        unitKey,
+                        unitLabelAr,
+                        unitLabelEn,
+                        unitColor,
+                        isCategoryLevel,
+                        durationHours,
+                        label,
+                        ratio,
+                        cur!.startHour
+                    );
+                });
+            }
+            cur = null;
+        };
+
+        for (let i = 0; i < hourSlots.length; i++) {
+            const slot = hourSlots[i];
+            if (slot.status === 'safe') {
+                flush();
+                continue;
+            }
+            if (
+                cur &&
+                cur.status === slot.status &&
+                cur.endHour === slot.hour &&
+                cur.target === slot.target
+            ) {
+                cur.endHour = slot.hour + 1;
+                cur.minCount = Math.min(cur.minCount, slot.count);
+                slot.staff.forEach(s => {
+                    if (!cur!.staffMap.has(s.staffKey)) cur!.staffMap.set(s.staffKey, s);
+                });
+            } else {
+                flush();
+                const sMap = new Map<string, AbsenceRiskStaffRef>();
+                slot.staff.forEach(s => sMap.set(s.staffKey, s));
+                cur = {
+                    status: slot.status,
+                    startHour: slot.hour,
+                    endHour: slot.hour + 1,
+                    minCount: slot.count,
+                    target: slot.target,
+                    staffMap: sMap,
+                };
+            }
+        }
+        flush();
+    };
+
+    // Main scan across scopeReports
+    scopeReports.forEach(rep => {
+        const isFriday = rep.dayOfWeek === 5;
+        const dayRisk = ensureDayRisk(rep.date, rep.dayOfWeek);
+
+        // 1) Category-level evaluation (when a specific role like Nurse is selected)
+        if (categoryFilter !== 'all' && catMeta) {
+            const catSlots: {
+                hour: number;
+                count: number;
+                target: number;
+                status: 'already_short' | 'spof' | 'safe';
+                staff: AbsenceRiskStaffRef[];
+            }[] = [];
+
+            rep.hourly.forEach(pt => {
+                if (pt.target <= 0) return;
+                if (!useUnitsForTotals) totalEvaluatedHours += 1;
+                let st: 'already_short' | 'spof' | 'safe' = 'safe';
+                if (pt.totalCount < pt.target) {
+                    st = 'already_short';
+                    if (!useUnitsForTotals) {
+                        alreadyShortHours += 1;
+                        dayRisk.alreadyShortHours += 1;
+                        dayRisk.units.add(`__cat_${categoryFilter}`);
+                    }
+                } else if (pt.totalCount === pt.target) {
+                    st = 'spof';
+                    if (!useUnitsForTotals) {
+                        spofHours += 1;
+                        dayRisk.spofHours += 1;
+                        dayRisk.units.add(`__cat_${categoryFilter}`);
+                    }
+                } else if (!useUnitsForTotals) {
+                    safeHours += 1;
+                }
+                const seen = new Map<string, AbsenceRiskStaffRef>();
+                pt.staff.forEach(sh => {
+                    if (!seen.has(sh.staffKey)) {
+                        seen.set(sh.staffKey, { staffKey: sh.staffKey, name: sh.name, category: sh.category });
+                    }
+                });
+                catSlots.push({
+                    hour: pt.hour,
+                    count: pt.totalCount,
+                    target: pt.target,
+                    status: st,
+                    staff: Array.from(seen.values()),
+                });
+            });
+
+            mergeHourlyFlags(
+                rep.date,
+                rep.dayOfWeek,
+                rep.dayMode,
+                rep,
+                `__cat_${categoryFilter}`,
+                `${catMeta.ar} (إجمالي الفئة)`,
+                `${catMeta.en} (Total)`,
+                catMeta.color,
+                true,
+                categoryFilter,
+                catSlots
+            );
+        }
+
+        // 2) Per-Modality / Unit evaluation using UNFILTERED true headcounts for all units belonging to the selected view
+        const unitRep = unfilteredByDate.get(rep.date) || rep;
+        relevantModalityKeys.forEach(modKey => {
+            const rules = getEffectiveTimeRules(modKey, allRules);
+            const entry = (unitRep.modalityBreakdown || []).find(m => m.key === modKey);
+            const fallbackMeta = getModalityMeta(modKey);
+            const meta = unitMetaMap.get(modKey) || {
+                labelAr: fallbackMeta.ar,
+                labelEn: fallbackMeta.en,
+                color: fallbackMeta.color,
+            };
+            const directShifts = entry?.staffShifts || [];
+
+            const unitSlots: {
+                hour: number;
+                count: number;
+                target: number;
+                status: 'already_short' | 'spof' | 'safe';
+                staff: AbsenceRiskStaffRef[];
+            }[] = [];
+
+            for (let h = 0; h < 24; h++) {
+                const resolved = resolveHourRuleFromRules(rules, h, isFriday);
+                if (resolved.target <= 0) continue;
+                const hStart = h * 60;
+                const hEnd = (h + 1) * 60;
+                const seen = new Map<string, AbsenceRiskStaffRef>();
+
+                directShifts.forEach(sh => {
+                    if (sh.startMin < hEnd && sh.endMin > hStart && !seen.has(sh.staffKey)) {
+                        seen.set(sh.staffKey, { staffKey: sh.staffKey, name: sh.name, category: sh.category });
+                    }
+                });
+                if (resolved.sharedFromUnits.length > 0) {
+                    resolved.sharedFromUnits.forEach(bk => {
+                        if (!canCrossCover(bk, modKey, undefined, meta.labelAr)) return;
+                        const bEntry = (unitRep.modalityBreakdown || []).find(m => m.key === bk);
+                        if (!bEntry || !canCrossCover(bk, modKey, bEntry.labelAr, meta.labelAr)) return;
+                        (bEntry.staffShifts || []).forEach(sh => {
+                            if (sh.startMin < hEnd && sh.endMin > hStart && !seen.has(sh.staffKey)) {
+                                seen.set(sh.staffKey, { staffKey: sh.staffKey, name: sh.name, category: sh.category });
+                            }
+                        });
+                    });
+                }
+
+                const effectiveCount = seen.size;
+                let st: 'already_short' | 'spof' | 'safe' = 'safe';
+                totalEvaluatedHours += 1;
+                if (effectiveCount < resolved.target) {
+                    st = 'already_short';
+                    alreadyShortHours += 1;
+                    dayRisk.alreadyShortHours += 1;
+                    dayRisk.units.add(modKey);
+                } else if (effectiveCount === resolved.target) {
+                    st = 'spof';
+                    spofHours += 1;
+                    dayRisk.spofHours += 1;
+                    dayRisk.units.add(modKey);
+                } else {
+                    safeHours += 1;
+                }
+
+                unitSlots.push({
+                    hour: h,
+                    count: effectiveCount,
+                    target: resolved.target,
+                    status: st,
+                    staff: Array.from(seen.values()),
+                });
+            }
+
+            mergeHourlyFlags(
+                rep.date,
+                rep.dayOfWeek,
+                rep.dayMode,
+                unitRep,
+                modKey,
+                meta.labelAr,
+                meta.labelEn,
+                meta.color,
+                false,
+                categoryFilter === 'all' ? null : categoryFilter,
+                unitSlots
+            );
+        });
+    });
+
+    const keyStaff: KeyStaffRiskEntry[] = Array.from(staffImpactMap.values())
+        .filter(item => categoryFilter === 'all' || item.category === categoryFilter)
+        .map(item => ({
+            staffKey: item.staffKey,
+            name: item.name,
+            category: item.category,
+            criticalHours: item.hours,
+            criticalDays: item.days.size,
+            affectedUnits: Array.from(item.units.values()).sort((a, b) => b.hours - a.hours),
+            sampleWindows: item.samples,
+        }))
+        .sort((a, b) => b.criticalHours - a.criticalHours || b.criticalDays - a.criticalDays);
+
+    const riskiestDays: AbsenceRiskDaySummary[] = Array.from(dayRiskMap.entries())
+        .map(([date, info]) => ({
+            date,
+            dayOfWeek: info.dayOfWeek,
+            spofHours: info.spofHours,
+            alreadyShortHours: info.alreadyShortHours,
+            affectedUnitsCount: info.units.size,
+        }))
+        .filter(d => d.spofHours > 0 || d.alreadyShortHours > 0)
+        .sort((a, b) => (b.alreadyShortHours * 2 + b.spofHours) - (a.alreadyShortHours * 2 + a.spofHours));
+
+    const riskPct = totalEvaluatedHours > 0
+        ? Math.round(((spofHours + alreadyShortHours) / totalEvaluatedHours) * 100)
+        : 0;
+
+    return {
+        totalEvaluatedHours,
+        alreadyShortHours,
+        spofHours,
+        safeHours,
+        riskPct,
+        categorySpofWindows,
+        unitSpofWindows,
+        alreadyShortWindows,
+        keyStaff,
+        riskiestDays,
+    };
+}
+
 
 

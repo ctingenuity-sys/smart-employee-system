@@ -70,6 +70,7 @@ const CTConsentPage = React.lazy(() => import('./pages/CTConsentPage'));
 
 const ModalityLogbook = React.lazy(() => import('./pages/ModalityLogbook'));
 const StandaloneRadiologyLogbook = React.lazy(() => import('./pages/StandaloneRadiologyLogbook'));
+const SafetyFormsPage = React.lazy(() => import('./pages/SafetyFormsPage'));
 const AnnualEvaluationsPage = React.lazy(() => import('./pages/AnnualEvaluationsPage').then(m => ({ default: m.AnnualEvaluationsPage })));
 
 // --- Protected Route Component ---
@@ -123,7 +124,8 @@ const ProtectedRoute = ({ children, allowedRoles, requiredPermission }: Protecte
             // Unconditionally allow cath_lab to access catheter supplies page
         } else {
             const requiredPerms = Array.isArray(requiredPermission) ? requiredPermission : [requiredPermission];
-            const isLegacyUser = !permissions || permissions.length === 0;
+            const isStrictOptIn = requiredPerms.length === 1 && requiredPerms[0] === 'safety_forms';
+            const isLegacyUser = !isStrictOptIn && (!permissions || permissions.length === 0);
             const hasAnyPerm = isLegacyUser || (Array.isArray(permissions) && requiredPerms.some(p => permissions.includes(p)));
 
             if (!hasAnyPerm) {
@@ -326,6 +328,7 @@ const AppRoutes: React.FC = () => {
 
           {/* Shared Routes with Permissions */}
           <Route path="/radiology-logbook" element={<ProtectedRoute requiredPermission="radiology_log"><StandaloneRadiologyLogbook /></ProtectedRoute>} />
+          <Route path="/safety-forms" element={<ProtectedRoute requiredPermission="safety_forms"><SafetyFormsPage /></ProtectedRoute>} />
           <Route path="/communications" element={<ProtectedRoute requiredPermission="communications"><CommunicationPage /></ProtectedRoute>} />
           <Route path="/inventory" element={<ProtectedRoute requiredPermission={['inventory', 'custody_distribution', 'my_custody']}><InventoryPage /></ProtectedRoute>} />
           <Route path="/cath-lab-usage" element={<ProtectedRoute allowedRoles={[UserRole.CATH_LAB, UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER, UserRole.USER, UserRole.DOCTOR, 'cath_lab', 'cath', 'cathlab']} requiredPermission="catheter_supplies"><CathLabUsage /></ProtectedRoute>} />

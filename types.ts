@@ -625,6 +625,20 @@ export interface Material {
   id: string;
   name: string;
   quantity: number;
+  departmentId?: string;
+  physicalState?: string;
+  genericName?: string;
+  tradeName?: string;
+  manufacturer?: string;
+  lotNumber?: string;
+  expireDate?: string;
+  volume?: string;
+  permittedQty?: string;
+  healthHazard?: number;
+  fireHazard?: number;
+  reactivityHazard?: number;
+  specificHazard?: string;
+  purpose?: string;
 }
 
 export interface Invoice {
@@ -633,6 +647,9 @@ export interface Invoice {
   quantityAdded: number;
   date: any; // Firestore Timestamp
   expiryDate?: string; // YYYY-MM-DD
+  tradeName?: string;
+  manufacturer?: string;
+  lotNumber?: string;
   imageUrl?: string | null;
   createdBy?: string;
   isCorrection?: boolean;

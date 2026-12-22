@@ -130,6 +130,9 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const [incMaterial, setIncMaterial] = useState('');
     const [incQuantity, setIncQuantity] = useState('');
     const [incExpiry, setIncExpiry] = useState('');
+    const [incTradeName, setIncTradeName] = useState('');
+    const [incManufacturer, setIncManufacturer] = useState('');
+    const [incLotNumber, setIncLotNumber] = useState('');
 
     const [distMaterial, setDistMaterial] = useState('');
     const [distAmount, setDistAmount] = useState('');
@@ -167,6 +170,20 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const [newMatName, setNewMatName] = useState('');
     const [newMatQty, setNewMatQty] = useState('');
     const [editingMat, setEditingMat] = useState<Material | null>(null);
+    const [isMatFormOpen, setIsMatFormOpen] = useState(false);
+    const [newMatPhysicalState, setNewMatPhysicalState] = useState('Liquid');
+    const [newMatGenericName, setNewMatGenericName] = useState('');
+    const [newMatTradeName, setNewMatTradeName] = useState('');
+    const [newMatManufacturer, setNewMatManufacturer] = useState('');
+    const [newMatLotNumber, setNewMatLotNumber] = useState('');
+    const [newMatExpireDate, setNewMatExpireDate] = useState('');
+    const [newMatVolume, setNewMatVolume] = useState('');
+    const [newMatPermittedQty, setNewMatPermittedQty] = useState('');
+    const [newMatHealthHazard, setNewMatHealthHazard] = useState('0');
+    const [newMatFireHazard, setNewMatFireHazard] = useState('0');
+    const [newMatReactivityHazard, setNewMatReactivityHazard] = useState('0');
+    const [newMatSpecificHazard, setNewMatSpecificHazard] = useState('');
+    const [newMatPurpose, setNewMatPurpose] = useState('');
     const [correctionDate, setCorrectionDate] = useState(new Date().toISOString().split('T')[0]); 
     const [materialSearch, setMaterialSearch] = useState('');
     const [materialStatusFilter, setMaterialStatusFilter] = useState<'all' | 'ok' | 'low' | 'out' | 'negative'>('all');
@@ -183,7 +200,24 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const [adjustDate, setAdjustDate] = useState(new Date().toISOString().split('T')[0]);
     const [adjustNote, setAdjustNote] = useState('');
     const [isAdjusting, setIsAdjusting] = useState(false);
-    const [materialsViewMode, setMaterialsViewMode] = useState<'list' | 'corrections'>('list');
+    const [materialsViewMode, setMaterialsViewMode] = useState<'list' | 'safety' | 'corrections'>('list');
+    const [safetyDrafts, setSafetyDrafts] = useState<Record<string, {
+        genericName: string;
+        tradeName: string;
+        manufacturer: string;
+        lotNumber: string;
+        expireDate: string;
+        volume: string;
+        permittedQty: string;
+        physicalState: string;
+        healthHazard: string;
+        fireHazard: string;
+        reactivityHazard: string;
+        purpose: string;
+        dirty?: boolean;
+    }>>({});
+    const [savingSafetyId, setSavingSafetyId] = useState<string | null>(null);
+    const [savingAllSafety, setSavingAllSafety] = useState(false);
 
     // Supervisor Custody Dashboard & Handover state
     const [distSubTab, setDistSubTab] = useState<'distribute' | 'monitoring' | 'handovers'>('distribute');
@@ -1480,12 +1514,20 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             }
 
             const qty = parseFloat(incQuantity);
-            await updateDoc(doc(inventoryDb, 'materials', mat.id), { quantity: mat.quantity + qty });
+            const matPatch: Record<string, any> = { quantity: mat.quantity + qty };
+            if (incTradeName.trim()) matPatch.tradeName = incTradeName.trim();
+            if (incManufacturer.trim()) matPatch.manufacturer = incManufacturer.trim();
+            if (incLotNumber.trim()) matPatch.lotNumber = incLotNumber.trim();
+            if (incExpiry) matPatch.expireDate = incExpiry;
+            await updateDoc(doc(inventoryDb, 'materials', mat.id), matPatch);
             await addDoc(collection(inventoryDb, 'invoices'), {
                 material: incMaterial,
                 quantityAdded: qty,
                 date: Timestamp.now(),
                 expiryDate: incExpiry || null,
+                tradeName: incTradeName.trim() || null,
+                manufacturer: incManufacturer.trim() || null,
+                lotNumber: incLotNumber.trim() || null,
                 imageUrl: imageUrl,
                 imageSizeKB: compressedPreview?.compressedSizeKB || (fileToUpload ? Math.round(fileToUpload.size / 1024) : null),
                 createdBy: userName,
@@ -1495,6 +1537,9 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
 
             setIncQuantity('');
             setIncExpiry('');
+            setIncTradeName('');
+            setIncManufacturer('');
+            setIncLotNumber('');
             setIncImage(null);
             setCompressedPreview(null);
 
@@ -1507,6 +1552,9 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             if (!navigator.onLine || err?.message?.includes('network') || err?.code === 'unavailable') {
                 setIncQuantity('');
                 setIncExpiry('');
+                setIncTradeName('');
+                setIncManufacturer('');
+                setIncLotNumber('');
                 setIncImage(null);
                 setCompressedPreview(null);
                 setToast({ msg: '⚠️ تم حفظ الوارد محلياً بسبب بطء الشبكة. لا داعي لإعادة الإرسال.', type: 'info' });
@@ -1519,10 +1567,149 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
         }
     };
 
-    const handleMaterialSave = async () => {
-        if (!newMatName || !newMatQty) return;
+    const resetMaterialForm = () => {
+        setNewMatName('');
+        setNewMatQty('');
+        setEditingMat(null);
+        setIsMatFormOpen(false);
+        setNewMatPhysicalState('Liquid');
+        setNewMatGenericName('');
+        setNewMatTradeName('');
+        setNewMatManufacturer('');
+        setNewMatLotNumber('');
+        setNewMatExpireDate('');
+        setNewMatVolume('');
+        setNewMatPermittedQty('');
+        setNewMatHealthHazard('0');
+        setNewMatFireHazard('0');
+        setNewMatReactivityHazard('0');
+        setNewMatSpecificHazard('');
+        setNewMatPurpose('');
+        setCorrectionDate(new Date().toISOString().split('T')[0]);
+    };
+
+    const getSafetyDraft = (m: Material) => {
+        if (safetyDrafts[m.id]) return safetyDrafts[m.id];
+        return {
+            genericName: m.genericName || '',
+            tradeName: m.tradeName || '',
+            manufacturer: m.manufacturer || '',
+            lotNumber: m.lotNumber || '',
+            expireDate: m.expireDate || '',
+            volume: m.volume || '',
+            permittedQty: m.permittedQty || '',
+            physicalState: m.physicalState || 'Liquid',
+            healthHazard: String(m.healthHazard ?? 0),
+            fireHazard: String(m.fireHazard ?? 0),
+            reactivityHazard: String(m.reactivityHazard ?? 0),
+            purpose: m.purpose || '',
+            dirty: false,
+        };
+    };
+
+    const updateSafetyDraft = (m: Material, patch: Partial<ReturnType<typeof getSafetyDraft>>) => {
+        setSafetyDrafts(prev => ({
+            ...prev,
+            [m.id]: { ...getSafetyDraft(m), ...patch, dirty: true },
+        }));
+    };
+
+    const handleSaveSingleSafety = async (m: Material) => {
+        const draft = getSafetyDraft(m);
+        const clampH = (v: string) => Math.max(0, Math.min(4, Math.round(Number(v) || 0)));
+        setSavingSafetyId(m.id);
         try {
-            const qty = parseFloat(newMatQty);
+            await updateDoc(doc(inventoryDb, 'materials', m.id), {
+                genericName: draft.genericName.trim(),
+                tradeName: draft.tradeName.trim(),
+                manufacturer: draft.manufacturer.trim(),
+                lotNumber: draft.lotNumber.trim(),
+                expireDate: draft.expireDate || '',
+                volume: draft.volume.trim(),
+                permittedQty: draft.permittedQty.trim(),
+                physicalState: draft.physicalState || 'Liquid',
+                healthHazard: clampH(draft.healthHazard),
+                fireHazard: clampH(draft.fireHazard),
+                reactivityHazard: clampH(draft.reactivityHazard),
+                purpose: draft.purpose.trim(),
+            });
+            setSafetyDrafts(prev => {
+                const next = { ...prev };
+                delete next[m.id];
+                return next;
+            });
+            setToast({ msg: `تم حفظ بيانات "${m.name}" بنجاح`, type: 'success' });
+        } catch (err) {
+            console.error(err);
+            setToast({ msg: 'فشل حفظ البيانات', type: 'error' });
+        } finally {
+            setSavingSafetyId(null);
+        }
+    };
+
+    const handleSaveAllDirtySafety = async () => {
+        const dirtyMats = materials.filter(m => safetyDrafts[m.id]?.dirty);
+        if (dirtyMats.length === 0) return;
+        const clampH = (v: string) => Math.max(0, Math.min(4, Math.round(Number(v) || 0)));
+        setSavingAllSafety(true);
+        try {
+            await Promise.all(dirtyMats.map(m => {
+                const d = safetyDrafts[m.id];
+                return updateDoc(doc(inventoryDb, 'materials', m.id), {
+                    genericName: d.genericName.trim(),
+                    tradeName: d.tradeName.trim(),
+                    manufacturer: d.manufacturer.trim(),
+                    lotNumber: d.lotNumber.trim(),
+                    expireDate: d.expireDate || '',
+                    volume: d.volume.trim(),
+                    permittedQty: d.permittedQty.trim(),
+                    physicalState: d.physicalState || 'Liquid',
+                    healthHazard: clampH(d.healthHazard),
+                    fireHazard: clampH(d.fireHazard),
+                    reactivityHazard: clampH(d.reactivityHazard),
+                    purpose: d.purpose.trim(),
+                });
+            }));
+            setSafetyDrafts({});
+            setToast({ msg: `تم حفظ بيانات ${dirtyMats.length} مادة في المخزون`, type: 'success' });
+        } catch (err) {
+            console.error(err);
+            setToast({ msg: 'حدث خطأ أثناء الحفظ الجماعي', type: 'error' });
+        } finally {
+            setSavingAllSafety(false);
+        }
+    };
+
+    const handleMaterialSave = async () => {
+        if (!newMatName.trim() || newMatQty === '') return;
+        const normalizedNewName = newMatName.trim().toLowerCase();
+        const duplicateMat = materials.find(m => m.name.trim().toLowerCase() === normalizedNewName && (!editingMat || m.id !== editingMat.id));
+        if (duplicateMat) {
+            setToast({
+                msg: `⚠️ يوجد صنف بنفس الاسم "${duplicateMat.name}" بالفعل! أضف الحجم أو الماركة (مثل: 50ml أو Omnipaque) لتجنب التداخل.`,
+                type: 'error',
+            });
+            return;
+        }
+        try {
+            const qty = parseFloat(newMatQty) || 0;
+            const clampHazard = (v: string) => Math.max(0, Math.min(4, Math.round(Number(v) || 0)));
+            const hazmatFields = {
+                physicalState: newMatPhysicalState || 'Liquid',
+                genericName: newMatGenericName.trim(),
+                tradeName: newMatTradeName.trim(),
+                manufacturer: newMatManufacturer.trim(),
+                lotNumber: newMatLotNumber.trim(),
+                expireDate: newMatExpireDate || '',
+                volume: newMatVolume.trim(),
+                permittedQty: newMatPermittedQty.trim(),
+                healthHazard: clampHazard(newMatHealthHazard),
+                fireHazard: clampHazard(newMatFireHazard),
+                reactivityHazard: clampHazard(newMatReactivityHazard),
+                specificHazard: newMatSpecificHazard.trim(),
+                purpose: newMatPurpose.trim(),
+            };
+
             let correctionTs = Timestamp.now();
             if (correctionDate) {
                 const [y, mVal, dVal] = correctionDate.split('-').map(Number);
@@ -1542,55 +1729,55 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 const oldQty = editingMat.quantity;
                 const diff = qty - oldQty;
 
-                if (diff !== 0) {
-                    // Update Material Snapshot
-                    await updateDoc(doc(inventoryDb, 'materials', editingMat.id), { 
-                        name: newMatName, 
-                        quantity: qty 
-                    });
+                await updateDoc(doc(inventoryDb, 'materials', editingMat.id), { 
+                    name: newMatName.trim(), 
+                    quantity: qty,
+                    ...hazmatFields,
+                });
 
-                    // CREATE HISTORY RECORD WITH 'isCorrection' FLAG
-                    // Note: We create this for database consistency, but we will FILTER it out in the UI
+                if (diff !== 0) {
                     if (diff > 0) {
                         await addDoc(collection(inventoryDb, 'invoices'), {
-                            material: newMatName,
+                            material: newMatName.trim(),
                             quantityAdded: diff,
                             date: correctionTs, 
-                            expiryDate: null,
+                            expiryDate: hazmatFields.expireDate || null,
+                            tradeName: hazmatFields.tradeName || null,
+                            manufacturer: hazmatFields.manufacturer || null,
+                            lotNumber: hazmatFields.lotNumber || null,
                             imageUrl: null,
                             createdBy: userName + " (Correction)",
-                            isCorrection: true, // FLAG: Hidden from "Added" column
+                            isCorrection: true,
                             departmentId: selectedDepartmentId
                         });
                     } else {
                         await addDoc(collection(inventoryDb, 'usages'), {
-                            material: newMatName,
+                            material: newMatName.trim(),
                             amount: Math.abs(diff),
                             patientFileNumber: "STOCK CORRECTION",
                             staffName: userName,
                             staffEmail: userEmail,
                             staffRole: userRole,
                             date: correctionTs,
-                            isCorrection: true, // FLAG: Hidden from "Used" column
+                            isCorrection: true,
                             departmentId: selectedDepartmentId
                         });
                     }
-                    setToast({ msg: `Stock Corrected (Hidden Record Created)`, type: 'success' });
+                    setToast({ msg: `تم حفظ بيانات الصنف وتصحيح الرصيد`, type: 'success' });
                 } else {
-                     // Just Name Change
-                     await updateDoc(doc(inventoryDb, 'materials', editingMat.id), { name: newMatName });
-                     setToast({ msg: 'Name Updated', type: 'success' });
+                    setToast({ msg: 'تم تحديث بيانات الصنف والسلامة بنجاح', type: 'success' });
                 }
             } else {
                 // NEW MATERIAL
                 await addDoc(collection(inventoryDb, 'materials'), { 
-                    name: newMatName, 
+                    name: newMatName.trim(), 
                     quantity: qty,
-                    departmentId: selectedDepartmentId
+                    departmentId: selectedDepartmentId,
+                    ...hazmatFields,
                 });
                 setToast({ msg: t('save'), type: 'success' });
             }
-            setNewMatName(''); setNewMatQty(''); setEditingMat(null); setCorrectionDate(new Date().toISOString().split('T')[0]);
+            resetMaterialForm();
         } catch (err) {
             console.error(err);
             setToast({ msg: 'Error', type: 'error' });
@@ -3580,6 +3767,44 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                 <label className="block text-xs font-bold text-slate-500 mb-1">{t('inv.inc.exp')}</label>
                                                 <input type="date" className="w-full bg-slate-50 border border-slate-200 rounded-xl p-4 font-bold outline-none text-slate-600 focus:ring-2 focus:ring-emerald-200 transition-all" value={incExpiry} onChange={e => setIncExpiry(e.target.value)} />
                                             </div>
+                                            <div className="col-span-2 bg-indigo-50/60 border border-indigo-100 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                                <div>
+                                                    <label className="block text-[11px] font-bold text-indigo-700 mb-1">
+                                                        {language === 'en' ? 'Brand / Trade Name (optional)' : 'الماركة / الاسم التجاري (اختياري)'}
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        className="w-full bg-white border border-indigo-200 rounded-lg px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-200"
+                                                        placeholder="Omnipaque, Jodascan..."
+                                                        value={incTradeName}
+                                                        onChange={e => setIncTradeName(e.target.value)}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[11px] font-bold text-indigo-700 mb-1">
+                                                        {language === 'en' ? 'Manufacturer (optional)' : 'الشركة المصنعة (اختياري)'}
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        className="w-full bg-white border border-indigo-200 rounded-lg px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-200"
+                                                        placeholder="GE Healthcare..."
+                                                        value={incManufacturer}
+                                                        onChange={e => setIncManufacturer(e.target.value)}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[11px] font-bold text-indigo-700 mb-1">
+                                                        {language === 'en' ? 'Lot # (optional)' : 'رقم التشغيلة Lot # (اختياري)'}
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        className="w-full bg-white border border-indigo-200 rounded-lg px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-200"
+                                                        placeholder="16117377"
+                                                        value={incLotNumber}
+                                                        onChange={e => setIncLotNumber(e.target.value)}
+                                                    />
+                                                </div>
+                                            </div>
                                         </div>
                                         {/* File Upload with High-Efficiency Smart Compression */}
                                         <div className="border-2 border-dashed border-emerald-200 bg-emerald-50/40 rounded-2xl p-6 text-center hover:bg-emerald-50 hover:border-emerald-400 transition-all relative group">
@@ -3949,6 +4174,14 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                             </button>
                                             <button
                                                 type="button"
+                                                onClick={() => setMaterialsViewMode('safety')}
+                                                className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${materialsViewMode === 'safety' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                                            >
+                                                <i className="fas fa-shield-halved"></i>
+                                                <span>{language === 'en' ? 'Safety & Brands Editor' : 'تعديل سريع: الماركات والهازارد'}</span>
+                                            </button>
+                                            <button
+                                                type="button"
                                                 onClick={() => setMaterialsViewMode('corrections')}
                                                 className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${materialsViewMode === 'corrections' ? 'bg-white text-amber-600 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
                                             >
@@ -3961,7 +4194,11 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                         </div>
 
                                         <button 
-                                            onClick={() => { setEditingMat(null); setNewMatName(''); setNewMatQty(''); }} 
+                                            onClick={() => {
+                                                resetMaterialForm();
+                                                setNewMatQty('0');
+                                                setIsMatFormOpen(true);
+                                            }} 
                                             className="bg-blue-600 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-md hover:bg-blue-700 transition-all flex items-center gap-1.5"
                                         >
                                             <i className="fas fa-plus"></i>
@@ -4031,17 +4268,17 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                         </div>
                                         
                                         {/* Add / Edit Form Modal-like Area */}
-                                        {(newMatName || editingMat || newMatQty) && (
+                                        {(isMatFormOpen || newMatName || editingMat || newMatQty) && (
                                             <div className="bg-white border-2 border-blue-100 p-6 rounded-2xl shadow-lg flex flex-col gap-4 animate-fade-in relative overflow-hidden">
                                                 <div className="absolute top-0 left-0 w-1.5 h-full bg-blue-500"></div>
                                                 <div className="flex justify-between items-center">
                                                     <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
                                                         <i className="fas fa-box text-blue-500"></i>
                                                         {editingMat 
-                                                            ? (language === 'en' ? 'Edit Material Name & Info' : 'تعديل بيانات الصنف')
-                                                            : (language === 'en' ? 'Add New Material' : 'إضافة صنف جديد')}
+                                                            ? (language === 'en' ? 'Edit Material & HazMat Safety Profile' : 'تعديل الصنف وبيانات السلامة (HazMat)')
+                                                            : (language === 'en' ? 'Add New Material & HazMat Profile' : 'إضافة صنف جديد مع بيانات الشركة والخطورة')}
                                                     </h3>
-                                                    <button onClick={() => { setEditingMat(null); setNewMatName(''); setNewMatQty(''); }} className="text-slate-400 hover:text-slate-600">
+                                                    <button onClick={resetMaterialForm} className="text-slate-400 hover:text-slate-600">
                                                         <i className="fas fa-times"></i>
                                                     </button>
                                                 </div>
@@ -4049,18 +4286,18 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                 <div className="grid md:grid-cols-3 gap-4">
                                                     <div className="md:col-span-2">
                                                         <label className="text-xs font-bold text-slate-500 mb-1 block">
-                                                            {language === 'en' ? 'Material Name' : 'اسم المادة / الصنف'}
+                                                            {language === 'en' ? 'Material Name (in Inventory) *' : 'اسم المادة / الصنف في المخزون *'}
                                                         </label>
                                                         <input 
                                                             className="bg-slate-50 border border-slate-200 rounded-xl p-3 w-full text-slate-800 font-bold text-sm outline-none focus:ring-2 focus:ring-blue-100" 
-                                                            placeholder={t('inv.mat.name')} 
+                                                            placeholder={language === 'en' ? 'e.g. Omnipaque 50ml, Jodascan 50ml...' : 'مثال: صبغة 50مل - Omnipaque أو Jodascan'} 
                                                             value={newMatName} 
                                                             onChange={e => setNewMatName(e.target.value)} 
                                                         />
                                                     </div>
                                                     <div>
                                                         <label className="text-xs font-bold text-slate-500 mb-1 block">
-                                                            {language === 'en' ? 'Initial Stock' : 'الرصيد الافتتاحي'}
+                                                            {language === 'en' ? 'Stock Qty' : 'الرصيد الحالي / الافتتاحي'}
                                                         </label>
                                                         <input 
                                                             className="bg-slate-50 border border-slate-200 rounded-xl p-3 w-full text-slate-800 font-bold text-sm outline-none focus:ring-2 focus:ring-blue-100" 
@@ -4072,9 +4309,161 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                     </div>
                                                 </div>
 
-                                                <button onClick={handleMaterialSave} className="bg-blue-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-blue-700 shadow-md w-full text-sm">
-                                                    {editingMat ? (language === 'en' ? 'Save Changes' : 'حفظ التعديلات') : t('save')}
-                                                </button>
+                                                {/* HazMat Safety Metadata (Auto-pulled into Monthly HazMat Form) */}
+                                                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                                                    <div className="flex items-center gap-2 text-xs font-extrabold text-indigo-700">
+                                                        <i className="fas fa-shield-halved"></i>
+                                                        <span>
+                                                            {language === 'en'
+                                                                ? 'Safety & Brand Details (Auto-synced to Monthly HazMat Inventory)'
+                                                                : 'بيانات الشركة والماركة والخطورة (تُسحب تلقائياً لجرد المواد الخطرة)'}
+                                                        </span>
+                                                    </div>
+
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Generic Name (الاسم العلمي)</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="Iohexol"
+                                                                value={newMatGenericName}
+                                                                onChange={e => setNewMatGenericName(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Trade Name / الماركة</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="Omnipaque / Jodascan"
+                                                                value={newMatTradeName}
+                                                                onChange={e => setNewMatTradeName(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Manufacturer / الشركة المصنعة</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="GE Healthcare"
+                                                                value={newMatManufacturer}
+                                                                onChange={e => setNewMatManufacturer(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Physical State (الحالة)</label>
+                                                            <select
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                value={newMatPhysicalState}
+                                                                onChange={e => setNewMatPhysicalState(e.target.value)}
+                                                            >
+                                                                <option value="Liquid">Liquid</option>
+                                                                <option value="Gel">Gel</option>
+                                                                <option value="Solid">Solid</option>
+                                                                <option value="Fabric">Fabric</option>
+                                                                <option value="Gas">Gas</option>
+                                                                <option value="Other">Other</option>
+                                                            </select>
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Lot # (رقم التشغيلة)</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="16117377"
+                                                                value={newMatLotNumber}
+                                                                onChange={e => setNewMatLotNumber(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Expire Date (الصلاحية)</label>
+                                                            <input
+                                                                type="date"
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                value={newMatExpireDate}
+                                                                onChange={e => setNewMatExpireDate(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Volume / Unit (حجم العبوة)</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="50 ml, 100 ml, 4L"
+                                                                value={newMatVolume}
+                                                                onChange={e => setNewMatVolume(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Permitted Qty (المسموح)</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="50"
+                                                                value={newMatPermittedQty}
+                                                                onChange={e => setNewMatPermittedQty(e.target.value)}
+                                                            />
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-blue-700 mb-1 block">Health Hazard (0-4)</label>
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                max={4}
+                                                                className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 w-full text-blue-900 text-xs font-extrabold outline-none"
+                                                                value={newMatHealthHazard}
+                                                                onChange={e => setNewMatHealthHazard(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-red-700 mb-1 block">Fire Hazard (0-4)</label>
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                max={4}
+                                                                className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 w-full text-red-900 text-xs font-extrabold outline-none"
+                                                                value={newMatFireHazard}
+                                                                onChange={e => setNewMatFireHazard(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-amber-700 mb-1 block">Reactivity (0-4)</label>
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                max={4}
+                                                                className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 w-full text-amber-900 text-xs font-extrabold outline-none"
+                                                                value={newMatReactivityHazard}
+                                                                onChange={e => setNewMatReactivityHazard(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Specific Hazard</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="OX, COR..."
+                                                                value={newMatSpecificHazard}
+                                                                onChange={e => setNewMatSpecificHazard(e.target.value)}
+                                                            />
+                                                        </div>
+                                                        <div className="col-span-2 sm:col-span-1">
+                                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">Purpose (الغرض)</label>
+                                                            <input
+                                                                className="bg-white border border-slate-200 rounded-lg px-3 py-2 w-full text-slate-800 text-xs font-bold outline-none"
+                                                                placeholder="Contrast Media"
+                                                                value={newMatPurpose}
+                                                                onChange={e => setNewMatPurpose(e.target.value)}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex gap-2">
+                                                    <button onClick={handleMaterialSave} className="bg-blue-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-blue-700 shadow-md flex-1 text-sm">
+                                                        {editingMat ? (language === 'en' ? 'Save Changes' : 'حفظ التعديلات') : t('save')}
+                                                    </button>
+                                                    <button onClick={resetMaterialForm} className="bg-slate-100 text-slate-600 px-5 py-3 rounded-xl font-bold hover:bg-slate-200 text-sm">
+                                                        {language === 'en' ? 'Cancel' : 'إلغاء'}
+                                                    </button>
+                                                </div>
                                             </div>
                                         )}
 
@@ -4096,15 +4485,54 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                                     <i className="fas fa-sliders-h"></i>
                                                                 </button>
                                                                 <button 
-                                                                    onClick={() => { setEditingMat(m); setNewMatName(m.name); setNewMatQty(m.quantity.toString()); }} 
+                                                                    onClick={() => {
+                                                                        setEditingMat(m);
+                                                                        setNewMatName(m.name);
+                                                                        setNewMatQty(m.quantity.toString());
+                                                                        setNewMatPhysicalState(m.physicalState || 'Liquid');
+                                                                        setNewMatGenericName(m.genericName || '');
+                                                                        setNewMatTradeName(m.tradeName || '');
+                                                                        setNewMatManufacturer(m.manufacturer || '');
+                                                                        setNewMatLotNumber(m.lotNumber || '');
+                                                                        setNewMatExpireDate(m.expireDate || '');
+                                                                        setNewMatVolume(m.volume || '');
+                                                                        setNewMatPermittedQty(m.permittedQty || '');
+                                                                        setNewMatHealthHazard(String(m.healthHazard ?? 0));
+                                                                        setNewMatFireHazard(String(m.fireHazard ?? 0));
+                                                                        setNewMatReactivityHazard(String(m.reactivityHazard ?? 0));
+                                                                        setNewMatSpecificHazard(m.specificHazard || '');
+                                                                        setNewMatPurpose(m.purpose || '');
+                                                                        setIsMatFormOpen(true);
+                                                                    }} 
                                                                     className="text-slate-400 hover:text-blue-500 bg-slate-50 hover:bg-blue-50 p-2 rounded-xl text-xs transition-colors"
-                                                                    title={language === 'en' ? 'Edit details' : 'تعديل الاسم'}
+                                                                    title={language === 'en' ? 'Edit details & safety info' : 'تعديل الاسم وبيانات السلامة'}
                                                                 >
                                                                     <i className="fas fa-pen"></i>
                                                                 </button>
                                                             </div>
                                                         </div>
                                                         <h4 className="font-bold text-slate-800 text-sm mb-1 truncate" title={m.name}>{m.name}</h4>
+                                                        {(m.tradeName || m.manufacturer || (m.healthHazard ?? 0) > 0 || (m.fireHazard ?? 0) > 0 || (m.reactivityHazard ?? 0) > 0) && (
+                                                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                                                                {m.tradeName && (
+                                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 truncate max-w-[140px]">
+                                                                        {m.tradeName}
+                                                                    </span>
+                                                                )}
+                                                                {m.manufacturer && (
+                                                                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 truncate max-w-[140px]">
+                                                                        {m.manufacturer}
+                                                                    </span>
+                                                                )}
+                                                                {((m.healthHazard ?? 0) > 0 || (m.fireHazard ?? 0) > 0 || (m.reactivityHazard ?? 0) > 0) && (
+                                                                    <span className="inline-flex items-center rounded overflow-hidden text-[9px] font-black">
+                                                                        <span className="px-1 bg-blue-600 text-white">{m.healthHazard ?? 0}</span>
+                                                                        <span className="px-1 bg-red-600 text-white">{m.fireHazard ?? 0}</span>
+                                                                        <span className="px-1 bg-yellow-400 text-black">{m.reactivityHazard ?? 0}</span>
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                         <div className="flex items-baseline gap-1.5 mt-2">
                                                             <span className={`text-2xl font-black ${m.quantity <= 5 ? 'text-red-500' : m.quantity <= 15 ? 'text-amber-500' : 'text-emerald-600'}`}>
                                                                 {m.quantity}
@@ -4129,6 +4557,213 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                     </div>
                                                 </div>
                                             ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* QUICK SAFETY & BRANDS BULK EDITOR */}
+                                {materialsViewMode === 'safety' && (
+                                    <div className="bg-white p-5 rounded-2xl shadow-sm border border-indigo-100 space-y-4">
+                                        <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-b border-slate-100 pb-3">
+                                            <div>
+                                                <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                                                    <i className="fas fa-shield-halved text-indigo-600"></i>
+                                                    {language === 'en'
+                                                        ? 'Bulk Safety, Brand & Hazard Editor'
+                                                        : 'تعديل سريع لبيانات السلامة والشركات والهازارد لجميع مواد المخزون'}
+                                                </h3>
+                                                <p className="text-xs text-slate-500 mt-0.5">
+                                                    {language === 'en'
+                                                        ? 'Tag each material once here so monthly HazMat pulls match accurately with zero conflicts.'
+                                                        : 'عدّل الاسم العلمي والماركة والشركة ودرجات الخطورة مرة واحدة هنا، وستُسحب تلقائيًا بدون أي تعارض أو تداخل.'}
+                                                </p>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    type="text"
+                                                    placeholder={language === 'en' ? 'Filter materials...' : 'بحث في المواد...'}
+                                                    value={materialSearch}
+                                                    onChange={e => setMaterialSearch(e.target.value)}
+                                                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold outline-none w-48"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    disabled={savingAllSafety || !materials.some(m => safetyDrafts[m.id]?.dirty)}
+                                                    onClick={handleSaveAllDirtySafety}
+                                                    className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+                                                >
+                                                    <i className={`fas ${savingAllSafety ? 'fa-spinner fa-spin' : 'fa-save'}`}></i>
+                                                    <span>
+                                                        {language === 'en'
+                                                            ? `Save All (${materials.filter(m => safetyDrafts[m.id]?.dirty).length})`
+                                                            : `حفظ الكل (${materials.filter(m => safetyDrafts[m.id]?.dirty).length})`}
+                                                    </span>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                                            <table className="w-full border-collapse text-xs">
+                                                <thead className="bg-slate-100 text-slate-700">
+                                                    <tr>
+                                                        <th className="p-2 border-b text-start min-w-[160px]">{language === 'en' ? 'Inventory Name' : 'الاسم بالمخزون'}</th>
+                                                        <th className="p-2 border-b text-start min-w-[130px]">Generic Name</th>
+                                                        <th className="p-2 border-b text-start min-w-[130px]">{language === 'en' ? 'Trade Name' : 'الماركة'}</th>
+                                                        <th className="p-2 border-b text-start min-w-[130px]">{language === 'en' ? 'Manufacturer' : 'الشركة المصنعة'}</th>
+                                                        <th className="p-2 border-b w-24">Lot #</th>
+                                                        <th className="p-2 border-b w-32">{language === 'en' ? 'Expiry' : 'الصلاحية'}</th>
+                                                        <th className="p-2 border-b w-20">{language === 'en' ? 'Pack Size' : 'الحجم'}</th>
+                                                        <th className="p-2 border-b w-24">{language === 'en' ? 'State' : 'الحالة'}</th>
+                                                        <th className="p-2 border-b w-14 text-white" style={{ backgroundColor: '#0070c0' }}>H</th>
+                                                        <th className="p-2 border-b w-14 text-white" style={{ backgroundColor: '#ff0000' }}>F</th>
+                                                        <th className="p-2 border-b w-14 text-black" style={{ backgroundColor: '#ffff00' }}>R</th>
+                                                        <th className="p-2 border-b min-w-[120px]">{language === 'en' ? 'Purpose' : 'الغرض'}</th>
+                                                        <th className="p-2 border-b w-16 text-center">{language === 'en' ? 'Save' : 'حفظ'}</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {filteredMaterials.map(m => {
+                                                        const d = getSafetyDraft(m);
+                                                        const isDupName = materials.filter(x => x.name.trim().toLowerCase() === m.name.trim().toLowerCase()).length > 1;
+                                                        const isSavingRow = savingSafetyId === m.id;
+                                                        return (
+                                                            <tr key={m.id} className={`border-b border-slate-100 ${d.dirty ? 'bg-indigo-50/60' : 'bg-white hover:bg-slate-50'}`}>
+                                                                <td className="p-2">
+                                                                    <div className="font-bold text-slate-800">{m.name}</div>
+                                                                    <div className="flex flex-wrap gap-1 mt-0.5 text-[10px]">
+                                                                        <span className="text-slate-400">{language === 'en' ? `Stock: ${m.quantity}` : `رصيد: ${m.quantity}`}</span>
+                                                                        {isDupName && (
+                                                                            <span className="px-1.5 rounded bg-rose-100 text-rose-700 font-bold">
+                                                                                {language === 'en' ? 'Duplicate name!' : '⚠️ اسم مكرر!'}
+                                                                            </span>
+                                                                        )}
+                                                                        {!d.tradeName && !d.manufacturer && (
+                                                                            <span className="px-1.5 rounded bg-amber-100 text-amber-700 font-bold">
+                                                                                {language === 'en' ? 'Missing brand' : 'بدون شركة/ماركة'}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={d.genericName}
+                                                                        onChange={e => updateSafetyDraft(m, { genericName: e.target.value })}
+                                                                        placeholder="Iohexol"
+                                                                        className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold outline-none focus:border-indigo-400"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={d.tradeName}
+                                                                        onChange={e => updateSafetyDraft(m, { tradeName: e.target.value })}
+                                                                        placeholder="Omnipaque"
+                                                                        className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold outline-none focus:border-indigo-400"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={d.manufacturer}
+                                                                        onChange={e => updateSafetyDraft(m, { manufacturer: e.target.value })}
+                                                                        placeholder="GE Healthcare"
+                                                                        className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold outline-none focus:border-indigo-400"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={d.lotNumber}
+                                                                        onChange={e => updateSafetyDraft(m, { lotNumber: e.target.value })}
+                                                                        className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs outline-none"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="date"
+                                                                        value={d.expireDate}
+                                                                        onChange={e => updateSafetyDraft(m, { expireDate: e.target.value })}
+                                                                        className="w-full px-1.5 py-1 border border-slate-200 rounded-lg text-xs outline-none"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={d.volume}
+                                                                        onChange={e => updateSafetyDraft(m, { volume: e.target.value })}
+                                                                        placeholder="50 ml"
+                                                                        className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs outline-none"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <select
+                                                                        value={d.physicalState}
+                                                                        onChange={e => updateSafetyDraft(m, { physicalState: e.target.value })}
+                                                                        className="w-full px-1.5 py-1 border border-slate-200 rounded-lg text-xs outline-none"
+                                                                    >
+                                                                        <option value="Liquid">Liquid</option>
+                                                                        <option value="Gel">Gel</option>
+                                                                        <option value="Solid">Solid</option>
+                                                                        <option value="Fabric">Fabric</option>
+                                                                        <option value="Gas">Gas</option>
+                                                                        <option value="Other">Other</option>
+                                                                    </select>
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        max={4}
+                                                                        value={d.healthHazard}
+                                                                        onChange={e => updateSafetyDraft(m, { healthHazard: e.target.value })}
+                                                                        className="w-12 px-1 py-1 border border-blue-200 bg-blue-50 rounded-lg text-xs font-extrabold text-center outline-none"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        max={4}
+                                                                        value={d.fireHazard}
+                                                                        onChange={e => updateSafetyDraft(m, { fireHazard: e.target.value })}
+                                                                        className="w-12 px-1 py-1 border border-red-200 bg-red-50 rounded-lg text-xs font-extrabold text-center outline-none"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        max={4}
+                                                                        value={d.reactivityHazard}
+                                                                        onChange={e => updateSafetyDraft(m, { reactivityHazard: e.target.value })}
+                                                                        className="w-12 px-1 py-1 border border-amber-200 bg-amber-50 rounded-lg text-xs font-extrabold text-center outline-none"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={d.purpose}
+                                                                        onChange={e => updateSafetyDraft(m, { purpose: e.target.value })}
+                                                                        placeholder="Contrast Media"
+                                                                        className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs outline-none"
+                                                                    />
+                                                                </td>
+                                                                <td className="p-1.5 text-center">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={!d.dirty || isSavingRow}
+                                                                        onClick={() => handleSaveSingleSafety(m)}
+                                                                        className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-bold cursor-pointer"
+                                                                    >
+                                                                        <i className={`fas ${isSavingRow ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
                                         </div>
                                     </div>
                                 )}

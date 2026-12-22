@@ -292,10 +292,14 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
 
       if (isManagement) {
           if (feature.startsWith('sup_') || feature === 'attendance' || feature === 'radiology_log' || 
+              feature === 'safety_forms' ||
               feature === 'communications' || feature === 'inventory' || feature === 'custody_distribution' || 
               feature === 'appointments' || feature === 'handover' || feature === 'evaluations') return true;
           if (!permissions || permissions.length === 0) return true;
           return permissions.includes(feature);
+      }
+      if (feature === 'safety_forms') {
+          return Boolean(permissions?.includes('safety_forms'));
       }
       const isCath = roleStr === 'cath_lab' || roleStr === 'cath' || roleStr === 'cathlab' || userRole === UserRole.CATH_LAB;
       if (isCath && feature === 'catheter_supplies') return true;
@@ -549,6 +553,13 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
                <Link to="/radiology-logbook" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/radiology-logbook')}`} title={t('nav.radiologyLog')}>
                   <i className="fas fa-book-medical w-5 text-center text-amber-400"></i>
                   {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{t('nav.radiologyLog')}</span>}
+               </Link>
+             )}
+
+             {canAccess('safety_forms') && (
+               <Link to="/safety-forms" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/safety-forms')}`} title={language === 'ar' ? 'نماذج السلامة والتعقيم' : 'Safety & Disinfection Forms'}>
+                  <i className="fas fa-shield-halved w-5 text-center text-emerald-400"></i>
+                  {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'نماذج السلامة والتعقيم' : 'Safety Forms'}</span>}
                </Link>
              )}
               

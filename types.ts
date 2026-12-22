@@ -621,6 +621,24 @@ export interface EmployeeSummary {
 
 // --- Inventory System Types ---
 
+export interface MaterialBatch {
+  id: string;
+  quantity: number;
+  tradeName?: string;
+  manufacturer?: string;
+  lotNumber?: string;
+  expireDate?: string; // YYYY-MM-DD
+  physicalState?: string;
+  genericName?: string;
+  volume?: string;
+  permittedQty?: string;
+  healthHazard?: number;
+  fireHazard?: number;
+  reactivityHazard?: number;
+  specificHazard?: string;
+  purpose?: string;
+}
+
 export interface Material {
   id: string;
   name: string;
@@ -639,6 +657,7 @@ export interface Material {
   reactivityHazard?: number;
   specificHazard?: string;
   purpose?: string;
+  batches?: MaterialBatch[];
 }
 
 export interface Invoice {
@@ -647,6 +666,8 @@ export interface Invoice {
   quantityAdded: number;
   date: any; // Firestore Timestamp
   expiryDate?: string; // YYYY-MM-DD
+  batchId?: string;
+  batchLabel?: string;
   tradeName?: string;
   manufacturer?: string;
   lotNumber?: string;
@@ -671,6 +692,12 @@ export interface MaterialUsage {
   date: any; // Firestore Timestamp
   isCorrection?: boolean;
   fromCustody?: boolean;
+  batchId?: string;
+  batchLabel?: string;
+  tradeName?: string;
+  manufacturer?: string;
+  lotNumber?: string;
+  expireDate?: string;
 }
 
 export interface MaterialDistribution {
@@ -685,6 +712,12 @@ export interface MaterialDistribution {
   isTransfer?: boolean;
   transferPartner?: string;
   transferDirection?: 'in' | 'out';
+  batchId?: string;
+  batchLabel?: string;
+  tradeName?: string;
+  manufacturer?: string;
+  lotNumber?: string;
+  expireDate?: string;
 }
 
 export interface ForecastResult {
@@ -755,6 +788,12 @@ export interface CustodyTransfer {
   date: any;
   status: 'pending' | 'confirmed' | 'rejected';
   departmentId: string;
+  batchId?: string;
+  batchLabel?: string;
+  tradeName?: string;
+  manufacturer?: string;
+  lotNumber?: string;
+  expireDate?: string;
 }
 
 export interface DepartmentChatGroup {

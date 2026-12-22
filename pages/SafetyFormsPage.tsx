@@ -32,6 +32,7 @@ interface HazMatItem {
   specificHazard: string;
   purpose: string;
   inventoryMaterialId?: string;
+  inventoryBatchKey?: string;
 }
 
 interface SignatureBlock {
@@ -97,6 +98,9 @@ interface StaffMember {
 interface InventoryPullCandidate {
   key: string;
   materialId: string | null;
+  batchId: string | null;
+  batchKey: string;
+  batchLabel: string;
   rawName: string;
   stockQty: number;
   usedInMonth: number;
@@ -613,8 +617,8 @@ const SafetyFormsPage: React.FC = () => {
   const [invPullLoading, setInvPullLoading] = useState(false);
   const [invPullItems, setInvPullItems] = useState<InventoryPullCandidate[]>([]);
   const [invPullFilter, setInvPullFilter] = useState<'USED_MONTH' | 'ALL'>('USED_MONTH');
-  const [invQtySource, setInvQtySource] = useState<'used' | 'stock'>('stock');
-  const [invVolSource, setInvVolSource] = useState<'used' | 'pack'>('used');
+  const [invQtySource, setInvQtySource] = useState<'used' | 'stock'>('used');
+  const [invVolSource, setInvVolSource] = useState<'used' | 'pack'>('pack');
   const [invMergeMode, setInvMergeMode] = useState<'merge' | 'append'>('merge');
   const [invSyncBack, setInvSyncBack] = useState(true);
   const [invShowAllDepts, setInvShowAllDepts] = useState(false);
@@ -887,7 +891,12 @@ const SafetyFormsPage: React.FC = () => {
     const nextItems = editingItemId
       ? hazmatDoc.items.map((it) =>
           it.id === editingItemId
-            ? { ...cleaned, id: editingItemId, ...(it.inventoryMaterialId ? { inventoryMaterialId: it.inventoryMaterialId } : {}) }
+            ? {
+                ...cleaned,
+                id: editingItemId,
+                ...(it.inventoryMaterialId ? { inventoryMaterialId: it.inventoryMaterialId } : {}),
+                ...(it.inventoryBatchKey ? { inventoryBatchKey: it.inventoryBatchKey } : {}),
+              }
             : it
         )
       : [...hazmatDoc.items, { ...cleaned, id: `hm-${Date.now()}` }];
@@ -1034,9 +1043,9 @@ const SafetyFormsPage: React.FC = () => {
   const fetchInventoryCandidates = useCallback(
     async (
       allDepts: boolean,
-      qtySource: 'used' | 'stock',
-      filterMode: 'USED_MONTH' | 'ALL',
-      volSource: 'used' | 'pack' = 'used'
+      qtySource: 'used' | 'stock' = 'used',
+      filterMode: 'USED_MONTH' | 'ALL' = 'USED_MONTH',
+      volSource: 'used' | 'pack' = 'pack'
     ) => {
       setInvPullLoading(true);
       try {
@@ -1053,55 +1062,160 @@ const SafetyFormsPage: React.FC = () => {
 
         const [matSnap, useSnap, invSnap] = await Promise.all([getDocs(qMat), getDocs(qUse), getDocs(qInv)]);
 
-        const map = new Map<
-          string,
-          {
-            materialId: string | null;
-            rawName: string;
-            stockQty: number;
-            usedInMonth: number;
-            usageCount: number;
-            latestExpiry: string;
-            latestInvTs: number;
-            latestInvTrade: string;
-            latestInvMfg: string;
-            latestInvLot: string;
-            matMeta: any;
-          }
-        >();
+        type MatHolder = {
+          materialId: string | null;
+          rawName: string;
+          stockQty: number;
+          matMeta: any;
+          latestExpiry: string;
+          latestInvTs: number;
+          latestInvTrade: string;
+          latestInvMfg: string;
+          latestInvLot: string;
+          batchesById: Map<string, any>;
+        };
 
-        const ensureEntry = (rawName: string) => {
+        const matMap = new Map<string, MatHolder>();
+        const ensureMat = (rawName: string): MatHolder | null => {
           const clean = String(rawName || '').trim();
           const key = clean.toLowerCase();
           if (!key) return null;
-          if (!map.has(key)) {
-            map.set(key, {
+          if (!matMap.has(key)) {
+            matMap.set(key, {
               materialId: null,
               rawName: clean,
               stockQty: 0,
-              usedInMonth: 0,
-              usageCount: 0,
+              matMeta: null,
               latestExpiry: '',
               latestInvTs: 0,
               latestInvTrade: '',
               latestInvMfg: '',
               latestInvLot: '',
-              matMeta: null,
+              batchesById: new Map(),
             });
           }
-          return map.get(key)!;
+          return matMap.get(key)!;
         };
 
         matSnap.forEach((d: any) => {
           const data = d.data() || {};
-          const entry = ensureEntry(data.name);
-          if (entry) {
-            if (!entry.materialId) entry.materialId = d.id;
-            entry.stockQty = Number(data.quantity) || 0;
-            entry.matMeta = data;
+          const holder = ensureMat(data.name);
+          if (!holder) return;
+          if (!holder.materialId) holder.materialId = d.id;
+          holder.stockQty = Number(data.quantity) || 0;
+          holder.matMeta = data;
+          if (Array.isArray(data.batches)) {
+            data.batches.forEach((b: any) => {
+              if (b && b.id) holder.batchesById.set(String(b.id), b);
+            });
           }
         });
 
+        invSnap.forEach((d: any) => {
+          const data = d.data() || {};
+          if (data.isCorrection) return;
+          const holder = ensureMat(data.material);
+          if (!holder) return;
+          const dt = parseFirestoreDate(data.date);
+          const ts = dt ? dt.getTime() : 0;
+          if (ts >= holder.latestInvTs) {
+            holder.latestInvTs = ts;
+            if (data.expiryDate) holder.latestExpiry = String(data.expiryDate).trim();
+            if (data.tradeName) holder.latestInvTrade = String(data.tradeName).trim();
+            if (data.manufacturer) holder.latestInvMfg = String(data.manufacturer).trim();
+            if (data.lotNumber) holder.latestInvLot = String(data.lotNumber).trim();
+          }
+        });
+
+        // Aggregate per (material, batch)
+        type BatchAgg = {
+          matNameKey: string;
+          rawName: string;
+          materialId: string | null;
+          batchId: string | null; // real batch.id inside mat.batches if present
+          batchKey: string; // stable key for HazMat row linking
+          batchLabel: string;
+          stockQty: number;
+          usedInMonth: number;
+          usageCount: number;
+          tradeName: string;
+          manufacturer: string;
+          lotNumber: string;
+          expireDate: string;
+          meta: any;
+          matMeta: any;
+        };
+
+        const aggMap = new Map<string, BatchAgg>();
+        const ensureAgg = (
+          matNameKey: string,
+          holder: MatHolder,
+          batchId: string | null,
+          subKey: string,
+          overrideMeta?: { tradeName?: string; manufacturer?: string; lotNumber?: string; expireDate?: string; batchLabel?: string; batchObj?: any }
+        ): BatchAgg => {
+          const compositeId = `${holder.materialId || matNameKey}::${subKey}`;
+          if (!aggMap.has(compositeId)) {
+            const m = holder.matMeta || {};
+            const bObj = overrideMeta?.batchObj || (batchId ? holder.batchesById.get(batchId) : null) || null;
+            const trade = (bObj?.tradeName || overrideMeta?.tradeName || (batchId ? '' : holder.latestInvTrade || m.tradeName || '')).toString().trim();
+            const mfg = (bObj?.manufacturer || overrideMeta?.manufacturer || (batchId ? '' : holder.latestInvMfg || m.manufacturer || '')).toString().trim();
+            const lot = (bObj?.lotNumber || overrideMeta?.lotNumber || (batchId ? '' : holder.latestInvLot || m.lotNumber || '')).toString().trim();
+            const exp = (bObj?.expireDate || overrideMeta?.expireDate || (batchId ? '' : holder.latestExpiry || m.expireDate || '')).toString().trim();
+            const labelParts: string[] = [];
+            if (trade) labelParts.push(trade);
+            if (mfg) labelParts.push(mfg);
+            const fallbackLabel = overrideMeta?.batchLabel || labelParts.join(' • ');
+            const bStock = bObj
+              ? Number(bObj.quantity) || 0
+              : holder.batchesById.size > 0
+              ? Math.max(
+                  0,
+                  Math.round(
+                    (holder.stockQty -
+                      Array.from(holder.batchesById.values()).reduce((s, x) => s + (Number(x.quantity) || 0), 0)) *
+                      100
+                  ) / 100
+                )
+              : holder.stockQty;
+            aggMap.set(compositeId, {
+              matNameKey,
+              rawName: holder.rawName,
+              materialId: holder.materialId,
+              batchId: bObj ? String(bObj.id) : null,
+              batchKey: compositeId,
+              batchLabel: fallbackLabel,
+              stockQty: bStock,
+              usedInMonth: 0,
+              usageCount: 0,
+              tradeName: trade,
+              manufacturer: mfg,
+              lotNumber: lot,
+              expireDate: exp,
+              meta: bObj || m,
+              matMeta: m,
+            });
+          }
+          return aggMap.get(compositeId)!;
+        };
+
+        // Always seed all configured batches and base/unassigned stock so ALL filter shows everything
+        matMap.forEach((holder, matNameKey) => {
+          if (holder.batchesById.size > 0) {
+            holder.batchesById.forEach((bObj, bId) => {
+              ensureAgg(matNameKey, holder, bId, bId, { batchObj: bObj });
+            });
+            const sumB = Array.from(holder.batchesById.values()).reduce((s, x) => s + (Number(x.quantity) || 0), 0);
+            const rem = Math.max(0, Math.round((holder.stockQty - sumB) * 100) / 100);
+            if (rem > 0) {
+              ensureAgg(matNameKey, holder, null, 'BASE');
+            }
+          } else {
+            ensureAgg(matNameKey, holder, null, 'BASE');
+          }
+        });
+
+        // Aggregate ONLY non-correction usages in the selected monthKey
         useSnap.forEach((d: any) => {
           const data = d.data() || {};
           if (data.isCorrection) return;
@@ -1109,47 +1223,79 @@ const SafetyFormsPage: React.FC = () => {
           if (!dt) return;
           const mk = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
           if (mk !== monthKey) return;
-          const entry = ensureEntry(data.material);
-          if (entry) {
-            entry.usedInMonth += Number(data.amount) || 0;
-            entry.usageCount += 1;
-          }
-        });
+          const holder = ensureMat(data.material);
+          if (!holder) return;
+          const matNameKey = holder.rawName.toLowerCase();
 
-        invSnap.forEach((d: any) => {
-          const data = d.data() || {};
-          if (data.isCorrection) return;
-          const entry = ensureEntry(data.material);
-          if (!entry) return;
-          const dt = parseFirestoreDate(data.date);
-          const ts = dt ? dt.getTime() : 0;
-          if (ts >= entry.latestInvTs) {
-            entry.latestInvTs = ts;
-            if (data.expiryDate) entry.latestExpiry = String(data.expiryDate).trim();
-            if (data.tradeName) entry.latestInvTrade = String(data.tradeName).trim();
-            if (data.manufacturer) entry.latestInvMfg = String(data.manufacturer).trim();
-            if (data.lotNumber) entry.latestInvLot = String(data.lotNumber).trim();
+          const rawBatchId = data.batchId ? String(data.batchId).trim() : '';
+          const uTrade = data.tradeName ? String(data.tradeName).trim() : '';
+          const uMfg = data.manufacturer ? String(data.manufacturer).trim() : '';
+          const uLot = data.lotNumber ? String(data.lotNumber).trim() : '';
+          const uExp = data.expireDate ? String(data.expireDate).trim() : '';
+
+          let agg: BatchAgg;
+          if (rawBatchId && holder.batchesById.has(rawBatchId)) {
+            agg = ensureAgg(matNameKey, holder, rawBatchId, rawBatchId, {
+              batchObj: holder.batchesById.get(rawBatchId),
+            });
+          } else if (rawBatchId) {
+            agg = ensureAgg(matNameKey, holder, null, rawBatchId, {
+              tradeName: uTrade,
+              manufacturer: uMfg,
+              lotNumber: uLot,
+              expireDate: uExp,
+              batchLabel: data.batchLabel ? String(data.batchLabel).trim() : undefined,
+            });
+          } else if (uTrade || uMfg || uLot) {
+            const metaKey = `META_${uTrade.toLowerCase()}_${uMfg.toLowerCase()}_${uLot.toLowerCase()}`;
+            agg = ensureAgg(matNameKey, holder, null, metaKey, {
+              tradeName: uTrade,
+              manufacturer: uMfg,
+              lotNumber: uLot,
+              expireDate: uExp,
+            });
+          } else {
+            agg = ensureAgg(matNameKey, holder, null, 'BASE');
           }
+
+          agg.usedInMonth += Number(data.amount) || 0;
+          agg.usageCount += 1;
         });
 
         const candidates: InventoryPullCandidate[] = [];
-        map.forEach((entry, key) => {
-          const m = entry.matMeta || {};
-          const invTrade = entry.latestInvTrade || (m.tradeName ? String(m.tradeName).trim() : '');
-          const invMfg = entry.latestInvMfg || (m.manufacturer ? String(m.manufacturer).trim() : '');
-          const invLot = entry.latestInvLot || (m.lotNumber ? String(m.lotNumber).trim() : '');
-          const invGeneric = m.genericName ? String(m.genericName).trim() : '';
-          const invPackVol = m.volume ? String(m.volume).trim() : '';
-          const invExp = entry.latestExpiry || (m.expireDate ? String(m.expireDate).trim() : '');
+        aggMap.forEach((entry) => {
+          const m = entry.meta || {};
+          const baseM = entry.matMeta || {};
+          const invTrade = entry.tradeName;
+          const invMfg = entry.manufacturer;
+          const invLot = entry.lotNumber;
+          const invGeneric = (m.genericName || baseM.genericName || '').toString().trim();
+          const invPackVol = (m.volume || baseM.volume || '').toString().trim();
+          const invExp = entry.expireDate;
 
           // Strict deterministic matching (no loose .includes() guessing to prevent contrast media conflicts)
           let match: HazMatItem | undefined;
           let matchType: 'id' | 'exact_trade' | 'exact_name' | 'none' = 'none';
           let isAmbiguousMatch = false;
 
-          if (entry.materialId) {
+          // 1) Exact batch composite key match
+          const byBatchKey = hazmatDoc.items.filter(
+            (it) => it.inventoryBatchKey && it.inventoryBatchKey === entry.batchKey
+          );
+          if (byBatchKey.length === 1) {
+            match = byBatchKey[0];
+            matchType = 'id';
+          } else if (byBatchKey.length > 1) {
+            isAmbiguousMatch = true;
+          }
+
+          // 2) Exact material ID match (only for BASE / non-batch entries, never cross-matching different companies!)
+          if (!match && !isAmbiguousMatch && !entry.batchId && entry.materialId) {
             const byId = hazmatDoc.items.filter(
-              (it) => it.inventoryMaterialId && it.inventoryMaterialId === entry.materialId
+              (it) =>
+                it.inventoryMaterialId &&
+                it.inventoryMaterialId === entry.materialId &&
+                (!it.inventoryBatchKey || it.inventoryBatchKey === entry.batchKey)
             );
             if (byId.length === 1) {
               match = byId[0];
@@ -1159,6 +1305,7 @@ const SafetyFormsPage: React.FC = () => {
             }
           }
 
+          // 3) Exact tradeName match (only if unique)
           if (!match && !isAmbiguousMatch && invTrade) {
             const invTLow = invTrade.toLowerCase();
             const byTrade = hazmatDoc.items.filter(
@@ -1172,11 +1319,12 @@ const SafetyFormsPage: React.FC = () => {
             }
           }
 
-          if (!match && !isAmbiguousMatch) {
+          // 4) Exact raw name match (only for BASE entries to avoid colliding multiple batches of the same material)
+          if (!match && !isAmbiguousMatch && !entry.batchId && !invTrade) {
             const byExactName = hazmatDoc.items.filter((it) => {
               const g = (it.genericName || '').trim().toLowerCase();
               const t = (it.tradeName || '').trim().toLowerCase();
-              return (t && t === key) || (g && g === key);
+              return (t && t === entry.matNameKey) || (g && g === entry.matNameKey);
             });
             if (byExactName.length === 1) {
               match = byExactName[0];
@@ -1193,8 +1341,11 @@ const SafetyFormsPage: React.FC = () => {
           const clampH = (v: any) => Math.max(0, Math.min(4, Math.round(Number(v) || 0)));
 
           candidates.push({
-            key,
+            key: entry.batchKey,
             materialId: entry.materialId,
+            batchId: entry.batchId,
+            batchKey: entry.batchKey,
+            batchLabel: entry.batchLabel,
             rawName: entry.rawName,
             stockQty: entry.stockQty,
             usedInMonth: roundedUsed,
@@ -1207,26 +1358,48 @@ const SafetyFormsPage: React.FC = () => {
             isAmbiguousMatch,
             targetItemId: match ? match.id : '__NEW__',
             selected: shouldAutoSelect,
-            physicalState: m.physicalState || (match ? match.physicalState : guessPhysicalState(entry.rawName)),
+            physicalState: m.physicalState || baseM.physicalState || (match ? match.physicalState : guessPhysicalState(entry.rawName)),
             genericName: invGeneric || (match ? match.genericName : entry.rawName),
             tradeName: invTrade || (match ? match.tradeName : ''),
             manufacturer: invMfg || (match ? match.manufacturer : ''),
             lotNumber: invLot || (match ? match.lotNumber : ''),
             quantity: String(Math.round(defaultQty * 100) / 100),
             volume: defaultVol,
-            permittedQty: m.permittedQty ? String(m.permittedQty).trim() : match ? match.permittedQty : '',
-            healthHazard: m.healthHazard !== undefined ? clampH(m.healthHazard) : match ? match.healthHazard : 0,
-            fireHazard: m.fireHazard !== undefined ? clampH(m.fireHazard) : match ? match.fireHazard : 0,
-            reactivityHazard: m.reactivityHazard !== undefined ? clampH(m.reactivityHazard) : match ? match.reactivityHazard : 0,
-            specificHazard: m.specificHazard ? String(m.specificHazard).trim() : match ? match.specificHazard : '',
+            permittedQty: (m.permittedQty || baseM.permittedQty || '').toString().trim() || (match ? match.permittedQty : ''),
+            healthHazard:
+              m.healthHazard !== undefined
+                ? clampH(m.healthHazard)
+                : baseM.healthHazard !== undefined
+                ? clampH(baseM.healthHazard)
+                : match
+                ? match.healthHazard
+                : 0,
+            fireHazard:
+              m.fireHazard !== undefined
+                ? clampH(m.fireHazard)
+                : baseM.fireHazard !== undefined
+                ? clampH(baseM.fireHazard)
+                : match
+                ? match.fireHazard
+                : 0,
+            reactivityHazard:
+              m.reactivityHazard !== undefined
+                ? clampH(m.reactivityHazard)
+                : baseM.reactivityHazard !== undefined
+                ? clampH(baseM.reactivityHazard)
+                : match
+                ? match.reactivityHazard
+                : 0,
+            specificHazard: (m.specificHazard || baseM.specificHazard || '').toString().trim() || (match ? match.specificHazard : ''),
             expireDate: invExp || (match ? match.expireDate : ''),
-            purpose: m.purpose ? String(m.purpose).trim() : match ? match.purpose : guessPurpose(entry.rawName),
+            purpose: (m.purpose || baseM.purpose || '').toString().trim() || (match ? match.purpose : guessPurpose(entry.rawName)),
           });
         });
 
         candidates.sort((a, b) => {
           if (b.usedInMonth !== a.usedInMonth) return b.usedInMonth - a.usedInMonth;
-          return a.rawName.localeCompare(b.rawName);
+          if (a.rawName !== b.rawName) return a.rawName.localeCompare(b.rawName);
+          return a.batchLabel.localeCompare(b.batchLabel);
         });
 
         setInvPullItems(candidates);
@@ -1243,9 +1416,9 @@ const SafetyFormsPage: React.FC = () => {
     setIsInvPullOpen(true);
     setInvPullSearch('');
     setInvPullFilter('USED_MONTH');
-    setInvQtySource('stock');
-    setInvVolSource('used');
-    await fetchInventoryCandidates(invShowAllDepts, 'stock', 'USED_MONTH', 'used');
+    setInvQtySource('used');
+    setInvVolSource('pack');
+    await fetchInventoryCandidates(invShowAllDepts, 'used', 'USED_MONTH', 'pack');
   };
 
   const handleInvQtySourceChange = (nextSource: 'used' | 'stock') => {
@@ -1303,11 +1476,13 @@ const SafetyFormsPage: React.FC = () => {
     let nextItems = [...hazmatDoc.items];
     let updatedCount = 0;
     let addedCount = 0;
-    const syncPromises: Promise<any>[] = [];
+    const baseSyncByMatId = new Map<string, Record<string, any>>();
+    const batchSyncByMatId = new Map<string, Map<string, Record<string, any>>>();
 
     selected.forEach((cand, idx) => {
       const targetId = invMergeMode === 'merge' && cand.targetItemId && cand.targetItemId !== '__NEW__' ? cand.targetItemId : null;
       const linkedMatId = cand.materialId || '';
+      const linkedBatchKey = cand.batchKey || '';
 
       if (targetId) {
         const targetIdx = nextItems.findIndex((it) => it.id === targetId);
@@ -1332,6 +1507,9 @@ const SafetyFormsPage: React.FC = () => {
             ...(linkedMatId || prev.inventoryMaterialId
               ? { inventoryMaterialId: linkedMatId || prev.inventoryMaterialId }
               : {}),
+            ...(linkedBatchKey || prev.inventoryBatchKey
+              ? { inventoryBatchKey: linkedBatchKey || prev.inventoryBatchKey }
+              : {}),
           };
           updatedCount++;
         } else {
@@ -1352,6 +1530,7 @@ const SafetyFormsPage: React.FC = () => {
             specificHazard: cand.specificHazard.trim(),
             purpose: cand.purpose.trim(),
             ...(linkedMatId ? { inventoryMaterialId: linkedMatId } : {}),
+            ...(linkedBatchKey ? { inventoryBatchKey: linkedBatchKey } : {}),
           });
           addedCount++;
         }
@@ -1373,14 +1552,15 @@ const SafetyFormsPage: React.FC = () => {
           specificHazard: cand.specificHazard.trim(),
           purpose: cand.purpose.trim(),
           ...(linkedMatId ? { inventoryMaterialId: linkedMatId } : {}),
+          ...(linkedBatchKey ? { inventoryBatchKey: linkedBatchKey } : {}),
         });
         addedCount++;
       }
 
-      // Sync brand/company/classification edits back to Inventory material doc.
-      // Never overwrite materials/{id}.volume when invVolSource === 'used' (monthly used count != pack size).
+      // Group sync-back edits per materialId so multiple batches of the same material never overwrite each other.
+      // Never overwrite volume when invVolSource === 'used' (monthly used count != pack size).
       if (invSyncBack && cand.materialId) {
-        const invPatch: Record<string, any> = {
+        const patch: Record<string, any> = {
           physicalState: cand.physicalState || 'Liquid',
           genericName: cand.genericName.trim(),
           tradeName: cand.tradeName.trim(),
@@ -1395,10 +1575,46 @@ const SafetyFormsPage: React.FC = () => {
           purpose: cand.purpose.trim(),
         };
         if (invVolSource === 'pack') {
-          invPatch.volume = cand.volume.trim();
+          patch.volume = cand.volume.trim();
         }
-        syncPromises.push(updateDoc(doc(inventoryDb, 'materials', cand.materialId), invPatch));
+        if (cand.batchId) {
+          if (!batchSyncByMatId.has(cand.materialId)) {
+            batchSyncByMatId.set(cand.materialId, new Map());
+          }
+          batchSyncByMatId.get(cand.materialId)!.set(cand.batchId, patch);
+        } else {
+          baseSyncByMatId.set(cand.materialId, patch);
+        }
       }
+    });
+
+    const syncPromises: Promise<any>[] = [];
+    const allSyncMatIds = new Set<string>([
+      ...Array.from(baseSyncByMatId.keys()),
+      ...Array.from(batchSyncByMatId.keys()),
+    ]);
+    allSyncMatIds.forEach((matId) => {
+      syncPromises.push(
+        (async () => {
+          const matRef = doc(inventoryDb, 'materials', matId);
+          const updatePayload: Record<string, any> = { ...(baseSyncByMatId.get(matId) || {}) };
+          const batchEdits = batchSyncByMatId.get(matId);
+          if (batchEdits && batchEdits.size > 0) {
+            const snap = await getDoc(matRef);
+            if (snap.exists()) {
+              const rawBatches = Array.isArray(snap.data()?.batches) ? snap.data().batches : [];
+              updatePayload.batches = rawBatches.map((b: any) =>
+                b && b.id && batchEdits.has(String(b.id))
+                  ? { ...b, ...batchEdits.get(String(b.id)) }
+                  : b
+              );
+            }
+          }
+          if (Object.keys(updatePayload).length > 0) {
+            await updateDoc(matRef, updatePayload);
+          }
+        })()
+      );
     });
 
     if (syncPromises.length > 0) {
@@ -1732,7 +1948,7 @@ const SafetyFormsPage: React.FC = () => {
     : 'bg-white border-slate-300 text-slate-800 focus:ring-blue-500 focus:border-blue-500';
 
   return (
-    <div className="p-3 sm:p-5 max-w-[1600px] mx-auto space-y-4 print:p-0 print:max-w-none print:space-y-2">
+    <div className="p-3 sm:p-5 max-w-[1600px] mx-auto space-y-4 print:p-0 print:max-w-none print:space-y-0">
       {toast && <Toast message={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
 
       {/* Top Header & Actions (Hidden on Print) */}
@@ -2417,43 +2633,45 @@ const SafetyFormsPage: React.FC = () => {
 
           {/* Official Printable Probe Sheet */}
           <div
-            className={`rounded-2xl border shadow-sm overflow-hidden print:border-0 print:shadow-none print:rounded-none ${
+            className={`rounded-2xl border shadow-sm overflow-hidden print:border print:border-black print:shadow-none print:rounded-none print:break-inside-avoid print:page-break-inside-avoid print:w-full ${
               isDark ? 'bg-slate-900 border-slate-700 print:bg-white print:text-black' : 'bg-white border-slate-300 text-black'
             }`}
             dir="ltr"
           >
-            <div className="p-4 border-b border-slate-300 print:p-2 print:border-black space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3 bg-white rounded-xl px-3 py-1.5 print:px-0 print:py-0 print:rounded-none">
+            <div className="p-4 border-b border-slate-300 print:px-2 print:py-1 print:border-black space-y-2.5 print:space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-4 print:gap-2">
+                <div className="flex items-center gap-3 print:gap-2 bg-white rounded-xl px-3 py-1.5 print:px-0 print:py-0 print:rounded-none">
                   <img
                     src={activeHospitalLogo}
                     alt="Al-Jedaani Hospital Logo"
-                    className="h-14 sm:h-16 w-auto object-contain print:h-14"
+                    className="h-14 sm:h-16 w-auto object-contain print:h-9"
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).src = '/logo.png';
                     }}
                   />
                   {showCbahi && (
                     <>
-                      <div className="h-10 w-px bg-slate-300 print:bg-slate-400"></div>
+                      <div className="h-10 print:h-7 w-px bg-slate-300 print:bg-slate-400"></div>
                       <img
                         src="/cbahi.png"
                         alt="CBAHI Accreditation Logo"
-                        className="h-12 sm:h-14 w-auto object-contain print:h-12"
+                        className="h-12 sm:h-14 w-auto object-contain print:h-8"
                       />
                     </>
                   )}
                 </div>
-                <div className="text-right text-xs font-bold leading-snug" dir="rtl">
+                <div className="text-right text-xs print:text-[9px] font-bold leading-snug print:leading-tight" dir="rtl">
                   <div>المملكة العربية السعودية</div>
                   <div>وزارة الصحة</div>
                   <div>مجموعة مستشفيات الجدعاني</div>
                   <div>قسم الأشعة — ضبط العدوى والتعقيم</div>
                 </div>
               </div>
-              <div>
-                <div className="text-sm font-extrabold">({getMonthLabel(monthKey)})</div>
-                <div className="text-sm sm:text-base font-extrabold mt-0.5 tracking-tight">{probeDoc.formTitle}</div>
+              <div className="print:flex print:items-center print:justify-between print:gap-2">
+                <div className="text-sm print:text-[10px] font-extrabold">({getMonthLabel(monthKey)})</div>
+                <div className="text-sm sm:text-base print:text-[10.5px] font-extrabold mt-0.5 print:mt-0 tracking-tight print:leading-tight">
+                  {probeDoc.formTitle}
+                </div>
               </div>
             </div>
 
@@ -2463,19 +2681,19 @@ const SafetyFormsPage: React.FC = () => {
                   <i className="fas fa-spinner fa-spin mr-2"></i> Loading checklist...
                 </div>
               ) : (
-                <table className="w-full border-collapse text-xs print:text-[10px]">
+                <table className="w-full border-collapse text-xs print:text-[8.5px] print:leading-none">
                   <thead>
                     <tr className="bg-slate-100 text-black print:bg-slate-100">
-                      <th rowSpan={2} className="border-2 border-black px-2 py-2 font-bold whitespace-nowrap">
+                      <th rowSpan={2} className="border-2 border-black px-2 py-2 print:px-1 print:py-0.5 font-bold whitespace-nowrap">
                         Date
                       </th>
                       {probeDoc.rooms.map((room) => (
-                        <th key={room.id} colSpan={room.slots.length} className="border-2 border-black px-2 py-1.5 font-bold text-center">
+                        <th key={room.id} colSpan={room.slots.length} className="border-2 border-black px-2 py-1.5 print:px-1 print:py-0.5 font-bold text-center print:leading-tight">
                           <div>{room.probeLabel}</div>
                           <div className="font-extrabold">({room.name})</div>
                         </th>
                       ))}
-                      <th rowSpan={2} className="border-2 border-black px-3 py-2 font-bold min-w-[160px]">
+                      <th rowSpan={2} className="border-2 border-black px-3 py-2 print:px-1.5 print:py-0.5 font-bold min-w-[160px] print:min-w-[115px]">
                         Signature
                       </th>
                       <th rowSpan={2} className="border-2 border-black px-2 py-2 font-bold print:hidden">
@@ -2485,7 +2703,7 @@ const SafetyFormsPage: React.FC = () => {
                     <tr className="bg-slate-50 text-black print:bg-slate-50">
                       {probeDoc.rooms.map((room) =>
                         room.slots.map((slot, idx) => (
-                          <th key={`${room.id}-h-${idx}`} className="border border-black px-2 py-1 font-bold whitespace-nowrap">
+                          <th key={`${room.id}-h-${idx}`} className="border border-black px-2 py-1 print:px-1 print:py-0.5 font-bold whitespace-nowrap">
                             {slot}
                           </th>
                         ))
@@ -2498,7 +2716,7 @@ const SafetyFormsPage: React.FC = () => {
                       return (
                         <tr
                           key={day}
-                          className={`${
+                          className={`print:h-[21px] ${
                             isToday
                               ? isDark
                                 ? 'bg-teal-950/50 print:bg-white'
@@ -2508,7 +2726,7 @@ const SafetyFormsPage: React.FC = () => {
                               : 'bg-white'
                           }`}
                         >
-                          <td className="border border-black px-2 py-1.5 font-bold text-center whitespace-nowrap">
+                          <td className="border border-black px-2 py-1.5 print:px-1 print:py-0.5 font-bold text-center whitespace-nowrap">
                             <span>{dateStr}</span>
                             {isToday && (
                               <span className="ml-1.5 px-1.5 py-0.5 rounded bg-teal-600 text-white text-[9px] font-bold print:hidden">
@@ -2523,13 +2741,13 @@ const SafetyFormsPage: React.FC = () => {
                               const meta = entry.checks?.[cellKey];
                               const checked = Boolean(meta?.done);
                               return (
-                                <td key={cellKey} className="border border-black p-0 text-center">
+                                <td key={cellKey} className="border border-black p-0 text-center print:h-[21px]">
                                   <button
                                     type="button"
                                     onClick={() => toggleProbeCheck(day, room.id, idx)}
-                                    className={`w-full h-9 flex items-center justify-center font-extrabold text-base transition-colors cursor-pointer ${
+                                    className={`w-full h-9 flex items-center justify-center font-extrabold text-base transition-colors cursor-pointer print:hidden ${
                                       checked
-                                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 print:bg-transparent print:text-black'
+                                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                                         : 'hover:bg-slate-200/50 dark:hover:bg-slate-800 text-transparent'
                                     }`}
                                     title={
@@ -2542,23 +2760,29 @@ const SafetyFormsPage: React.FC = () => {
                                   >
                                     {checked ? '✓' : '·'}
                                   </button>
+                                  <span className="hidden print:inline-flex items-center justify-center w-full h-[21px] font-black text-[11px] leading-none text-black">
+                                    {checked ? '✓' : ''}
+                                  </span>
                                 </td>
                               );
                             })
                           )}
 
-                          <td className="border border-black px-1.5 py-1">
-                            <div className="flex items-center gap-1">
+                          <td className="border border-black px-1.5 py-1 print:px-1 print:py-0 print:align-middle">
+                            <div className="flex items-center gap-1 print:block">
                               <input
                                 type="text"
                                 defaultValue={entry.signature || ''}
                                 key={`${day}-${entry.signature || ''}`}
                                 onBlur={(e) => updateDaySignature(day, e.target.value)}
                                 placeholder={isAr ? 'التوقيع...' : 'Sign...'}
-                                className={`w-full px-2 py-1 text-xs rounded border border-transparent focus:border-blue-500 outline-none bg-transparent print:border-0 print:px-0 ${
-                                  isDark ? 'text-slate-100 print:text-black' : 'text-black'
+                                className={`w-full px-2 py-1 text-xs rounded border border-transparent focus:border-blue-500 outline-none bg-transparent print:hidden ${
+                                  isDark ? 'text-slate-100' : 'text-black'
                                 }`}
                               />
+                              <span className="hidden print:inline text-[8.5px] font-semibold text-black leading-none whitespace-nowrap">
+                                {entry.signature || ''}
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => quickSignDay(day)}
@@ -2603,7 +2827,7 @@ const SafetyFormsPage: React.FC = () => {
             </div>
 
             {/* Footer Protocol Notes */}
-            <div className="p-4 text-center border-t border-slate-300 print:border-black space-y-2 text-xs sm:text-sm font-semibold">
+            <div className="p-4 print:px-2 print:py-1.5 text-center border-t border-slate-300 print:border-black space-y-2 print:space-y-0.5 text-xs sm:text-sm print:text-[8.5px] print:leading-tight font-semibold">
               {probeDoc.footerNotes.map((note, idx) => (
                 <div key={idx}>{note}</div>
               ))}
@@ -3266,21 +3490,21 @@ const SafetyFormsPage: React.FC = () => {
                 <span className="px-2 py-1 text-slate-400">{isAr ? 'الكمية:' : 'Qty:'}</span>
                 <button
                   type="button"
+                  onClick={() => handleInvQtySourceChange('used')}
+                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                    invQtySource === 'used' ? 'bg-emerald-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
+                  }`}
+                >
+                  {isAr ? 'المستخدم الشهر ده' : 'Used (Month)'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleInvQtySourceChange('stock')}
                   className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
                     invQtySource === 'stock' ? 'bg-emerald-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
                   }`}
                 >
                   {isAr ? 'الرصيد' : 'Stock'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleInvQtySourceChange('used')}
-                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                    invQtySource === 'used' ? 'bg-emerald-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
-                  }`}
-                >
-                  {isAr ? 'المستخدم' : 'Used'}
                 </button>
               </div>
 
@@ -3293,21 +3517,21 @@ const SafetyFormsPage: React.FC = () => {
                 <span className="px-2 py-1 text-slate-400">{isAr ? 'الحجم/الوحدة:' : 'Vol:'}</span>
                 <button
                   type="button"
-                  onClick={() => handleInvVolSourceChange('used')}
-                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                    invVolSource === 'used' ? 'bg-blue-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
-                  }`}
-                >
-                  {isAr ? 'عدد المستخدم' : 'Used Count'}
-                </button>
-                <button
-                  type="button"
                   onClick={() => handleInvVolSourceChange('pack')}
                   className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
                     invVolSource === 'pack' ? 'bg-blue-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
                   }`}
                 >
                   {isAr ? 'حجم العبوة' : 'Pack Size'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleInvVolSourceChange('used')}
+                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
+                    invVolSource === 'used' ? 'bg-blue-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
+                  }`}
+                >
+                  {isAr ? 'عدد المستخدم' : 'Used Count'}
                 </button>
               </div>
             </div>
@@ -3485,7 +3709,14 @@ const SafetyFormsPage: React.FC = () => {
                         />
                       </td>
                       <td className="p-2 min-w-[230px]">
-                        <div className="font-bold">{item.rawName}</div>
+                        <div className="font-bold flex flex-wrap items-center gap-1.5">
+                          <span>{item.rawName}</span>
+                          {item.batchLabel && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                              {item.batchLabel}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px]">
                           {item.matchType === 'id' ? (
                             <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-300 font-bold">

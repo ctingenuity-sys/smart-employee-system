@@ -2664,7 +2664,7 @@ const SafetyFormsPage: React.FC = () => {
                   <div>المملكة العربية السعودية</div>
                   <div>وزارة الصحة</div>
                   <div>مجموعة مستشفيات الجدعاني</div>
-                  <div>قسم الأشعة — ضبط العدوى والتعقيم</div>
+                  <div>قسم الأشعة — مكافحة العدوي</div>
                 </div>
               </div>
               <div className="print:flex print:items-center print:justify-between print:gap-2">

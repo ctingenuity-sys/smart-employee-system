@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '../firebase';
 // @ts-ignore
 import { collection, addDoc, getDocs, Timestamp, query, where, writeBatch, doc, deleteDoc, updateDoc, orderBy, setDoc, getDoc } from 'firebase/firestore';
@@ -187,52 +187,93 @@ const deleteDocsInBatches = async (docs: any[]) => {
     }
 };
 
+// In-memory + localStorage workspace persistence so navigating away and returning keeps the open schedule exactly as-is
+const WORKSPACE_STORAGE_PREFIX = 'schedule_builder_workspace_v1_';
+const workspaceMemoryCache = new Map<string, any>();
+
+const getWorkspaceKey = (deptId?: string | null) => `${WORKSPACE_STORAGE_PREFIX}${deptId || 'default'}`;
+
+const readSavedWorkspace = (deptId?: string | null): any | null => {
+    const key = getWorkspaceKey(deptId);
+    if (workspaceMemoryCache.has(key)) {
+        return workspaceMemoryCache.get(key);
+    }
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+            workspaceMemoryCache.set(key, parsed);
+            return parsed;
+        }
+    } catch {}
+    return null;
+};
+
+const writeSavedWorkspace = (deptId: string | null | undefined, snapshot: any): void => {
+    const key = getWorkspaceKey(deptId);
+    workspaceMemoryCache.set(key, snapshot);
+    try {
+        localStorage.setItem(key, JSON.stringify(snapshot));
+    } catch {
+        // Memory cache still preserves the exact workspace across in-app navigation
+    }
+};
+
+const getDefaultGeneralData = (): ModalityColumn[] => [
+    { id: '1', title: 'MRI', defaultTime: '8 AM - 8 PM', colorClass: 'bg-blue-100 text-blue-900', staff: [] },
+    { id: '2', title: 'CT Scan', defaultTime: '24 Hours', colorClass: 'bg-green-100 text-green-900', staff: [] }
+];
+
+const getDefaultCommonDuties = (): CommonDuty[] => [
+    { section: 'Night Shift', time: '11 PM - 8 AM', staff: [] }
+];
+
+const getDefaultRamadanData = (): ModalityColumn[] => [
+    { id: '1', title: 'MRI', defaultTime: '10:00 - 16:00, 21:00 - 02:00', colorClass: 'bg-blue-100', staff: [] }
+];
+
+const getDefaultRamadanCommonDuties = (): CommonDuty[] => [
+    { section: 'Night Shift (Ramadan)', time: '01:00 - 09:00', staff: [] }
+];
+
 const ScheduleBuilder: React.FC = () => {
     // ... (Keep existing State Hooks)
     const { t, dir, language } = useLanguage();
     const { selectedDepartmentId } = useDepartment();
     const navigate = useNavigate();
-    const [visualSubTab, setVisualSubTab] = useState<'general' | 'extended' | 'analytics' | 'friday' | 'holiday' | 'ramadan' | 'doctor' | 'doctor_friday' | 'exceptions'>('general');
-    const [isEditingVisual, setIsEditingVisual] = useState(true);
-    const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-    const [activeTemplateId, setActiveTemplateId] = useState<string | undefined>(undefined);
-    const [activeTemplateName, setActiveTemplateName] = useState<string>('');
-    const [activePublishId, setActivePublishId] = useState<string | undefined>(undefined);
-    const [generalData, setGeneralData] = useState<ModalityColumn[]>([
-        { id: '1', title: 'MRI', defaultTime: '8 AM - 8 PM', colorClass: 'bg-blue-100 text-blue-900', staff: [] },
-        { id: '2', title: 'CT Scan', defaultTime: '24 Hours', colorClass: 'bg-green-100 text-green-900', staff: [] }
-    ]);
-    const [commonDuties, setCommonDuties] = useState<CommonDuty[]>([
-        { section: 'Night Shift', time: '11 PM - 8 AM', staff: [] }
-    ]);
-    const [extendedSchedule, setExtendedSchedule] = useState<ExtendedScheduleConfig>(() => createDefaultExtendedSchedule());
-    const [ramadanData, setRamadanData] = useState<ModalityColumn[]>([
-        { id: '1', title: 'MRI', defaultTime: '10:00 - 16:00, 21:00 - 02:00', colorClass: 'bg-blue-100', staff: [] }
-    ]);
-    const [ramadanCommonDuties, setRamadanCommonDuties] = useState<CommonDuty[]>([
-        { section: 'Night Shift (Ramadan)', time: '01:00 - 09:00', staff: [] }
-    ]);
-    const [ramadanFridayData, setRamadanFridayData] = useState<FridayScheduleRow[]>([]);
-    const [ramadanFridayColumns, setRamadanFridayColumns] = useState<ScheduleColumn[]>(defaultFridayCols);
-    const [ramadanStartDate, setRamadanStartDate] = useState('');
-    const [ramadanEndDate, setRamadanEndDate] = useState('');
-    const [fridayData, setFridayData] = useState<FridayScheduleRow[]>([]);
-    const [holidayData, setHolidayData] = useState<HolidayScheduleRow[]>([]);
-    const [doctorData, setDoctorData] = useState<DoctorScheduleRow[]>([]);
-    const [doctorFridayData, setDoctorFridayData] = useState<DoctorFridayRow[]>([]);
-    const [exceptions, setExceptions] = useState<DateException[]>([]); 
-    const [fridayColumns, setFridayColumns] = useState<ScheduleColumn[]>(defaultFridayCols);
-    const [holidayColumns, setHolidayColumns] = useState<ScheduleColumn[]>(defaultHolidayCols);
-    const [doctorColumns, setDoctorColumns] = useState<ScheduleColumn[]>(defaultDoctorCols);
-    const [doctorFridayColumns, setDoctorFridayColumns] = useState<ScheduleColumn[]>(defaultDoctorFridayCols);
+    const [visualSubTab, setVisualSubTab] = useState<'general' | 'extended' | 'analytics' | 'friday' | 'holiday' | 'ramadan' | 'doctor' | 'doctor_friday' | 'exceptions'>(() => readSavedWorkspace(selectedDepartmentId)?.visualSubTab || 'general');
+    const [isEditingVisual, setIsEditingVisual] = useState<boolean>(() => readSavedWorkspace(selectedDepartmentId)?.isEditingVisual ?? true);
+    const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => readSavedWorkspace(selectedDepartmentId)?.isSidebarOpen ?? true);
+    const [activeTemplateId, setActiveTemplateId] = useState<string | undefined>(() => readSavedWorkspace(selectedDepartmentId)?.activeTemplateId);
+    const [activeTemplateName, setActiveTemplateName] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.activeTemplateName || '');
+    const [activePublishId, setActivePublishId] = useState<string | undefined>(() => readSavedWorkspace(selectedDepartmentId)?.activePublishId);
+    const [generalData, setGeneralData] = useState<ModalityColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.generalData || getDefaultGeneralData());
+    const [commonDuties, setCommonDuties] = useState<CommonDuty[]>(() => readSavedWorkspace(selectedDepartmentId)?.commonDuties || getDefaultCommonDuties());
+    const [extendedSchedule, setExtendedSchedule] = useState<ExtendedScheduleConfig>(() => readSavedWorkspace(selectedDepartmentId)?.extendedSchedule || createDefaultExtendedSchedule());
+    const [ramadanData, setRamadanData] = useState<ModalityColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanData || getDefaultRamadanData());
+    const [ramadanCommonDuties, setRamadanCommonDuties] = useState<CommonDuty[]>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanCommonDuties || getDefaultRamadanCommonDuties());
+    const [ramadanFridayData, setRamadanFridayData] = useState<FridayScheduleRow[]>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanFridayData || []);
+    const [ramadanFridayColumns, setRamadanFridayColumns] = useState<ScheduleColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanFridayColumns || defaultFridayCols);
+    const [ramadanStartDate, setRamadanStartDate] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanStartDate || '');
+    const [ramadanEndDate, setRamadanEndDate] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanEndDate || '');
+    const [fridayData, setFridayData] = useState<FridayScheduleRow[]>(() => readSavedWorkspace(selectedDepartmentId)?.fridayData || []);
+    const [holidayData, setHolidayData] = useState<HolidayScheduleRow[]>(() => readSavedWorkspace(selectedDepartmentId)?.holidayData || []);
+    const [doctorData, setDoctorData] = useState<DoctorScheduleRow[]>(() => readSavedWorkspace(selectedDepartmentId)?.doctorData || []);
+    const [doctorFridayData, setDoctorFridayData] = useState<DoctorFridayRow[]>(() => readSavedWorkspace(selectedDepartmentId)?.doctorFridayData || []);
+    const [exceptions, setExceptions] = useState<DateException[]>(() => readSavedWorkspace(selectedDepartmentId)?.exceptions || []); 
+    const [fridayColumns, setFridayColumns] = useState<ScheduleColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.fridayColumns || defaultFridayCols);
+    const [holidayColumns, setHolidayColumns] = useState<ScheduleColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.holidayColumns || defaultHolidayCols);
+    const [doctorColumns, setDoctorColumns] = useState<ScheduleColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.doctorColumns || defaultDoctorCols);
+    const [doctorFridayColumns, setDoctorFridayColumns] = useState<ScheduleColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.doctorFridayColumns || defaultDoctorFridayCols);
     const [allEmployees, setAllEmployees] = useState<User[]>([]);
     const employees = useFilteredUsers(allEmployees);
     const [allLocations, setAllLocations] = useState<Location[]>([]);
     const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
     const [loading, setLoading] = useState(true);
-    const [publishMonth, setPublishMonth] = useState(new Date().toISOString().slice(0, 7));
-    const [globalStartDate, setGlobalStartDate] = useState(new Date().toISOString().slice(0, 10));
-    const [globalEndDate, setGlobalEndDate] = useState(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10));
+    const [publishMonth, setPublishMonth] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.publishMonth || new Date().toISOString().slice(0, 7));
+    const [globalStartDate, setGlobalStartDate] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.globalStartDate ?? new Date().toISOString().slice(0, 10));
+    const [globalEndDate, setGlobalEndDate] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.globalEndDate ?? new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10));
 
     const getMonthBounds = (ym: string): { start: string; end: string } | null => {
         if (!/^\d{4}-\d{2}$/.test(ym)) return null;
@@ -734,18 +775,18 @@ const ScheduleBuilder: React.FC = () => {
             type: 'success',
         });
     };
-    const [mergeMode, setMergeMode] = useState(false); 
+    const [mergeMode, setMergeMode] = useState<boolean>(() => readSavedWorkspace(selectedDepartmentId)?.mergeMode ?? false); 
     const [sendScheduleEmail, setSendScheduleEmail] = useState(false);
     const [customScheduleEmailRecipients, setCustomScheduleEmailRecipients] = useState<string[] | null>(null);
     const [isScheduleRecipientsModalOpen, setIsScheduleRecipientsModalOpen] = useState(false);
     const [isSendOnlyModalOpen, setIsSendOnlyModalOpen] = useState(false);
     const [sendOnlyEmails, setSendOnlyEmails] = useState<string[]>([]);
     const [isSendingDraftEmail, setIsSendingDraftEmail] = useState(false);
-    const [scheduleNote, setScheduleNote] = useState(''); 
-    const [doctorScheduleNote, setDoctorScheduleNote] = useState('');
-    const [ramadanScheduleNote, setRamadanScheduleNote] = useState('');
-    const [holidayScheduleNote, setHolidayScheduleNote] = useState('');
-    const [searchTerm, setSearchTerm] = useState('');
+    const [scheduleNote, setScheduleNote] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.scheduleNote || ''); 
+    const [doctorScheduleNote, setDoctorScheduleNote] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.doctorScheduleNote || '');
+    const [ramadanScheduleNote, setRamadanScheduleNote] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanScheduleNote || '');
+    const [holidayScheduleNote, setHolidayScheduleNote] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.holidayScheduleNote || '');
+    const [searchTerm, setSearchTerm] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.searchTerm || '');
     const [toast, setToast] = useState<{msg: string, type: 'success'|'error'|'info'} | null>(null);
     const [confirmation, setConfirmation] = useState<{isOpen: boolean, title: string, message: string, onConfirm: () => void}>({
         isOpen: false, title: '', message: '', onConfirm: () => {}
@@ -754,9 +795,9 @@ const ScheduleBuilder: React.FC = () => {
     const [newTemplateName, setNewTemplateName] = useState('');
     const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
     const [templateSearch, setTemplateSearch] = useState('');
-    const [templateTypeFilter, setTemplateTypeFilter] = useState<'all' | 'active' | 'general' | 'ramadan' | 'extended' | 'doctor' | 'holiday'>('all');
-    const [templateMonthFilter, setTemplateMonthFilter] = useState<string>('all');
-    const [templateSort, setTemplateSort] = useState<'newest' | 'oldest' | 'name' | 'month'>('newest');
+    const [templateTypeFilter, setTemplateTypeFilter] = useState<'all' | 'active' | 'general' | 'ramadan' | 'extended' | 'doctor' | 'holiday'>(() => readSavedWorkspace(selectedDepartmentId)?.templateTypeFilter || 'all');
+    const [templateMonthFilter, setTemplateMonthFilter] = useState<string>(() => readSavedWorkspace(selectedDepartmentId)?.templateMonthFilter || 'all');
+    const [templateSort, setTemplateSort] = useState<'newest' | 'oldest' | 'name' | 'month'>(() => readSavedWorkspace(selectedDepartmentId)?.templateSort || 'newest');
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [availableMonthsToDelete, setAvailableMonthsToDelete] = useState<string[]>([]);
     const [isFetchingMonths, setIsFetchingMonths] = useState(false);
@@ -795,6 +836,200 @@ const ScheduleBuilder: React.FC = () => {
         setSelectedStaffForFullHistory(user);
         setIsFullHistoryModalOpen(true);
     };
+
+    // Keep the open schedule & workspace exact state saved per department across route navigation
+    const currentWorkspaceSnapshot = useMemo(() => ({
+        visualSubTab,
+        isEditingVisual,
+        isSidebarOpen,
+        activeTemplateId,
+        activeTemplateName,
+        activePublishId,
+        publishMonth,
+        globalStartDate,
+        globalEndDate,
+        generalData,
+        commonDuties,
+        extendedSchedule,
+        ramadanData,
+        ramadanCommonDuties,
+        ramadanFridayData,
+        ramadanFridayColumns,
+        ramadanStartDate,
+        ramadanEndDate,
+        fridayData,
+        holidayData,
+        doctorData,
+        doctorFridayData,
+        exceptions,
+        fridayColumns,
+        holidayColumns,
+        doctorColumns,
+        doctorFridayColumns,
+        scheduleNote,
+        doctorScheduleNote,
+        ramadanScheduleNote,
+        holidayScheduleNote,
+        mergeMode,
+        searchTerm,
+        templateTypeFilter,
+        templateMonthFilter,
+        templateSort,
+        savedAt: Date.now(),
+    }), [
+        visualSubTab,
+        isEditingVisual,
+        isSidebarOpen,
+        activeTemplateId,
+        activeTemplateName,
+        activePublishId,
+        publishMonth,
+        globalStartDate,
+        globalEndDate,
+        generalData,
+        commonDuties,
+        extendedSchedule,
+        ramadanData,
+        ramadanCommonDuties,
+        ramadanFridayData,
+        ramadanFridayColumns,
+        ramadanStartDate,
+        ramadanEndDate,
+        fridayData,
+        holidayData,
+        doctorData,
+        doctorFridayData,
+        exceptions,
+        fridayColumns,
+        holidayColumns,
+        doctorColumns,
+        doctorFridayColumns,
+        scheduleNote,
+        doctorScheduleNote,
+        ramadanScheduleNote,
+        holidayScheduleNote,
+        mergeMode,
+        searchTerm,
+        templateTypeFilter,
+        templateMonthFilter,
+        templateSort,
+    ]);
+
+    const latestWorkspaceRef = useRef(currentWorkspaceSnapshot);
+    latestWorkspaceRef.current = currentWorkspaceSnapshot;
+
+    const lastDeptIdRef = useRef<string | null | undefined>(selectedDepartmentId);
+    const skipNextSaveRef = useRef(false);
+
+    // Switch restored workspace cleanly when the active department changes
+    useEffect(() => {
+        if (lastDeptIdRef.current === selectedDepartmentId) return;
+        // Flush previous department's snapshot before switching
+        writeSavedWorkspace(lastDeptIdRef.current, latestWorkspaceRef.current);
+        lastDeptIdRef.current = selectedDepartmentId;
+        skipNextSaveRef.current = true;
+
+        const saved = readSavedWorkspace(selectedDepartmentId);
+        if (saved) {
+            setVisualSubTab(saved.visualSubTab || 'general');
+            setIsEditingVisual(saved.isEditingVisual ?? true);
+            setIsSidebarOpen(saved.isSidebarOpen ?? true);
+            setActiveTemplateId(saved.activeTemplateId);
+            setActiveTemplateName(saved.activeTemplateName || '');
+            setActivePublishId(saved.activePublishId);
+            setPublishMonth(saved.publishMonth || new Date().toISOString().slice(0, 7));
+            setGlobalStartDate(saved.globalStartDate ?? new Date().toISOString().slice(0, 10));
+            setGlobalEndDate(saved.globalEndDate ?? new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10));
+            setGeneralData(saved.generalData || getDefaultGeneralData());
+            setCommonDuties(saved.commonDuties || getDefaultCommonDuties());
+            setExtendedSchedule(saved.extendedSchedule || createDefaultExtendedSchedule());
+            setRamadanData(saved.ramadanData || getDefaultRamadanData());
+            setRamadanCommonDuties(saved.ramadanCommonDuties || getDefaultRamadanCommonDuties());
+            setRamadanFridayData(saved.ramadanFridayData || []);
+            setRamadanFridayColumns(saved.ramadanFridayColumns || defaultFridayCols);
+            setRamadanStartDate(saved.ramadanStartDate || '');
+            setRamadanEndDate(saved.ramadanEndDate || '');
+            setFridayData(saved.fridayData || []);
+            setHolidayData(saved.holidayData || []);
+            setDoctorData(saved.doctorData || []);
+            setDoctorFridayData(saved.doctorFridayData || []);
+            setExceptions(saved.exceptions || []);
+            setFridayColumns(saved.fridayColumns || defaultFridayCols);
+            setHolidayColumns(saved.holidayColumns || defaultHolidayCols);
+            setDoctorColumns(saved.doctorColumns || defaultDoctorCols);
+            setDoctorFridayColumns(saved.doctorFridayColumns || defaultDoctorFridayCols);
+            setScheduleNote(saved.scheduleNote || '');
+            setDoctorScheduleNote(saved.doctorScheduleNote || '');
+            setRamadanScheduleNote(saved.ramadanScheduleNote || '');
+            setHolidayScheduleNote(saved.holidayScheduleNote || '');
+            setMergeMode(saved.mergeMode ?? false);
+            setSearchTerm(saved.searchTerm || '');
+            setTemplateTypeFilter(saved.templateTypeFilter || 'all');
+            setTemplateMonthFilter(saved.templateMonthFilter || 'all');
+            setTemplateSort(saved.templateSort || 'newest');
+        } else {
+            setVisualSubTab('general');
+            setIsEditingVisual(true);
+            setIsSidebarOpen(true);
+            setActiveTemplateId(undefined);
+            setActiveTemplateName('');
+            setActivePublishId(undefined);
+            setPublishMonth(new Date().toISOString().slice(0, 7));
+            setGlobalStartDate(new Date().toISOString().slice(0, 10));
+            setGlobalEndDate(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().slice(0, 10));
+            setGeneralData(getDefaultGeneralData());
+            setCommonDuties(getDefaultCommonDuties());
+            setExtendedSchedule(createDefaultExtendedSchedule());
+            setRamadanData(getDefaultRamadanData());
+            setRamadanCommonDuties(getDefaultRamadanCommonDuties());
+            setRamadanFridayData([]);
+            setRamadanFridayColumns(defaultFridayCols);
+            setRamadanStartDate('');
+            setRamadanEndDate('');
+            setFridayData([]);
+            setHolidayData([]);
+            setDoctorData([]);
+            setDoctorFridayData([]);
+            setExceptions([]);
+            setFridayColumns(defaultFridayCols);
+            setHolidayColumns(defaultHolidayCols);
+            setDoctorColumns(defaultDoctorCols);
+            setDoctorFridayColumns(defaultDoctorFridayCols);
+            setScheduleNote('');
+            setDoctorScheduleNote('');
+            setRamadanScheduleNote('');
+            setHolidayScheduleNote('');
+            setMergeMode(false);
+            setSearchTerm('');
+            setTemplateTypeFilter('all');
+            setTemplateMonthFilter('all');
+            setTemplateSort('newest');
+        }
+    }, [selectedDepartmentId]);
+
+    // Debounced auto-save whenever any schedule workspace state changes
+    useEffect(() => {
+        if (skipNextSaveRef.current) {
+            skipNextSaveRef.current = false;
+            return;
+        }
+        const timer = window.setTimeout(() => {
+            writeSavedWorkspace(lastDeptIdRef.current, latestWorkspaceRef.current);
+        }, 180);
+        return () => window.clearTimeout(timer);
+    }, [currentWorkspaceSnapshot]);
+
+    // Flush immediately when leaving the page or closing the tab
+    useEffect(() => {
+        const handleBeforeUnload = () => {
+            writeSavedWorkspace(lastDeptIdRef.current, latestWorkspaceRef.current);
+        };
+        window.addEventListener('beforeunload', handleBeforeUnload);
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+            writeSavedWorkspace(lastDeptIdRef.current, latestWorkspaceRef.current);
+        };
+    }, []);
 
     // ... (Keep useEffect for initData)
     useEffect(() => {

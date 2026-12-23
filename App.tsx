@@ -64,7 +64,8 @@ const AttendancePage = React.lazy(() => import('./pages/AttendancePage'));
 const AppointmentsPage = React.lazy(() => import('./pages/AppointmentsPage'));
 const PatientTicket = React.lazy(() => import('./pages/PatientTicket'));
 const PublicReportViewer = React.lazy(() => import('./pages/PublicReportViewer'));
-const DataArchiver = React.lazy(() => import('./pages/DataArchiver')); 
+const DataArchiver = React.lazy(() => import('./pages/DataArchiver'));
+const FormerEmployeesArchive = React.lazy(() => import('./pages/supervisor/FormerEmployeesArchive'));
 const DepartmentBookings = React.lazy(() => import('./pages/DepartmentBookings'));
 const CTConsentPage = React.lazy(() => import('./pages/CTConsentPage'));
 
@@ -295,6 +296,7 @@ const AppRoutes: React.FC = () => {
 
           {/* NEW: Data Archiver Route */}
           <Route path="/supervisor/archive" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_archive"><DataArchiver /></ProtectedRoute>} />
+          <Route path="/supervisor/former-employees" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_archive"><FormerEmployeesArchive /></ProtectedRoute>} />
 
           {/* --- MODALITY LOGBOOKS (New Pages) --- */}
           <Route path="/logbook/mri" element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER]} requiredPermission="sup_logbooks"><ModalityLogbook type="MRI" title="MRI Department" colorTheme="blue" /></ProtectedRoute>} />

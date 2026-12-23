@@ -478,6 +478,12 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
                     {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{t('nav.dataArchive')}</span>}
                   </Link>
               )}
+              {canAccess('sup_archive') && (
+                  <Link to="/supervisor/former-employees" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/supervisor/former-employees')}`} title={language === 'ar' ? 'أرشيف الموظفين السابقين' : 'Former Employees Archive'}>
+                    <i className="fas fa-box-archive w-5 text-center text-amber-400"></i>
+                    {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'أرشيف الموظفين السابقين' : 'Former Staff Archive'}</span>}
+                  </Link>
+              )}
               <Link to="/evaluations" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/evaluations')}`} title="التقييم السنوي">
                 <i className="fas fa-award w-5 text-center text-amber-400"></i>
                 {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'التقييم السنوي' : 'Annual Evaluations'}</span>}

@@ -23,6 +23,16 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { uploadFile } from '../../services/storageClient';
 import DocumentScanner from '../../components/DocumentScanner';
 import { checkEmailStatus, sendTestEmail, EmailStatusResponse } from '../../utils/emailService';
+import {
+    ALUMNI_COLLECTION_NAME,
+    addPendingLocalAlumni,
+    buildAlumniRecordFromUser,
+    EXIT_REASONS,
+    ExitReasonKey,
+    isArabicText,
+    mapJobCategoryToTitles,
+    saveLocalAlumniRecord,
+} from '../../components/alumni/alumniTypes';
 
 // Declare Html5QrcodeScanner from global scope (CDN)
 declare const Html5QrcodeScanner: any;
@@ -324,6 +334,19 @@ const SupervisorEmployees: React.FC = () => {
     const [roleFilter, setRoleFilter] = useState<'all' | 'staff' | 'supervisors'>('all');
     const [toast, setToast] = useState<{msg: string, type: 'success' | 'info' | 'error'} | null>(null);
     const [loading, setLoading] = useState(false);
+
+    // Archive & Delete Modal State (automatically moves deleted employee to Former Employees Archive)
+    const [deleteTargetUser, setDeleteTargetUser] = useState<User | null>(null);
+    const [archiveBeforeDelete, setArchiveBeforeDelete] = useState(true);
+    const [archiveExitDate, setArchiveExitDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [archiveExitReason, setArchiveExitReason] = useState<ExitReasonKey>('resignation');
+    const [archiveFullNameEn, setArchiveFullNameEn] = useState('');
+    const [archiveFullNameAr, setArchiveFullNameAr] = useState('');
+    const [archiveJobTitleEn, setArchiveJobTitleEn] = useState('');
+    const [archiveJobTitleAr, setArchiveJobTitleAr] = useState('');
+    const [archiveInternalNote, setArchiveInternalNote] = useState('');
+    const [openArchiveAfterDelete, setOpenArchiveAfterDelete] = useState(false);
+    const [isArchivingAndDeleting, setIsArchivingAndDeleting] = useState(false);
     
     // View Mode Toggle
     const [viewMode, setViewMode] = useState<'table' | 'visual'>('visual'); 
@@ -1055,19 +1078,66 @@ const SupervisorEmployees: React.FC = () => {
         }
     };
 
-    const handleDeleteUser = async (user: User) => {
-        if (!confirm(`Delete ${user.name}? This will wipe all data.`)) return;
-        if (!confirm(`FINAL WARNING: This is irreversible.`)) return;
-        
+    const handleDeleteUser = (user: User) => {
+        const titles = mapJobCategoryToTitles(user.jobCategory, user.role);
+        const rawName = String(user.name || '').trim();
+        const nameIsAr = isArabicText(rawName);
+        setDeleteTargetUser(user);
+        setArchiveBeforeDelete(true);
+        setArchiveExitDate(new Date().toISOString().slice(0, 10));
+        setArchiveExitReason('resignation');
+        setArchiveFullNameEn(nameIsAr ? '' : rawName);
+        setArchiveFullNameAr(nameIsAr ? rawName : '');
+        setArchiveJobTitleEn(titles.en);
+        setArchiveJobTitleAr(titles.ar);
+        setArchiveInternalNote('');
+        setOpenArchiveAfterDelete(false);
+    };
+
+    const handleConfirmDeleteUser = async () => {
+        if (!deleteTargetUser) return;
+        const target = deleteTargetUser;
+        setIsArchivingAndDeleting(true);
         setLoading(true);
+        let archivedToCloud = false;
+        let archivedLocally = false;
+
         try {
+            // 1. Archive standalone snapshot FIRST before wiping live department records
+            if (archiveBeforeDelete) {
+                const deptName = departments.find(d => d.id === target.departmentId)?.name || '';
+                const archiveRecord = buildAlumniRecordFromUser(target, {
+                    fullNameEn: archiveFullNameEn,
+                    fullNameAr: archiveFullNameAr,
+                    jobTitleEn: archiveJobTitleEn,
+                    jobTitleAr: archiveJobTitleAr,
+                    departmentName: deptName,
+                    exitDate: archiveExitDate || new Date().toISOString().slice(0, 10),
+                    exitReason: archiveExitReason,
+                    internalNote: archiveInternalNote,
+                    archivedByName: currentUser?.displayName || currentUser?.email || 'Supervisor',
+                });
+
+                try {
+                    const { id: _omitId, ...dbPayload } = archiveRecord;
+                    await setDoc(doc(mainDb, ALUMNI_COLLECTION_NAME, archiveRecord.id), dbPayload);
+                    archivedToCloud = true;
+                } catch {
+                    // Fallback so the archived employee always appears immediately in the Archive page
+                    addPendingLocalAlumni(archiveRecord);
+                    archivedLocally = true;
+                }
+                saveLocalAlumniRecord(archiveRecord);
+            }
+
+            // 2. Delete operational records from active department
             const batch = writeBatch(mainDb);
             const deleteByQuery = async (col: string, field: string) => {
-                const q = query(collection(mainDb, col), where(field, '==', user.id));
+                const q = query(collection(mainDb, col), where(field, '==', target.id));
                 const snap = await getDocs(q);
                 snap.docs.forEach(d => batch.delete(d.ref));
             };
-            
+
             await Promise.all([
                 deleteByQuery('schedules', 'userId'),
                 deleteByQuery('attendance_logs', 'userId'),
@@ -1077,16 +1147,34 @@ const SupervisorEmployees: React.FC = () => {
                 deleteByQuery('actions', 'employeeId'),
                 deleteByQuery('attendance_overrides', 'userId'),
             ]);
-            
-            batch.delete(doc(mainDb, 'users', user.id));
+
+            batch.delete(doc(mainDb, 'users', target.id));
             await batch.commit();
 
-            // Delete from Cert DB
-            await deleteDoc(doc(certDb, 'employee_records', user.id));
-            setToast({ msg: 'User Deleted from Database. Note: User still exists in Auth (Login). Disable in Firebase Console if needed.', type: 'success' });
-        } catch(e:any) {
+            // Delete from Cert DB (ignore if record does not exist)
+            try {
+                await deleteDoc(doc(certDb, 'employee_records', target.id));
+            } catch {}
+
+            setDeleteTargetUser(null);
+            setIsEditModalOpen(false);
+
+            if (archiveBeforeDelete) {
+                if (archivedToCloud) {
+                    setToast({ msg: `تم نقل (${target.name}) مباشرة إلى أرشيف الموظفين السابقين وحذفه من القسم بنجاح.`, type: 'success' });
+                } else if (archivedLocally) {
+                    setToast({ msg: `تم نقل (${target.name}) إلى الأرشيف المحلي وحذفه من القسم. يمكنك طباعة خطاباته من صفحة الأرشيف.`, type: 'info' });
+                }
+                if (openArchiveAfterDelete) {
+                    navigate('/supervisor/former-employees');
+                }
+            } else {
+                setToast({ msg: `تم حذف (${target.name}) نهائياً من القسم دون أرشفة.`, type: 'info' });
+            }
+        } catch (e: any) {
             setToast({ msg: 'Error: ' + e.message, type: 'error' });
         } finally {
+            setIsArchivingAndDeleting(false);
             setLoading(false);
         }
     };
@@ -2565,7 +2653,26 @@ const SupervisorEmployees: React.FC = () => {
                         </div>
                     </div>
 
-                    <button onClick={handleUpdateUser} className="w-full bg-slate-900 text-white py-3 rounded-xl font-bold shadow-lg">حفظ التغييرات</button>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                        <button onClick={handleUpdateUser} className="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-3 rounded-xl font-bold shadow-lg cursor-pointer">حفظ التغييرات</button>
+                        {editForm.id && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const target = users.find(u => u.id === editForm.id);
+                                    if (target) {
+                                        setIsEditModalOpen(false);
+                                        handleDeleteUser(target);
+                                    }
+                                }}
+                                className="sm:w-auto px-4 py-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                                title="حذف الموظف ونقله مباشرة إلى الأرشيف"
+                            >
+                                <i className="fas fa-box-archive"></i>
+                                <span>حذف ونقل للأرشيف</span>
+                            </button>
+                        )}
+                    </div>
                 </div>
             </Modal>
 
@@ -3722,6 +3829,173 @@ const SupervisorEmployees: React.FC = () => {
                     onSave={handleScannerSave} 
                     onCancel={() => setShowScanner(false)} 
                 />
+            )}
+
+            {/* Archive & Delete Employee Modal */}
+            {deleteTargetUser && (
+                <Modal
+                    isOpen={Boolean(deleteTargetUser)}
+                    onClose={() => { if (!isArchivingAndDeleting) setDeleteTargetUser(null); }}
+                    title={dir === 'rtl' ? 'حذف موظف ونقله للأرشيف' : 'Delete & Archive Employee'}
+                >
+                    <div className="space-y-4" dir="rtl">
+                        <div className="flex items-start gap-3 p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                            <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                                <i className="fas fa-user-minus"></i>
+                            </div>
+                            <div className="min-w-0 text-xs">
+                                <div className="font-black text-rose-950 text-sm truncate">{deleteTargetUser.name}</div>
+                                <div className="text-rose-800 font-semibold mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+                                    {deleteTargetUser.employeeNumber && <span>الرقم الوظيفي: {deleteTargetUser.employeeNumber}</span>}
+                                    <span>{departments.find(d => d.id === deleteTargetUser.departmentId)?.name || 'القسم الحالي'}</span>
+                                    {deleteTargetUser.hireDate && <span>المباشرة: {deleteTargetUser.hireDate}</span>}
+                                </div>
+                                <p className="text-rose-700 mt-1 leading-relaxed">
+                                    سيتم حذف الموظف وجداوله وبياناته النشطة من القسم نهائياً.
+                                </p>
+                            </div>
+                        </div>
+
+                        <label className="flex items-start gap-3 p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={archiveBeforeDelete}
+                                onChange={e => setArchiveBeforeDelete(e.target.checked)}
+                                className="w-4 h-4 mt-0.5 rounded text-indigo-600 accent-indigo-600"
+                            />
+                            <div className="text-xs">
+                                <div className="font-black text-indigo-950">
+                                    نقل الموظف مباشرة إلى أرشيف الموظفين السابقين قبل الحذف
+                                </div>
+                                <div className="text-indigo-700 mt-0.5">
+                                    يُحفظ كسجل مستقل تماماً (باسم الموظف، المسمى، التواريخ، الجوال، البريد، والمستندات) لتتمكن من طباعة خطاب التوصية أو شهادة الخبرة في أي وقت.
+                                </div>
+                            </div>
+                        </label>
+
+                        {archiveBeforeDelete && (
+                            <div className="space-y-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <label className="space-y-1 font-bold text-slate-700">
+                                        <span>تاريخ المغادرة / آخر يوم عمل</span>
+                                        <input
+                                            type="date"
+                                            value={archiveExitDate}
+                                            onChange={e => setArchiveExitDate(e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono"
+                                        />
+                                    </label>
+                                    <label className="space-y-1 font-bold text-slate-700">
+                                        <span>سبب المغادرة</span>
+                                        <select
+                                            value={archiveExitReason}
+                                            onChange={e => setArchiveExitReason(e.target.value as ExitReasonKey)}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                                        >
+                                            {EXIT_REASONS.map(r => (
+                                                <option key={r.key} value={r.key}>{r.ar} ({r.en})</option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                    <label className="space-y-1 font-bold text-slate-700">
+                                        <span>الاسم بالإنجليزية (لخطاب التوصية)</span>
+                                        <input
+                                            type="text"
+                                            dir="ltr"
+                                            value={archiveFullNameEn}
+                                            onChange={e => setArchiveFullNameEn(e.target.value)}
+                                            placeholder="e.g. Amira Alqarni"
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                                        />
+                                    </label>
+                                    <label className="space-y-1 font-bold text-slate-700">
+                                        <span>الاسم بالعربية</span>
+                                        <input
+                                            type="text"
+                                            value={archiveFullNameAr}
+                                            onChange={e => setArchiveFullNameAr(e.target.value)}
+                                            placeholder="مثال: أميرة القرني"
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                                        />
+                                    </label>
+                                    <label className="space-y-1 font-bold text-slate-700">
+                                        <span>المسمى الوظيفي (إنجليزي)</span>
+                                        <input
+                                            type="text"
+                                            dir="ltr"
+                                            value={archiveJobTitleEn}
+                                            onChange={e => setArchiveJobTitleEn(e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                                        />
+                                    </label>
+                                    <label className="space-y-1 font-bold text-slate-700">
+                                        <span>المسمى الوظيفي (عربي)</span>
+                                        <input
+                                            type="text"
+                                            value={archiveJobTitleAr}
+                                            onChange={e => setArchiveJobTitleAr(e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                                        />
+                                    </label>
+                                </div>
+
+                                <label className="block space-y-1 font-bold text-slate-700">
+                                    <span>ملاحظة داخلية (اختياري)</span>
+                                    <textarea
+                                        rows={2}
+                                        value={archiveInternalNote}
+                                        onChange={e => setArchiveInternalNote(e.target.value)}
+                                        placeholder="أي ملاحظة خاصة بالأرشيف (لا تُطبع في الخطابات العامة)..."
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                                    />
+                                </label>
+
+                                <label className="flex items-center gap-2 pt-1 text-xs font-bold text-slate-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={openArchiveAfterDelete}
+                                        onChange={e => setOpenArchiveAfterDelete(e.target.checked)}
+                                        className="w-4 h-4 rounded accent-indigo-600"
+                                    />
+                                    <span>فتح صفحة أرشيف الموظفين السابقين مباشرة بعد النقل</span>
+                                </label>
+                            </div>
+                        )}
+
+                        {!archiveBeforeDelete && (
+                            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold flex items-center gap-2">
+                                <i className="fas fa-triangle-exclamation text-amber-600"></i>
+                                <span>تحذير: سيتم حذف الموظف نهائياً دون الاحتفاظ بسجل له في الأرشيف.</span>
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                            <button
+                                type="button"
+                                disabled={isArchivingAndDeleting}
+                                onClick={() => setDeleteTargetUser(null)}
+                                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                            >
+                                إلغاء
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isArchivingAndDeleting}
+                                onClick={handleConfirmDeleteUser}
+                                className={`px-5 py-2.5 rounded-xl text-white text-xs font-black shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
+                                    archiveBeforeDelete ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-rose-600 hover:bg-rose-700'
+                                }`}
+                            >
+                                <i className={`fas ${isArchivingAndDeleting ? 'fa-spinner fa-spin' : (archiveBeforeDelete ? 'fa-box-archive' : 'fa-trash')}`}></i>
+                                <span>
+                                    {isArchivingAndDeleting
+                                        ? 'جاري التنفيذ...'
+                                        : (archiveBeforeDelete ? 'تأكيد النقل للأرشيف والحذف من القسم' : 'تأكيد الحذف النهائي')}
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
             )}
             </div>
         </div>

@@ -15,7 +15,7 @@ const BilingualPrepHeaderRows: React.FC<{ qf: QuickFillFields; includeMrn?: bool
   qf,
   includeMrn = false,
 }) => (
-  <tr className="bg-slate-50">
+  <tr className="bg-[#f2f2f2]">
     <td className="w-1/2 border border-slate-800 p-2.5 space-y-1.5" dir="ltr">
       <LineField label="Name:" value={qf.patientName} />
       {includeMrn && <LineField label="MRN:" value={qf.mrn} />}
@@ -190,7 +190,7 @@ export const UsAbdomenPelvisPrepForm: React.FC<{ qf: QuickFillFields }> = ({ qf 
       </tbody>
     </table>
 
-    <div className="mt-6 p-3 rounded border border-slate-300 bg-slate-50 flex justify-between text-[10px] font-bold text-slate-700" dir="ltr">
+    <div className="mt-6 p-3 border border-black bg-[#f5f5f5] flex justify-between text-[10px] font-bold text-black" dir="ltr">
       <span>Please bring all previous reports and ultrasound images.</span>
       <span dir="rtl">يرجى إحضار جميع التقارير وصور الأشعة السابقة.</span>
     </div>
@@ -265,7 +265,7 @@ export const ObUsPrepForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) => (
       </tbody>
     </table>
 
-    <div className="mt-4 p-3 rounded border border-slate-300 bg-slate-50 flex justify-between text-[10px] font-bold text-slate-700" dir="ltr">
+    <div className="mt-4 p-3 border border-black bg-[#f5f5f5] flex justify-between text-[10px] font-bold text-black" dir="ltr">
       <span>Ultrasound is completely safe and uses NO radiation.</span>
       <span dir="rtl">فحص الموجات الصوتية آمن تماماً ولا يستخدم أي إشعاع.</span>
     </div>
@@ -325,7 +325,7 @@ export const IvpPrepForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) => (
       </tbody>
     </table>
 
-    <div className="mt-5 p-3 rounded border border-slate-300 bg-slate-50 flex justify-between text-[10px] font-bold text-slate-700" dir="ltr">
+    <div className="mt-5 p-3 border border-black bg-[#f5f5f5] flex justify-between text-[10px] font-bold text-black" dir="ltr">
       <span>Please inform Radiology if you have contrast allergy, asthma, diabetes, or renal impairment.</span>
       <span dir="rtl">يرجى إبلاغ القسم في حال وجود حساسية من الصبغة أو ربو أو سكري أو قصور كلوي.</span>
     </div>
@@ -396,7 +396,7 @@ export const CtcaPrepForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) => (
             ar: 'ملاحظة: وضع إشارة (✓) على الإرشادات المطلوبة للمريض.',
           },
         ].map((row, idx) => (
-          <tr key={idx} className={idx === 9 ? 'bg-slate-50 font-black' : ''}>
+          <tr key={idx} className={idx === 9 ? 'bg-[#f2f2f2] font-black' : ''}>
             <td className="border border-slate-800 px-3 py-2 align-top leading-snug" dir="ltr">
               <div className="flex items-start gap-2">
                 {idx < 9 && <Checkbox className="mt-0.5" />}
@@ -445,7 +445,7 @@ export const ContrastInfoForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) => (
           but there is still a risk of allergic reaction from the injection just like any other
           injection of medicine.
         </p>
-        <p className="font-bold border-l-4 border-slate-900 pl-2.5 bg-slate-50 py-1.5">
+        <p className="font-bold border-l-4 border-red-700 pl-2.5 bg-red-50/60 text-red-950 py-1.5">
           IF YOU HAVE ANY ALLERGIES TO IODINE OR HAVE HAD ANY ALLERGIC REACTIONS TO CONTRAST IN THE
           PAST, PLEASE INFORM THE TECHNOLOGIST PRIOR TO THE EXAM.
         </p>
@@ -478,7 +478,7 @@ export const ContrastInfoForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) => (
           للعلاج ولكن لغرض التشخيص فقط، وقد تبين أن الصبغة آمنة أكثر؛ ولكن لا يزال هناك خطر
           الحساسية من الحقن تماماً مثل أي حقن أخرى من الأدوية.
         </p>
-        <p className="font-bold border-r-4 border-slate-900 pr-2.5 bg-slate-50 py-1.5">
+        <p className="font-bold border-r-4 border-red-700 pr-2.5 bg-red-50/60 text-red-950 py-1.5">
           إذا كانت لديك أي حساسية لمادة اليود أو أي حساسية أخرى للصبغة في الماضي؛ يرجى إعلام فني
           الأشعة قبل الفحص.
         </p>
@@ -747,8 +747,8 @@ export const CtcaPatientLeafletForm: React.FC = () => (
           What are the benefits vs. the risks?
         </h3>
 
-        <div className="border border-slate-300 rounded p-4 bg-slate-50/50">
-          <div className="font-black text-slate-900 mb-2">Benefits</div>
+        <div className="border border-black p-4 bg-[#f5f5f5]">
+          <div className="font-black text-black mb-2 uppercase underline">Benefits</div>
           <ol className="list-decimal pl-5 space-y-1.5">
             <li>This scan can identify narrowing or obstruction of the blood vessels supplying the heart.</li>
             <li>The scan is relatively quick and simple.</li>
@@ -756,8 +756,8 @@ export const CtcaPatientLeafletForm: React.FC = () => (
           </ol>
         </div>
 
-        <div className="border border-slate-300 rounded p-4">
-          <div className="font-black text-slate-900 mb-2">Risks</div>
+        <div className="border border-black p-4 bg-white">
+          <div className="font-black text-black mb-2 uppercase underline">Risks</div>
           <ol className="list-decimal pl-5 space-y-2.5">
             <li>Most patients will experience no adverse effects during or after the scan.</li>
             <li>
@@ -809,7 +809,7 @@ export const CtInfoLeafletForm: React.FC = () => (
           subtitleEn="PATIENT INFORMATION LEAFLET"
           subtitleAr="نشرة تثقيف المريض — الأشعة المقطعية"
         />
-        <h2 className="text-[14px] font-black uppercase text-center border-y-2 border-slate-900 py-1 bg-slate-50">
+        <h2 className="text-[14px] font-black uppercase text-center border-y-2 border-black py-1 bg-[#e6e7e8]">
           CT Scanning — Patient Information
         </h2>
 
@@ -862,7 +862,7 @@ export const CtInfoLeafletForm: React.FC = () => (
           subtitleEn="CT SCANNING PATIENT INFO"
           subtitleAr="نشرة معلومات المريض — الأشعة المقطعية"
         />
-        <h2 className="text-[14px] font-black text-center border-y-2 border-slate-900 py-1 bg-slate-50">
+        <h2 className="text-[14px] font-black text-center border-y-2 border-black py-1 bg-[#e6e7e8]">
           معلومات للمريض عن فحص الأشعة المقطعية (CT Scan)
         </h2>
 
@@ -924,7 +924,7 @@ export const MammographyLeafletForm: React.FC = () => (
           subtitleEn="WOMEN'S IMAGING — MAMMOGRAPHY"
           subtitleAr="تصوير الثدي — الماموجرام"
         />
-        <h2 className="text-[14px] font-black uppercase text-center border-y-2 border-slate-900 py-1 bg-slate-50">
+        <h2 className="text-[14px] font-black uppercase text-center border-y-2 border-black py-1 bg-[#e6e7e8]">
           Mammography Patient Information Leaflet
         </h2>
 
@@ -975,7 +975,7 @@ export const MammographyLeafletForm: React.FC = () => (
           subtitleEn="MAMMOGRAPHY INFORMATION"
           subtitleAr="نشرة معلومات المريضة — الماموجرام"
         />
-        <h2 className="text-[14px] font-black text-center border-y-2 border-slate-900 py-1 bg-slate-50">
+        <h2 className="text-[14px] font-black text-center border-y-2 border-black py-1 bg-[#e6e7e8]">
           نشرة معلومات المريضة عن فحص الماموجرام (أشعة الثدي)
         </h2>
 

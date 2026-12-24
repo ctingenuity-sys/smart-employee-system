@@ -1,6 +1,6 @@
 {
   "name": "Smart Employee System1",
-  "description": "نظام تسجيل وفهرسة حالات الأشعة والتصوير الطبي المستقل مع التصدير الرسمي لإكسل والطباعة المنسقة",
+  "description": "نظام تسجيل وفهرسة حالات الأشعة والتصوير الطبي",
   "requestFramePermissions": [
     "geolocation",
     "camera"

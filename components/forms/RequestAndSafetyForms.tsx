@@ -25,13 +25,13 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
           subtitleEn="DIAGNOSTIC IMAGING DEPARTMENT"
           subtitleAr="قسم الأشعة والتصوير الطبي"
         />
-        <h2 className="text-[13.5px] font-black text-center uppercase tracking-wide border-y-2 border-slate-900 py-1 bg-slate-50 mb-2.5">
+        <h2 className="text-[13.5px] font-black text-center uppercase tracking-wide border-y-2 border-black py-1 bg-[#e6e7e8] mb-2.5">
           X-Rays, Procedure, CT &amp; Ultrasound Request Form
         </h2>
 
         {/* Patient Header + Sticker */}
         <div className="grid grid-cols-12 gap-2.5 mb-2">
-          <div className="col-span-8 border border-slate-800 rounded p-2 space-y-1.5 text-[10px]">
+          <div className="col-span-8 border border-black p-2 space-y-1.5 text-[10px]">
             <LineField label="Patient Name:" value={qf.patientName} />
             <div className="grid grid-cols-2 gap-2">
               <LineField label="MRN / File No.:" value={qf.mrn} />
@@ -55,14 +55,14 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
               <Checkbox label="Portable" />
             </div>
           </div>
-          <div className="col-span-4 border-2 border-dashed border-slate-500 rounded flex items-center justify-center text-slate-400 font-bold text-[10.5px] min-h-[112px]">
+          <div className="col-span-4 border-2 border-dashed border-black flex items-center justify-center text-neutral-500 font-bold text-[10.5px] min-h-[112px]">
             Patient Sticker
           </div>
         </div>
 
         {/* Modality Check */}
-        <div className="border border-slate-800 rounded p-2 mb-2">
-          <div className="font-black text-[9.5px] uppercase mb-1 border-b border-slate-200 pb-0.5">
+        <div className="border border-black p-2 mb-2">
+          <div className="font-black text-[9.5px] uppercase mb-1 border-b border-black pb-0.5">
             Modality Requested (Tick ✓ on Back Page for Specific Exam &amp; Side)
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-[9.8px] font-bold">
@@ -76,7 +76,7 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
         </div>
 
         {/* Exam & Clinical Details */}
-        <div className="border border-slate-800 rounded p-2 mb-2 space-y-1.5 text-[10px]">
+        <div className="border border-black p-2 mb-2 space-y-1.5 text-[10px]">
           <div>
             <div className="font-black text-[9.8px]">Examination(s) / Anatomical Side (R / L / Bilateral):</div>
             <div className="border-b border-dotted border-slate-600 h-4" />
@@ -126,7 +126,7 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
         </table>
 
         {/* Transport & Referring Doctor */}
-        <div className="border border-slate-800 rounded p-2 space-y-2 text-[9.5px]">
+        <div className="border border-black p-2 space-y-2 text-[9.5px]">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
             <span className="font-bold">Mode of Transport:</span>
             <Checkbox label="Walking" />
@@ -144,14 +144,14 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
               <LineField label="Doctor Signature:" />
               <LineField label="Pager / Ext.:" />
             </div>
-            <div className="col-span-3 border border-dashed border-slate-500 rounded h-11 flex items-center justify-center text-[8.5px] font-bold text-slate-400">
+            <div className="col-span-3 border border-dashed border-black h-11 flex items-center justify-center text-[8.5px] font-bold text-neutral-500">
               Doctor Stamp
             </div>
           </div>
         </div>
 
         {/* Radiology Use Box */}
-        <div className="mt-2 border border-slate-600 rounded p-1.5 bg-slate-50 grid grid-cols-4 gap-2 text-[9px]">
+        <div className="mt-2 border border-black p-1.5 bg-[#f2f2f2] grid grid-cols-4 gap-2 text-[9px]">
           <LineField label="Received By:" />
           <LineField label="Time:" />
           <LineField label="Performed By:" />
@@ -174,8 +174,8 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
         />
         <div className="grid grid-cols-2 gap-2.5 text-[8.1px] leading-[1.35]">
           {/* 1. PLAIN X-RAY */}
-          <div className="border border-slate-800 rounded p-2 space-y-0.5">
-            <div className="font-black bg-slate-900 text-white -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
+          <div className="border border-black p-2 space-y-0.5">
+            <div className="font-black bg-[#e6e7e8] text-black border-b border-black -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
               1. Plain X-Ray (Circle Side: R / L / Bilat)
             </div>
             <div className="font-black text-slate-700 underline">Head, Neck &amp; Chest</div>
@@ -240,8 +240,8 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
           </div>
 
           {/* 2. CT SCAN */}
-          <div className="border border-slate-800 rounded p-2 space-y-0.5">
-            <div className="font-black bg-slate-900 text-white -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
+          <div className="border border-black p-2 space-y-0.5">
+            <div className="font-black bg-[#e6e7e8] text-black border-b border-black -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
               2. CT Scan (Circle: Plain −C / Contrast +C)
             </div>
             <div className="font-black text-slate-700 underline">Neuro, Head &amp; Neck</div>
@@ -302,8 +302,8 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
           </div>
 
           {/* 3. ULTRASOUND & DOPPLER */}
-          <div className="border border-slate-800 rounded p-2 space-y-0.5">
-            <div className="font-black bg-slate-900 text-white -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
+          <div className="border border-black p-2 space-y-0.5">
+            <div className="font-black bg-[#e6e7e8] text-black border-b border-black -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
               3. Ultrasound &amp; Color Doppler
             </div>
             <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
@@ -343,8 +343,8 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
           </div>
 
           {/* 4. FLUOROSCOPY / SPECIAL PROCEDURES */}
-          <div className="border border-slate-800 rounded p-2 space-y-0.5">
-            <div className="font-black bg-slate-900 text-white -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
+          <div className="border border-black p-2 space-y-0.5">
+            <div className="font-black bg-[#e6e7e8] text-black border-b border-black -mx-2 -mt-2 px-2 py-0.5 mb-1 uppercase text-[8.6px]">
               4. Special Procedures / Fluoroscopy &amp; Mammo
             </div>
             <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
@@ -379,7 +379,7 @@ export const GeneralRequestForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) =>
           </div>
         </div>
 
-        <div className="mt-2 border border-slate-800 rounded p-2 space-y-1.5 text-[9.5px]">
+        <div className="mt-2 border border-black p-2 space-y-1.5 text-[9.5px]">
           <div className="font-black">Radiologist / Technologist Comments &amp; Protocol Notes:</div>
           <div className="border-b border-dotted border-slate-600 h-4" />
           <div className="border-b border-dotted border-slate-600 h-4" />
@@ -831,16 +831,16 @@ export const MriSafetyScreeningForm: React.FC<{ qf: QuickFillFields }> = ({ qf }
         <div className="text-center">
           <h2 className="text-[14px] font-black text-slate-900">التصوير بالرنين المغناطيسي — استمارة فحص السلامة</h2>
         </div>
-        <div className="text-[10px] leading-relaxed bg-slate-50 border border-slate-300 rounded p-2.5 space-y-1">
+        <div className="text-[10px] leading-relaxed bg-red-50/40 border border-black p-2.5 space-y-1">
           <p>موجات مغناطيسية وموجات راديوية كبيرة لإنتاج صور عالية الجودة لجسم الإنسان. يتم استخدام التصوير بالرنين المغناطيسي (MRI) منذ أكثر من ٢٠ عاماً وقد ثبت أنه آمن جداً.</p>
           <p className="font-bold">هناك بعض المخاطر المحدودة التي نحتاج إلى التحقق منها قبل أن نأخذك إلى غرفة الفحص. لن تتمكن من إجراء الفحص إذا كان لديك:</p>
-          <div className="font-black text-rose-900">
+          <div className="font-black text-red-900">
             ✦ جهاز تنظيم ضربات القلب (القلب) &nbsp;·&nbsp; ✦ مشبك تمدد الأوعية الدموية في الدماغ &nbsp;·&nbsp; ✦ زرع القوقعة &nbsp;·&nbsp; ✦ محفز عصبي
           </div>
-          <p className="text-[9.5px] text-slate-700">يرجى إزالة أي أجزاء معدنية أو إلكترونية أو محافظ أو عملات معدنية قبل الدخول لغرفة الفحص.</p>
+          <p className="text-[9.5px] text-black">يرجى إزالة أي أجزاء معدنية أو إلكترونية أو محافظ أو عملات معدنية قبل الدخول لغرفة الفحص.</p>
         </div>
 
-        <div className="border border-slate-800 rounded p-2.5 space-y-1.5">
+        <div className="border border-black p-2.5 space-y-1.5">
           <div className="font-black text-[10.5px]">المعلومات المرضية:</div>
           <div className="grid grid-cols-2 gap-3">
             <LineField label="رقم الملف الطبي:" value={qf.mrn} dir="rtl" />
@@ -927,16 +927,16 @@ export const MriSafetyScreeningForm: React.FC<{ qf: QuickFillFields }> = ({ qf }
         <div className="text-center">
           <h2 className="text-[14px] font-black text-slate-900">MRI — SAFETY SCREENING FORM</h2>
         </div>
-        <div className="text-[9.5px] leading-relaxed bg-slate-50 border border-slate-300 rounded p-2.5 space-y-1">
+        <div className="text-[9.5px] leading-relaxed bg-red-50/40 border border-black p-2.5 space-y-1">
           <p>Magnetic Resonance Imaging (MRI) uses a large magnet and radio waves to produce high quality pictures of the human body. MRI has been in use for over 20 years and has been shown to be very safe.</p>
           <p className="font-bold">If you have any of the following you will not be able to have an MRI scan:</p>
-          <div className="font-black text-rose-900">
+          <div className="font-black text-red-900">
             ✦ Cardiac pacemaker &nbsp;·&nbsp; ✦ Brain aneurysm clips &nbsp;·&nbsp; ✦ Cochlear implant &nbsp;·&nbsp; ✦ Neuro-stimulator
           </div>
-          <p className="text-[9px] text-slate-700">Please remove all body piercings, electronic devices, wallets, coins or magnetic items before entering the scan room.</p>
+          <p className="text-[9px] text-black">Please remove all body piercings, electronic devices, wallets, coins or magnetic items before entering the scan room.</p>
         </div>
 
-        <div className="border border-slate-800 rounded p-2.5 space-y-1.5">
+        <div className="border border-black p-2.5 space-y-1.5">
           <div className="font-black text-[10px] uppercase">Clinical Information</div>
           <div className="grid grid-cols-2 gap-3">
             <LineField label="MRN:" value={qf.mrn} />
@@ -1026,11 +1026,11 @@ export const RadiologyConsentForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) 
     <SheetWrapper pageLabel="الوجه الأمامي (Front) — Page 1 of 2 · Radiology Consent Form (English)" pageBreakAfter>
       <div dir="ltr">
         <HospitalHeader subtitleEn="RADIOLOGY & IMAGING DEPARTMENT" subtitleAr="إقرار موافقة على إجراء أشعة" />
-        <h2 className="text-[14px] font-black text-center uppercase border-y-2 border-slate-900 py-1 bg-slate-50 mb-3">
+        <h2 className="text-[14px] font-black text-center uppercase border-y-2 border-black py-1 bg-[#e6e7e8] mb-3">
           Radiology Informed Consent Form
         </h2>
         <div className="grid grid-cols-12 gap-3 mb-3">
-          <div className="col-span-8 border border-slate-800 rounded p-2.5 space-y-2 text-[10.5px]">
+          <div className="col-span-8 border border-black p-2.5 space-y-2 text-[10.5px]">
             <LineField label="Patient Name:" value={qf.patientName} />
             <div className="grid grid-cols-2 gap-2">
               <LineField label="MRN:" value={qf.mrn} />
@@ -1039,11 +1039,11 @@ export const RadiologyConsentForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) 
             <LineField label="Proposed Examination / Procedure:" />
             <LineField label="Date / Time:" value={`${qf.date}${qf.time ? ' ' + qf.time : ''}`} />
           </div>
-          <div className="col-span-4 border-2 border-dashed border-slate-500 rounded flex items-center justify-center text-slate-400 font-bold text-[10.5px]">
+          <div className="col-span-4 border-2 border-dashed border-black flex items-center justify-center text-neutral-500 font-bold text-[10.5px]">
             Patient Sticker
           </div>
         </div>
-        <div className="space-y-2.5 text-[10.4px] leading-relaxed border border-slate-300 rounded p-3.5 bg-slate-50/40">
+        <div className="space-y-2.5 text-[10.4px] leading-relaxed border border-black p-3.5 bg-white">
           <p><strong>1. Authorization:</strong> I hereby authorize the Radiology &amp; Imaging Department medical team at Al-Jedaani Hospital (Al-Safa) to perform the above-named diagnostic or interventional radiological procedure, including the administration of intravenous, oral, rectal, or intra-articular contrast media and/or local anesthesia or sedation if medically indicated.</p>
           <p><strong>2. Risks &amp; Benefits:</strong> The nature, purpose, expected benefits, reasonable alternatives, and possible risks have been explained clearly to me. Potential risks may include allergic reaction to contrast dye, warm flush, metallic taste, nausea/vomiting, extravasation at the injection site, temporary kidney strain, radiation exposure kept as low as reasonably achievable (ALARA), and—for invasive procedures—bleeding, infection, or local injury.</p>
           <p><strong>3. Pre-Procedure Screening Confirmation:</strong></p>
@@ -1058,14 +1058,14 @@ export const RadiologyConsentForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) 
           <p><strong>4. Patient Statement:</strong> I confirm that all my questions have been answered to my satisfaction and I agree to follow post-procedure instructions.</p>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-4 text-[10px]">
-          <div className="border border-slate-800 rounded p-3 space-y-2.5">
+          <div className="border border-black p-3 space-y-2.5">
             <div className="font-black underline">Patient / Legal Guardian</div>
             <LineField label="Name:" value={qf.patientName} />
             <LineField label="Relationship:" />
             <LineField label="Signature:" />
             <LineField label="Date / Time:" value={qf.date} />
           </div>
-          <div className="border border-slate-800 rounded p-3 space-y-2.5">
+          <div className="border border-black p-3 space-y-2.5">
             <div className="font-black underline">Physician / Witness</div>
             <LineField label="Doctor Name:" />
             <LineField label="Signature & Stamp:" />
@@ -1080,11 +1080,11 @@ export const RadiologyConsentForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) 
     <SheetWrapper pageLabel="الوجه الخلفي (Back) — Page 2 of 2 · نموذج الإقرار والموافقة (عربي)">
       <div dir="rtl">
         <HospitalHeader subtitleEn="RADIOLOGY INFORMED CONSENT" subtitleAr="إقرار وموافقة المريض لإجراءات الأشعة" />
-        <h2 className="text-[14px] font-black text-center border-y-2 border-slate-900 py-1 bg-slate-50 mb-3">
+        <h2 className="text-[14px] font-black text-center border-y-2 border-black py-1 bg-[#e6e7e8] mb-3">
           نموذج الإقرار والموافقة لإجراء فحوصات الأشعة والصبغة
         </h2>
         <div className="grid grid-cols-12 gap-3 mb-3">
-          <div className="col-span-8 border border-slate-800 rounded p-2.5 space-y-2 text-[10.5px]">
+          <div className="col-span-8 border border-black p-2.5 space-y-2 text-[10.5px]">
             <LineField label="اسم المريض:" value={qf.patientName} dir="rtl" />
             <div className="grid grid-cols-2 gap-2">
               <LineField label="رقم الملف الطبي:" value={qf.mrn} dir="rtl" />
@@ -1093,11 +1093,11 @@ export const RadiologyConsentForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) 
             <LineField label="اسم الفحص أو الإجراء المطلوب:" dir="rtl" />
             <LineField label="التاريخ / الوقت:" value={`${qf.date}${qf.time ? ' ' + qf.time : ''}`} dir="rtl" />
           </div>
-          <div className="col-span-4 border-2 border-dashed border-slate-500 rounded flex items-center justify-center text-slate-400 font-bold text-[10.5px]">
+          <div className="col-span-4 border-2 border-dashed border-black flex items-center justify-center text-neutral-500 font-bold text-[10.5px]">
             ملصق المريض
           </div>
         </div>
-        <div className="space-y-3 text-[11px] leading-relaxed border border-slate-300 rounded p-3.5 bg-slate-50/40">
+        <div className="space-y-3 text-[11px] leading-relaxed border border-black p-3.5 bg-white">
           <p><strong>١. التفويض:</strong> أفوّض أنا الموقع أدناه الفريق الطبي بقسم الأشعة والتصوير الطبي في مستشفى الجدعاني (حي الصفا) بإجراء الفحص أو الإجراء الشعاعي الموضح أعلاه، بما يشمل إعطاء مادة الصبغة والتخدير الموضعي أو التهدئة عند الحاجة الطبية.</p>
           <p><strong>٢. شرح المخاطر والفوائد:</strong> لقد تم شرح طبيعة الفحص وفوائده والبدائل المتاحة والمخاطر المحتملة بوضوح، بما يشمل احتمالية حدوث حساسية خفيفة أو شديدة من الصبغة، شعور بالدفء أو طعم معدني مؤقت، غثيان أو قيء، تسرب الصبغة تحت الجلد، إجهاد مؤقت للكلى، والتعرض لجرعة إشعاعية محسوبة وفق معايير السلامة (ALARA).</p>
           <p><strong>٣. إقرار التحقق قبل الفحص:</strong></p>
@@ -1112,14 +1112,14 @@ export const RadiologyConsentForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) 
           <p><strong>٤. إقرار المريض:</strong> أقر بأن جميع استفساراتي قد تمت الإجابة عليها بشكل وافٍ، وأوافق على الالتزام بتعليمات ما بعد الفحص وإبلاغ الطاقم الطبي فوراً عند ظهور أي أعراض غير طبيعية.</p>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-4 text-[10.5px]">
-          <div className="border border-slate-800 rounded p-3 space-y-2.5">
+          <div className="border border-black p-3 space-y-2.5">
             <div className="font-black underline">بيانات المريض / ولي الأمر</div>
             <LineField label="الاسم:" value={qf.patientName} dir="rtl" />
             <LineField label="صلة القرابة:" dir="rtl" />
             <LineField label="التوقيع:" dir="rtl" />
             <LineField label="التاريخ / الوقت:" value={qf.date} dir="rtl" />
           </div>
-          <div className="border border-slate-800 rounded p-3 space-y-2.5">
+          <div className="border border-black p-3 space-y-2.5">
             <div className="font-black underline">الطبيب الشارح / الشاهد</div>
             <LineField label="اسم الطبيب:" dir="rtl" />
             <LineField label="التوقيع والختم:" dir="rtl" />
@@ -1141,7 +1141,7 @@ export const PregnancyConsentForm: React.FC<{ qf: QuickFillFields }> = ({ qf }) 
     <HospitalHeader />
     <div className="grid grid-cols-2 gap-5 text-[10.4px] leading-relaxed">
       {/* English Left */}
-      <div dir="ltr" className="border-r border-slate-300 pr-4 space-y-3">
+      <div dir="ltr" className="border-r border-black pr-4 space-y-3">
         <h2 className="text-[12px] font-black uppercase text-center border-b-2 border-slate-900 pb-1">
           CT / X-RAY PREGNANCY CONSENT FORM
         </h2>

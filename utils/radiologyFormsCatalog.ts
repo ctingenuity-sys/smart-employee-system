@@ -659,11 +659,11 @@ export const RADIOLOGY_FORMS_CATALOG: RadiologyFormEntry[] = [
     supportsQuickFill: true,
     printNoteAr:
       'تُطبع وش واحد فقط (نسخة مستقلة خارج العمليات)، أو تُستخدم كظهر لنموذج Invasive Procedure Notes.',
-    printNoteEn: 'Print single-sided (standalone copy, Date: 01-06-2018).',
+    printNoteEn: 'Print single-sided (standalone copy).',
     descriptionAr:
-      'منقولة ومُعادة الإنشاء بتصميم نقي للطباعة: تحديد الهوية، الموافقة، تعليم الموقع، وخطوات الـ Time-Out (المؤرخة 01-06-2018).',
+      'منقولة ومُعادة الإنشاء بتصميم نقي للطباعة: تحديد الهوية، الموافقة، تعليم الموقع، وخطوات الـ Time-Out.',
     descriptionEn:
-      'Standalone recreated checklist (Date: 01-06-2018) covering two-identifier verification, consent, site marking, and verbal Time-Out steps.',
+      'Standalone recreated checklist covering two-identifier verification, consent, site marking, and verbal Time-Out steps.',
     originalFileName: 'compressed-Checklist_ac37479e.pdf',
     templateId: 'proc_checklist_outside_or',
     keywords: ['checklist', 'outside or', 'invasive', 'timeout', '165', 'خارج العمليات', 'قائمة تحقق'],

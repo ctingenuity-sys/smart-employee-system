@@ -6,6 +6,13 @@ import RecreatedHospitalForms, {
   QuickFillFields,
 } from '../components/forms/RecreatedHospitalForms';
 import { FormLogoContext } from '../components/forms/formPrimitives';
+import { PrintFontScaleControl } from '../components/common/PrintFontScaleControl';
+import {
+  buildScaledFontCss,
+  DEFAULT_PRINT_SCALE,
+  loadPrintScale,
+  savePrintScale,
+} from '../utils/printFontScale';
 import {
   FORM_CATEGORIES,
   FormCategoryKey,
@@ -18,6 +25,8 @@ import {
   RadiologyFormEntry,
   UPLOADED_FILES_AUDIT,
 } from '../utils/radiologyFormsCatalog';
+
+const FORMS_PRINT_SCALE_KEY = 'ajh_forms_print_font_scale';
 
 type PageTab = 'library' | 'index' | 'audit';
 
@@ -42,6 +51,19 @@ const RadiologyFormsLibrary: React.FC = () => {
       return false;
     }
   });
+  const [printScale, setPrintScale] = useState<number>(() =>
+    loadPrintScale(FORMS_PRINT_SCALE_KEY, DEFAULT_PRINT_SCALE)
+  );
+
+  const handlePrintScaleChange = (next: number) => {
+    setPrintScale(next);
+    savePrintScale(FORMS_PRINT_SCALE_KEY, next);
+  };
+
+  const scaledFormsCss = useMemo(
+    () => buildScaledFontCss('#radiology-printable-form .rf-sheet-body', printScale),
+    [printScale]
+  );
 
   const toggleLogoVariant = (old: boolean) => {
     setUseOldLogo(old);
@@ -141,15 +163,36 @@ const RadiologyFormsLibrary: React.FC = () => {
     <div className="max-w-[1440px] mx-auto space-y-5 pb-20 px-2 sm:px-0" dir={dir}>
       {/* Global Print Isolation CSS — portaled outside #root so ALL pages paginate cleanly (portrait & landscape) */}
       <style>{`
+        #radiology-printable-form .rf-sheet-body > div:only-child:not(.grid) {
+          flex: 1 1 auto;
+          display: flex;
+          flex-direction: column;
+        }
+        #radiology-printable-form .rf-sheet-footer {
+          margin-top: auto;
+          padding-top: 8px;
+        }
         @media print {
-          html,
-          body.print-radiology-form-only {
+          html {
+            font-size: 16px !important;
             height: auto !important;
             min-height: 0 !important;
             overflow: visible !important;
             background: #ffffff !important;
             margin: 0 !important;
             padding: 0 !important;
+          }
+          body.print-radiology-form-only {
+            width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            font-size: 12.5px !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
           body.print-radiology-form-only #root,
           body.print-radiology-form-only > *:not(.rf-modal-backdrop) {
@@ -175,6 +218,7 @@ const RadiologyFormsLibrary: React.FC = () => {
             display: block !important;
             overflow: visible !important;
             height: auto !important;
+            width: 100% !important;
             padding: 0 !important;
             margin: 0 !important;
             background: #ffffff !important;
@@ -194,6 +238,7 @@ const RadiologyFormsLibrary: React.FC = () => {
             display: block !important;
             max-width: none !important;
             width: 100% !important;
+            min-height: 0 !important;
             height: auto !important;
             overflow: visible !important;
             box-shadow: none !important;
@@ -202,8 +247,22 @@ const RadiologyFormsLibrary: React.FC = () => {
             margin: 0 !important;
             padding: 0 !important;
           }
-          #radiology-printable-form .rf-print-sheet > div {
-            padding: 2mm 2mm !important;
+          #radiology-printable-form .rf-print-sheet * {
+            border-radius: 0 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          #radiology-printable-form .rf-print-sheet > .rf-sheet-body {
+            display: block !important;
+            min-height: 0 !important;
+            padding: 3.5mm 4.5mm !important;
+            line-height: 1.38 !important;
+          }
+          #radiology-printable-form .rf-sheet-body > div:only-child:not(.grid) {
+            display: block !important;
+          }
+          #radiology-printable-form .rf-sheet-footer {
+            margin-top: 10px !important;
           }
           #radiology-printable-form .rf-print-sheet + .rf-print-sheet {
             margin-top: 0 !important;
@@ -219,13 +278,14 @@ const RadiologyFormsLibrary: React.FC = () => {
           }
           @page {
             size: A4 portrait;
-            margin: 5mm;
+            margin: 3.5mm 4mm;
           }
           @page landscape {
             size: A4 landscape;
-            margin: 5mm;
+            margin: 3.5mm 4mm;
           }
         }
+        ${scaledFormsCss}
       `}</style>
 
       {/* Hero Header */}
@@ -917,6 +977,13 @@ const RadiologyFormsLibrary: React.FC = () => {
                 </button>
               </div>
 
+              <PrintFontScaleControl
+                value={printScale}
+                onChange={handlePrintScaleChange}
+                isAr={isAr}
+                tone="dark"
+              />
+
               {supportsQuickFill && (
                 <button
                   type="button"
@@ -1027,7 +1094,7 @@ const RadiologyFormsLibrary: React.FC = () => {
 
           {/* Scrollable Printable Form Area */}
           <div
-            className="rf-modal-scroll flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-200/80"
+            className="rf-modal-scroll flex-1 overflow-auto p-4 sm:p-8 bg-neutral-300"
             onClick={e => e.stopPropagation()}
           >
             <div id="radiology-printable-form">

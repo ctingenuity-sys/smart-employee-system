@@ -54,7 +54,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
                     ['Nurse In-charge', ''],
                   ].map(([label, val]) => (
                     <tr key={label}>
-                      <td className="border-t border-r border-slate-800 px-3 py-3 font-black w-[36%] bg-slate-50/70">
+                      <td className="border-t border-r border-black px-3 py-3 font-black w-[36%] bg-[#f2f2f2]">
                         {label}
                       </td>
                       <td className="border-t border-slate-800 px-3 py-3 font-semibold">{val}</td>
@@ -130,7 +130,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
             <div className="border-b border-slate-700 h-6" />
           </div>
 
-          <div className="pt-3 space-y-2.5 border border-slate-800 rounded p-3">
+          <div className="pt-3 space-y-2.5 border border-black p-3">
             <div className="font-black text-[11px]">Past History of any Medical Illness :</div>
             <div className="grid grid-cols-4 gap-3 text-[10px] font-bold">
               <Checkbox label="HYPERTENSION" />
@@ -187,7 +187,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
               <div className="border-b border-slate-500 h-4" />
             </div>
 
-            <div className="border border-slate-800 rounded p-2 space-y-1.5">
+            <div className="border border-black p-2 space-y-1.5">
               <div className="font-black underline">Physical Examination: General</div>
               <div className="grid grid-cols-2 gap-1.5 text-[8.8px]">
                 <LineField label="Pulse:" />
@@ -245,12 +245,12 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
 
           {/* Right Side: Doctors' Order */}
           <div className="space-y-2">
-            <div className="flex items-start justify-between gap-2 border-b-2 border-slate-900 pb-1.5">
+            <div className="fixed-print-header flex items-start justify-between gap-2 border-b-2 border-slate-900 pb-1.5">
               <div>
                 <HospitalLogo className="h-10 w-10 object-contain mb-0.5" />
                 <div className="text-[8px] font-black">AL-JEDAANI GROUP OF HOSPITALS</div>
               </div>
-              <div className="border border-dashed border-slate-600 rounded w-32 h-12 flex items-center justify-center text-[8.5px] font-bold text-slate-400">
+              <div className="border border-dashed border-black w-32 h-12 flex items-center justify-center text-[8.5px] font-bold text-neutral-500">
                 Sticker
               </div>
             </div>
@@ -312,7 +312,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
             </div>
           </div>
 
-          <div className="space-y-2.5 pt-2 border border-slate-400 rounded p-4 bg-slate-50/30">
+          <div className="space-y-2.5 pt-2 border border-black p-4 bg-white">
             <p>
               <strong>١-</strong> إنني أسمح بأن تُجرى لي / لـ{' '}
               <span className="inline-block border-b border-dotted border-slate-700 min-w-[200px] px-2 font-bold">
@@ -358,12 +358,12 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
           </div>
 
           <div className="grid grid-cols-2 gap-4 pt-3 text-[10.5px]">
-            <div className="space-y-2.5 border border-slate-700 rounded p-3">
+            <div className="space-y-2.5 border border-black p-3">
               <LineField label="توقيع المريض:" dir="rtl" />
               <LineField label="توقيع المفوّض (إذا كان قاصراً/غير مؤهل):" dir="rtl" />
               <LineField label="نوع القرابة:" dir="rtl" />
             </div>
-            <div className="space-y-2.5 border border-slate-700 rounded p-3">
+            <div className="space-y-2.5 border border-black p-3">
               <LineField label="اسم الشاهد:" dir="rtl" />
               <LineField label="توقيع الشاهد:" dir="rtl" />
               <LineField label="التاريخ / الوقت:" value={qf.date} dir="rtl" />
@@ -383,7 +383,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
         <div dir="ltr" className="grid grid-cols-2 gap-3 text-[8.6px] leading-snug">
           {/* Left: EN Consent */}
           <div className="space-y-2 border-r-2 border-slate-800 pr-2.5">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-1">
+            <div className="fixed-print-header flex items-center justify-between border-b border-slate-800 pb-1">
               <div className="font-black text-[9.5px]">AL-JEDAANI GROUP OF HOSPITALS</div>
               <HospitalLogo className="h-8 w-8 object-contain" />
             </div>
@@ -502,7 +502,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
               </tbody>
             </table>
 
-            <div className="border border-slate-700 rounded p-1.5 space-y-1 text-[8px]">
+            <div className="border border-black p-1.5 space-y-1 text-[8px]">
               <div className="font-black">Investigations:</div>
               <div className="grid grid-cols-3 gap-1">
                 <span>Hb: _______</span>
@@ -563,7 +563,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
                 <LineField label="Procedure:" />
               </div>
               <LineField label="PHYSICIAN: Dr." />
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border border-slate-700 rounded p-1.5 bg-slate-50">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border border-black p-1.5 bg-[#f2f2f2]">
                 <span className="font-black">PRE-PROCEDURE LOC:</span>
                 <Checkbox label="Awake" />
                 <Checkbox label="Alert" />
@@ -602,8 +602,8 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
             {/* Intra-Procedure */}
             <table className="w-full border-collapse border border-slate-800 text-[8px]">
               <thead>
-                <tr className="bg-slate-800 text-white">
-                  <th colSpan={13} className="py-1 px-2 text-center">
+                <tr className="bg-[#e6e7e8] text-black">
+                  <th colSpan={13} className="border border-black py-1 px-2 text-center font-black">
                     INTRA-PROCEDURE MONITORING (Every 5 Minutes)
                   </th>
                 </tr>
@@ -633,8 +633,8 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
             {/* Post-Procedure */}
             <table className="w-full border-collapse border border-slate-800 text-[8px]">
               <thead>
-                <tr className="bg-slate-800 text-white">
-                  <th colSpan={13} className="py-1 px-2 text-center">
+                <tr className="bg-[#e6e7e8] text-black">
+                  <th colSpan={13} className="border border-black py-1 px-2 text-center font-black">
                     POST-PROCEDURE MONITORING (Every 5 Minutes)
                   </th>
                 </tr>
@@ -662,7 +662,7 @@ export const HsgSedationPacketForm: React.FC<{ qf: QuickFillFields }> = ({ qf })
             </table>
           </div>
 
-          <div className="grid grid-cols-12 gap-3 pt-1 border border-slate-700 rounded p-2 bg-slate-50/50">
+          <div className="grid grid-cols-12 gap-3 pt-1 border border-black p-2 bg-[#f5f5f5]">
             <div className="col-span-7 space-y-1">
               <div className="font-black underline">ON TRANSFER FOR OBSERVATION:</div>
               <div className="grid grid-cols-4 gap-2">
@@ -833,7 +833,7 @@ export const InvasiveNotesDuplexForm: React.FC<{ qf: QuickFillFields }> = ({ qf 
           subtitleAr="قسم الأشعة والتصوير الطبي"
         />
 
-        <div className="border border-slate-800 rounded p-2.5 grid grid-cols-2 gap-x-5 gap-y-2 bg-slate-50/40">
+        <div className="border border-black p-2.5 grid grid-cols-2 gap-x-5 gap-y-2 bg-[#f5f5f5]">
           <LineField label="MRN:" value={qf.mrn} />
           <LineField label="Date & Time:" value={`${qf.date}${qf.time ? ' ' + qf.time : ''}`} />
           <LineField label="Patient Name:" value={qf.patientName} />
@@ -843,7 +843,7 @@ export const InvasiveNotesDuplexForm: React.FC<{ qf: QuickFillFields }> = ({ qf 
         </div>
 
         <div className="text-center">
-          <span className="inline-block bg-slate-900 text-white font-black uppercase px-6 py-1.5 rounded text-[12.5px] tracking-wide">
+          <span className="inline-block bg-[#e6e7e8] text-black border-2 border-black font-black uppercase px-6 py-1.5 text-[12.5px] tracking-wide">
             INVASIVE PROCEDURE NOTES
           </span>
         </div>
@@ -919,7 +919,7 @@ export const InvasiveNotesDuplexForm: React.FC<{ qf: QuickFillFields }> = ({ qf 
           subtitleEn="PRE-PROCEDURE VERIFICATION & TIME-OUT"
           subtitleAr="قائمة التحقق قبل الإجراء وخطوات Time-Out"
         />
-        <div className="border border-slate-800 rounded p-2.5 grid grid-cols-2 gap-x-5 gap-y-2 bg-slate-50/40 text-[10.2px]">
+        <div className="border border-black p-2.5 grid grid-cols-2 gap-x-5 gap-y-2 bg-[#f5f5f5] text-[10.2px]">
           <LineField label="MRN:" value={qf.mrn} />
           <LineField label="Date & Time:" value={`${qf.date}${qf.time ? ' ' + qf.time : ''}`} />
           <LineField label="Patient Name:" value={qf.patientName} />
@@ -951,7 +951,7 @@ export const ChecklistOutsideOrForm: React.FC<{ qf: QuickFillFields }> = ({ qf }
   <SheetWrapper pageLabel="وش واحد (Single-Sided) — Page 1 of 1 · Checklist for Invasive Procedures (Outside O.R.)">
     <div dir="ltr" className="space-y-4">
       <HospitalHeader
-        subtitleEn="Date: 01-06-2018"
+        subtitleEn={qf.date ? `Date: ${qf.date}` : 'Date: _______________'}
         subtitleAr="قائمة التحقق للإجراءات التداخلية خارج العمليات"
       />
       <h2 className="text-[14px] font-black text-center">
@@ -975,7 +975,7 @@ export const ChecklistOutsideOrForm: React.FC<{ qf: QuickFillFields }> = ({ qf }
       </div>
 
       <FooterMeta
-        formCode="Part XVI · Form #165 (600) · Date: 01-06-2018"
+        formCode="Part XVI · Form #165 (600)"
         pageText="Page 1 of 1 (Single-Sided)"
       />
     </div>
@@ -1020,7 +1020,7 @@ export const InterventionalEvaluationForm: React.FC<{ qf: QuickFillFields }> = (
             </div>
           </div>
         </div>
-        <div className="col-span-5 border-2 border-slate-800 rounded p-2 text-[9px] flex flex-col justify-between min-h-[82px]">
+        <div className="col-span-5 border-2 border-black p-2 text-[9px] flex flex-col justify-between min-h-[82px]">
           <div className="font-black">Patient data</div>
           <div className="text-slate-700 font-semibold">
             {qf.patientName && <div>Name: {qf.patientName}</div>}
@@ -1223,7 +1223,7 @@ export const CrashCartPackForm: React.FC = () => {
             subtitleEn="EMERGENCY PREPAREDNESS — RADIOLOGY DEPT."
             subtitleAr="عربة الطوارئ — قسم الأشعة"
           />
-          <h2 className="text-[13px] font-black uppercase text-center border-y-2 border-slate-900 py-1 bg-rose-50 text-rose-950 mb-2.5">
+          <h2 className="text-[13px] font-black uppercase text-center border-y-2 border-red-800 py-1 bg-red-50 text-red-950 mb-2.5">
             Crash Cart Standard Contents List
           </h2>
           <div className="grid grid-cols-3 gap-3 mb-2.5 text-[9.5px]">
@@ -1285,8 +1285,8 @@ export const CrashCartPackForm: React.FC = () => {
                 ],
               },
             ].map(section => (
-              <div key={section.title} className="border border-slate-800 rounded overflow-hidden">
-                <div className="bg-slate-800 text-white font-black px-2 py-1 text-[9.5px]">
+              <div key={section.title} className="border border-black overflow-hidden">
+                <div className="bg-[#e6e7e8] text-black border-b border-black font-black px-2 py-1 text-[9.5px] uppercase">
                   {section.title}
                 </div>
                 <table className="w-full border-collapse">
@@ -1349,8 +1349,8 @@ export const CrashCartPackForm: React.FC = () => {
           </div>
           <table className="w-full border-collapse border border-slate-800 text-[7.5px]">
             <thead>
-              <tr className="bg-slate-800 text-white">
-                <th className="border border-slate-600 px-1.5 py-1 text-left min-w-[140px]">
+              <tr className="bg-[#e6e7e8] text-black">
+                <th className="border border-black px-1.5 py-1 text-left min-w-[140px]">
                   Daily Check Item (✓ / ✗)
                 </th>
                 {days.map(d => (
@@ -1416,8 +1416,8 @@ export const CrashCartPackForm: React.FC = () => {
           </div>
           <table className="w-full border-collapse border border-slate-800 text-[9px]">
             <thead>
-              <tr className="bg-slate-900 text-white">
-                <th className="border border-slate-700 px-2 py-1.5 text-left">
+              <tr className="bg-[#e6e7e8] text-black">
+                <th className="border border-black px-2 py-1.5 text-left">
                   Medication Name &amp; Strength
                 </th>
                 <th className="border border-slate-700 px-1.5 py-1.5 w-14 text-center">
@@ -1473,7 +1473,7 @@ export const CrashCartPackForm: React.FC = () => {
               ))}
             </tbody>
           </table>
-          <div className="mt-3 p-2 rounded border border-amber-300 bg-amber-50 text-[9px] font-bold text-amber-950">
+          <div className="mt-3 p-2 border border-amber-700 bg-amber-50 text-[9px] font-bold text-amber-950">
             Alert Rule: Any medication expiring within 90 days must be flagged and exchanged with
             Pharmacy before month-end.
           </div>

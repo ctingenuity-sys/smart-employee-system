@@ -17,26 +17,26 @@ const stripDomainPrefix = (title: string, letter: string) => {
 };
 
 const Letterhead: React.FC = () => (
-  <div className="flex justify-between items-center pb-2 border-b-2 border-slate-900 mb-2.5">
+  <div className="fixed-print-header flex justify-between items-center pb-2.5 border-b-2 border-slate-900 mb-3">
     <div className="text-left w-[38%] leading-snug font-serif">
-      <div className="font-bold text-[12px] text-slate-900">Al Jedaani Group of Hospitals</div>
-      <div className="text-[10px] text-slate-700">Kingdom of Saudi Arabia</div>
-      <div className="text-[10px] text-slate-700">P.O. Box 7500, Jeddah 21462</div>
+      <div className="font-bold text-[14px] text-slate-900">Al Jedaani Group of Hospitals</div>
+      <div className="text-[11px] text-slate-700">Kingdom of Saudi Arabia</div>
+      <div className="text-[11px] text-slate-700">P.O. Box 7500, Jeddah 21462</div>
     </div>
     <div className="w-[24%] flex justify-center">
       <img
         src="/old-logo.png"
         alt="Al Jedaani Logo"
-        className="h-12 w-12 object-contain"
+        className="h-14 w-14 object-contain"
         onError={(e) => {
           (e.target as HTMLImageElement).src = '/logo.png';
         }}
       />
     </div>
     <div className="text-right w-[38%] leading-snug" dir="rtl">
-      <div className="font-bold text-[12px] text-slate-900">مجموعة مستشفيات الجدعاني</div>
-      <div className="text-[10px] text-slate-700">المملكة العربية السعودية</div>
-      <div className="text-[10px] text-slate-700">ص.ب. 7500، جـــــدة 21462</div>
+      <div className="font-bold text-[14px] text-slate-900">مجموعة مستشفيات الجدعاني</div>
+      <div className="text-[11px] text-slate-700">المملكة العربية السعودية</div>
+      <div className="text-[11px] text-slate-700">ص.ب. 7500، جـــــدة 21462</div>
     </div>
   </div>
 );
@@ -44,7 +44,7 @@ const Letterhead: React.FC = () => (
 const CheckBoxBox: React.FC<{ checked?: boolean; label?: string }> = ({ checked, label }) => (
   <span className="inline-flex items-center gap-1.5 mr-3">
     <span
-      className={`inline-flex items-center justify-center w-3.5 h-3.5 border border-slate-900 text-[9px] font-black leading-none ${
+      className={`inline-flex items-center justify-center w-4 h-4 border border-slate-900 text-[10.5px] font-black leading-none shrink-0 ${
         checked ? 'bg-slate-900 text-white' : 'bg-white text-transparent'
       }`}
     >
@@ -60,42 +60,42 @@ const DomainCriteriaTable: React.FC<{
   stats: MedicalDomainStats;
 }> = ({ items, domainLetter, stats }) => (
   <>
-    <table className="w-full border-collapse border border-slate-900 text-[9.5px] mb-2">
+    <table className="w-full border-collapse border border-slate-900 text-[10.8px] mb-2">
       <thead>
         <tr className="bg-slate-100 border-b border-slate-900 font-bold text-slate-900">
-          <th className="py-1 px-1.5 w-9 border-r border-slate-900 text-center">#</th>
-          <th className="py-1 px-2 border-r border-slate-900 text-left">Criteria</th>
-          <th className="py-1 px-1 w-7 border-r border-slate-900 text-center">3</th>
-          <th className="py-1 px-1 w-7 border-r border-slate-900 text-center">2</th>
-          <th className="py-1 px-1 w-7 border-r border-slate-900 text-center">1</th>
-          <th className="py-1 px-1 w-9 border-r border-slate-900 text-center">N/A</th>
-          <th className="py-1 px-2 w-32 text-left">Evidence / Ref.</th>
+          <th className="py-1.5 px-1.5 w-10 border-r border-slate-900 text-center">#</th>
+          <th className="py-1.5 px-2 border-r border-slate-900 text-left">Criteria</th>
+          <th className="py-1.5 px-1 w-8 border-r border-slate-900 text-center">3</th>
+          <th className="py-1.5 px-1 w-8 border-r border-slate-900 text-center">2</th>
+          <th className="py-1.5 px-1 w-8 border-r border-slate-900 text-center">1</th>
+          <th className="py-1.5 px-1 w-10 border-r border-slate-900 text-center">N/A</th>
+          <th className="py-1.5 px-2 w-36 text-left">Evidence / Ref.</th>
         </tr>
       </thead>
       <tbody>
         {items.map((item) => (
           <tr key={item.id} className="border-b border-slate-400">
             <td className="py-1 px-1.5 border-r border-slate-900 text-center font-bold">{item.code}</td>
-            <td className="py-1 px-2 border-r border-slate-900 text-left leading-tight">{item.nameEn}</td>
-            <td className="py-1 px-1 border-r border-slate-900 text-center font-black">
+            <td className="py-1 px-2 border-r border-slate-900 text-left leading-snug">{item.nameEn}</td>
+            <td className="py-1 px-1 border-r border-slate-900 text-center font-black text-[12px]">
               {item.rating === 3 ? '☑' : '☐'}
             </td>
-            <td className="py-1 px-1 border-r border-slate-900 text-center font-black">
+            <td className="py-1 px-1 border-r border-slate-900 text-center font-black text-[12px]">
               {item.rating === 2 ? '☑' : '☐'}
             </td>
-            <td className="py-1 px-1 border-r border-slate-900 text-center font-black">
+            <td className="py-1 px-1 border-r border-slate-900 text-center font-black text-[12px]">
               {item.rating === 1 ? '☑' : '☐'}
             </td>
-            <td className="py-1 px-1 border-r border-slate-900 text-center font-black">
+            <td className="py-1 px-1 border-r border-slate-900 text-center font-black text-[12px]">
               {item.rating === 'NA' ? '☑' : '☐'}
             </td>
-            <td className="py-1 px-2 text-left text-[9px] text-slate-700">{item.evidence || ''}</td>
+            <td className="py-1 px-2 text-left text-[10px] text-slate-700">{item.evidence || ''}</td>
           </tr>
         ))}
       </tbody>
     </table>
 
-    <table className="w-full border-collapse border border-slate-900 text-[9.5px] mb-1.5 text-center">
+    <table className="w-full border-collapse border border-slate-900 text-[10.8px] mb-1.5 text-center">
       <thead>
         <tr className="bg-slate-100 border-b border-slate-900 font-bold">
           <th className="py-1 px-2 border-r border-slate-900">{domainLetter} - Rating counts</th>
@@ -118,7 +118,7 @@ const DomainCriteriaTable: React.FC<{
       </tbody>
     </table>
 
-    <div className="text-[10px] font-bold text-slate-900 mb-2">
+    <div className="text-[11px] font-bold text-slate-900 mb-2">
       Domain {domainLetter}: Points = 3×(No. of 3s) + 2×(No. of 2s) + (No. of 1s) ={' '}
       <span className="underline px-1">{stats.rawPoints}</span> / (total score applicable{' '}
       <span className="underline px-1">{stats.maxPoints}</span>) × 100 ={' '}
@@ -130,7 +130,7 @@ const DomainCriteriaTable: React.FC<{
 );
 
 const PageFooter: React.FC<{ pageNum: number; title: string }> = ({ pageNum, title }) => (
-  <div className="flex justify-between items-center pt-1.5 mt-2 border-t border-slate-300 text-[9px] text-slate-600 font-semibold">
+  <div className="flex justify-between items-center pt-2 mt-2.5 border-t border-slate-300 text-[10px] text-slate-600 font-semibold">
     <span className="uppercase">{title}</span>
     <span>Page {pageNum} of 4</span>
   </div>
@@ -185,20 +185,20 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
       <div className="eval-page-1 relative">
         <Letterhead />
 
-        <div className="text-center mb-2">
-          <h1 className="text-[13px] font-black tracking-wide uppercase">
+        <div className="text-center mb-2.5">
+          <h1 className="text-[15.5px] font-black tracking-wide uppercase">
             {formTitleEn}
           </h1>
-          <div className="text-[10.5px] font-semibold text-slate-700">
+          <div className="text-[11.5px] font-semibold text-slate-700">
             {profileSubtitleEn}
           </div>
         </div>
 
         {/* 01 Staff / Practitioner and evaluation details */}
-        <div className="font-bold text-[10.5px] mb-1">
+        <div className="font-bold text-[12px] mb-1">
           {isClinical ? '01 Practitioner and evaluation details' : '01 Staff member and evaluation details'}
         </div>
-        <table className="w-full border-collapse border border-slate-900 text-[9.5px] mb-2.5">
+        <table className="w-full border-collapse border border-slate-900 text-[11px] mb-2.5">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-900 font-bold">
               <th className="py-1 px-2 border-r border-slate-900 w-1/2 text-left">
@@ -254,8 +254,8 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
         </table>
 
         {/* 02 Rating scale & application rules */}
-        <div className="font-bold text-[10.5px] mb-1">02 Rating scale &amp; application rules</div>
-        <table className="w-full border-collapse border border-slate-900 text-[9px] mb-1">
+        <div className="font-bold text-[12px] mb-1">02 Rating scale &amp; application rules</div>
+        <table className="w-full border-collapse border border-slate-900 text-[10.2px] mb-1">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-900 font-bold">
               <th className="py-0.5 px-2 border-r border-slate-900 w-14 text-center">Rating</th>
@@ -290,13 +290,13 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
             </tr>
           </tbody>
         </table>
-        <p className="text-[8.5px] text-rose-700 font-medium mb-2">
+        <p className="text-[9.5px] text-rose-700 font-medium mb-2">
           Each applicable criterion has equal weight within its domain. Do not use N/A for missing evidence. Record insufficient evidence separately and complete review before finalizing. One rating per criterion.
         </p>
 
         {/* Domain A */}
-        <div className="font-black text-[11px] uppercase">{domainATitleEn}</div>
-        <div className="text-[9px] text-slate-600 mb-1">
+        <div className="font-black text-[12px] uppercase">{domainATitleEn}</div>
+        <div className="text-[10px] text-slate-600 mb-1">
           {med.domainACriteria.length} criteria • Domain A score is independently normalized to 100%.
         </div>
         <DomainCriteriaTable items={med.domainACriteria} domainLetter="A" stats={computed.statsA} />
@@ -308,18 +308,18 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
       <div className="eval-page-2 relative">
         <Letterhead />
 
-        <div className="font-black text-[11px] uppercase">{domainBTitleEn}</div>
-        <div className="text-[9px] text-slate-600 mb-0.5">
+        <div className="font-black text-[12px] uppercase">{domainBTitleEn}</div>
+        <div className="text-[10px] text-slate-600 mb-0.5">
           {med.domainBCriteria.length} criteria • Domain B score is independently normalized to 100%.
         </div>
-        <div className="text-[9px] text-slate-700 mb-1.5">
+        <div className="text-[10px] text-slate-700 mb-1.5">
           {domainBSubtitleEn}
         </div>
 
         <DomainCriteriaTable items={med.domainBCriteria} domainLetter="B" stats={computed.statsB} />
 
-        <div className="mt-2 space-y-1 text-[9px]">
-          <div className="font-bold text-[10px]">
+        <div className="mt-2.5 space-y-1 text-[10px]">
+          <div className="font-bold text-[11px]">
             {isClinical ? 'Clinical safety & fairness safeguards' : 'Operational quality & fairness safeguards'}
           </div>
           <ul className="list-disc list-inside space-y-0.5 text-slate-700">
@@ -329,9 +329,9 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
           </ul>
         </div>
 
-        <div className="mt-2.5 border-t border-slate-300 pt-2 text-[9.5px] space-y-1.5">
-          <div className="font-bold text-[10px]">N/A / incomplete-evidence justification</div>
-          <div className="p-2 border border-slate-400 rounded min-h-[38px] bg-slate-50/50 text-[9px]">
+        <div className="mt-2.5 border-t border-slate-300 pt-2 text-[10.5px] space-y-1.5">
+          <div className="font-bold text-[11px]">N/A / incomplete-evidence justification</div>
+          <div className="p-2.5 border border-slate-400 rounded min-h-[44px] bg-slate-50/50 text-[10px]">
             <span className="font-semibold">Criteria IDs and reasons:</span> {med.domainBJustification || '—'}
           </div>
           <div className="flex justify-between pt-1">
@@ -357,25 +357,25 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
       <div className="eval-page-2 relative">
         <Letterhead />
 
-        <div className="font-black text-[11px] uppercase">{domainCTitleEn}</div>
-        <div className="text-[9px] text-slate-600 mb-0.5">
+        <div className="font-black text-[12px] uppercase">{domainCTitleEn}</div>
+        <div className="text-[10px] text-slate-600 mb-0.5">
           {med.domainCCriteria.length} criteria • Domain C score is independently normalized to 100%.
         </div>
-        <div className="text-[9px] text-slate-700 mb-1.5">
+        <div className="text-[10px] text-slate-700 mb-1.5">
           {domainCSubtitleEn}
         </div>
 
         <DomainCriteriaTable items={med.domainCCriteria} domainLetter="C" stats={computed.statsC} />
 
-        <div className="text-[9.5px] font-bold my-2">
+        <div className="text-[10.8px] font-bold my-2">
           <span className="mr-3">Recommendations based on Domain C evaluation:</span>
           <CheckBoxBox checked={med.vbhcRecommendations.includes('recognition')} label="Recognition" />
           <CheckBoxBox checked={med.vbhcRecommendations.includes('rewarding')} label="Rewarding" />
           <CheckBoxBox checked={med.vbhcRecommendations.includes('financial_incentives')} label="Financial incentives" />
         </div>
 
-        <div className="mt-2 space-y-1 text-[9px]">
-          <div className="font-bold text-[10px]">Domain C data &amp; attribution safeguards</div>
+        <div className="mt-2.5 space-y-1 text-[10px]">
+          <div className="font-bold text-[11px]">Domain C data &amp; attribution safeguards</div>
           <ul className="list-disc list-inside space-y-0.5 text-slate-700">
             {domainCSafeguardsEn.map((line, i) => (
               <li key={i}>{line}</li>
@@ -383,12 +383,12 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
           </ul>
         </div>
 
-        <div className="mt-2.5 border-t border-slate-300 pt-2 text-[9.5px] space-y-1.5">
-          <div className="font-bold text-[10px]">Evidence sources / N/A justifications</div>
-          <div className="text-[9px]">
+        <div className="mt-2.5 border-t border-slate-300 pt-2 text-[10.5px] space-y-1.5">
+          <div className="font-bold text-[11px]">Evidence sources / N/A justifications</div>
+          <div className="text-[10px]">
             <span className="font-semibold">Source / reporting period:</span> {med.domainCSourcePeriod || '—'}
           </div>
-          <div className="p-2 border border-slate-400 rounded min-h-[34px] bg-slate-50/50 text-[9px]">
+          <div className="p-2.5 border border-slate-400 rounded min-h-[42px] bg-slate-50/50 text-[10px]">
             <span className="font-semibold">N/A criterion IDs and reasons:</span> {med.domainCJustification || '—'}
           </div>
           <div className="flex justify-between pt-1">
@@ -415,12 +415,12 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
         <Letterhead />
 
         {/* 03 Consolidated performance scorecard */}
-        <div className="font-bold text-[10.5px] mb-0.5">03 Consolidated performance scorecard</div>
-        <div className="text-[9px] text-slate-600 mb-1.5">
+        <div className="font-bold text-[12px] mb-0.5">03 Consolidated performance scorecard</div>
+        <div className="text-[10px] text-slate-600 mb-1.5">
           Each Domain A, B and C is independently calculated out of 100% before applying the overall weight.
         </div>
 
-        <table className="w-full border-collapse border border-slate-900 text-[9.5px] mb-1.5">
+        <table className="w-full border-collapse border border-slate-900 text-[11px] mb-2">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-900 font-bold">
               <th className="py-1 px-2 border-r border-slate-900 w-14 text-center">Domain</th>
@@ -475,16 +475,16 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
             </tr>
           </tbody>
         </table>
-        <div className="text-[9px] text-slate-700 mb-2">
+        <div className="text-[10px] text-slate-700 mb-2.5">
           <div>* Domain weights: A = 25%, B = 55%, C = 20%. Overall % = (A × 0.25) + (B × 0.55) + (C × 0.20)</div>
-          <div className="text-[8.5px] text-rose-700">
+          <div className="text-[9.5px] text-rose-700">
             When a whole domain has no valid assessed criteria, mark &ldquo;Not final&rdquo; and escalate; do not silently substitute 0% or reweight.
           </div>
         </div>
 
         {/* 04 Performance decisions & development plan */}
-        <div className="font-bold text-[10.5px] mb-1">04 Performance decisions &amp; development plan</div>
-        <div className="text-[9px] leading-relaxed mb-1">
+        <div className="font-bold text-[12px] mb-1">04 Performance decisions &amp; development plan</div>
+        <div className="text-[10.2px] leading-relaxed mb-1.5">
           {MEDICAL_PERFORMANCE_DECISION_OPTIONS.map((opt) => (
             <span key={opt.id} className="inline-flex items-center mr-3 mb-0.5">
               <CheckBoxBox
@@ -498,13 +498,13 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
             </span>
           ))}
         </div>
-        <p className="text-[8px] text-rose-700 mb-1.5">
+        <p className="text-[9.2px] text-rose-700 mb-2">
           {isClinical
             ? '* Subject to relevant medical staff bylaws, credentialing / privileging processes, HR policy and due process; numerical score alone is not a privileges decision.'
             : '* Subject to Al Jedaani Hospital HR policy, approved job description standards and due process.'}
         </p>
 
-        <table className="w-full border-collapse border border-slate-900 text-[9px] mb-2.5">
+        <table className="w-full border-collapse border border-slate-900 text-[10.2px] mb-3">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-900 font-bold">
               <th className="py-1 px-1.5 border-r border-slate-900 text-left">Priority performance gap / strength</th>
@@ -545,8 +545,8 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
         )}
 
         {/* 05 Acknowledgement & authorizations */}
-        <div className="font-bold text-[10.5px] mb-1">05 Acknowledgement &amp; authorizations</div>
-        <div className="text-[9.5px] mb-1">
+        <div className="font-bold text-[12px] mb-1">05 Acknowledgement &amp; authorizations</div>
+        <div className="text-[10.8px] mb-1.5">
           <span className="font-semibold mr-2">Employee:</span>
           <CheckBoxBox
             checked={evaluation.employeeSigned && evaluation.employeeObjectionStatus === 'none'}
@@ -557,11 +557,11 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
             label="I have objections / comments (specify below)."
           />
         </div>
-        <div className="text-[9px] border border-slate-400 p-1.5 min-h-[28px] mb-1.5 bg-slate-50/50">
+        <div className="text-[10.2px] border border-slate-400 p-2 min-h-[36px] mb-2 bg-slate-50/50">
           <span className="font-semibold">Employee comments: </span>
           {evaluation.employeeComments || ''}
         </div>
-        <div className="text-[9.5px] font-semibold mb-1.5">
+        <div className="text-[10.8px] font-semibold mb-2">
           Employee name and signature:{' '}
           <span className="font-bold italic text-blue-900 ml-2">
             {evaluation.employeeSigned
@@ -570,7 +570,7 @@ export const MedicalStaffPrintPages: React.FC<MedicalStaffPrintPagesProps> = ({
           </span>
         </div>
 
-        <table className="w-full border-collapse border border-slate-900 text-[9.5px]">
+        <table className="w-full border-collapse border border-slate-900 text-[10.8px]">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-900 font-bold text-center">
               <th className="py-1 px-2 border-r border-slate-900 w-1/4">Role</th>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   MedicalCriterionItem,
   MedicalRatingValue,
@@ -7,6 +7,7 @@ import {
 } from '../../types';
 import { MEDICAL_PERFORMANCE_DECISION_OPTIONS, JobEvaluationProfile } from '../../data/jobEvaluationProfiles';
 import { calculateMedicalOverall, MedicalDomainStats } from '../../services/evaluationService';
+import { generateNextCriterionCode, recalculateMedicalData } from '../../services/evaluationCriteriaTemplates';
 
 interface MedicalStaffEvaluationTabsProps {
   medicalData: MedicalStaffEvaluationData;
@@ -14,6 +15,8 @@ interface MedicalStaffEvaluationTabsProps {
   activeTab: 'domainA' | 'domainB' | 'domainC' | 'summary';
   isEn: boolean;
   profile?: JobEvaluationProfile;
+  onSaveAsCategoryTemplate?: () => void;
+  savingTemplate?: boolean;
 }
 
 const RatingButtons: React.FC<{
@@ -93,7 +96,16 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
   activeTab,
   isEn,
   profile,
+  onSaveAsCategoryTemplate,
+  savingTemplate,
 }) => {
+  type DomainKey = 'domainACriteria' | 'domainBCriteria' | 'domainCCriteria';
+  const [addingDomain, setAddingDomain] = useState<DomainKey | null>(null);
+  const [newCode, setNewCode] = useState('');
+  const [newNameAr, setNewNameAr] = useState('');
+  const [newNameEn, setNewNameEn] = useState('');
+  const [newRating, setNewRating] = useState<MedicalRatingValue>(3);
+
   const computed = calculateMedicalOverall(medicalData);
   const domainATitle = isEn
     ? (medicalData.domainATitleEn || profile?.domainATitleEn || 'QUALITY OF WORK & COMPLIANCE')
@@ -125,26 +137,130 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
     : (medicalData.profileSubtitleAr || profile?.profileSubtitleAr || 'ملف تقييم الأداء الشامل');
 
   const updateCriterion = (
-    domainKey: 'domainACriteria' | 'domainBCriteria' | 'domainCCriteria',
+    domainKey: DomainKey,
     id: string,
     patch: Partial<MedicalCriterionItem>
   ) => {
     const nextList = medicalData[domainKey].map((item) =>
       item.id === id ? { ...item, ...patch } : item
     );
-    const nextData = { ...medicalData, [domainKey]: nextList };
-    const nextComp = calculateMedicalOverall(nextData);
-    onChange({
-      ...nextData,
-      domainAPercentage: nextComp.statsA.percentage,
-      domainAWeighted: nextComp.weightedA,
-      domainBPercentage: nextComp.statsB.percentage,
-      domainBWeighted: nextComp.weightedB,
-      domainCPercentage: nextComp.statsC.percentage,
-      domainCWeighted: nextComp.weightedC,
-      isNotFinal: nextComp.isNotFinal,
-      overallPercentage: nextComp.overallPercentage,
-    });
+    onChange(recalculateMedicalData({ ...medicalData, [domainKey]: nextList }));
+  };
+
+  const openAddCriterion = (domainKey: DomainKey, letter: 'A' | 'B' | 'C') => {
+    if (addingDomain === domainKey) {
+      setAddingDomain(null);
+      return;
+    }
+    setAddingDomain(domainKey);
+    setNewCode(generateNextCriterionCode(letter, medicalData[domainKey]));
+    setNewNameAr('');
+    setNewNameEn('');
+    setNewRating(3);
+  };
+
+  const confirmAddCriterion = (domainKey: DomainKey, letter: 'A' | 'B' | 'C') => {
+    const ar = newNameAr.trim();
+    const en = newNameEn.trim();
+    if (!ar && !en) return;
+    const item: MedicalCriterionItem = {
+      id: `custom_${letter.toLowerCase()}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      code: newCode.trim() || generateNextCriterionCode(letter, medicalData[domainKey]),
+      nameAr: ar || en,
+      nameEn: en || ar,
+      rating: newRating,
+      evidence: '',
+    };
+    const nextList = [...medicalData[domainKey], item];
+    onChange(recalculateMedicalData({ ...medicalData, [domainKey]: nextList }));
+    setNewCode(generateNextCriterionCode(letter, nextList));
+    setNewNameAr('');
+    setNewNameEn('');
+    setAddingDomain(null);
+  };
+
+  const removeCriterion = (domainKey: DomainKey, id: string) => {
+    if (medicalData[domainKey].length <= 1) return;
+    const nextList = medicalData[domainKey].filter((item) => item.id !== id);
+    onChange(recalculateMedicalData({ ...medicalData, [domainKey]: nextList }));
+  };
+
+  const renderInlineAddForm = (domainKey: DomainKey, letter: 'A' | 'B' | 'C') => {
+    if (addingDomain !== domainKey) return null;
+    return (
+      <div className="p-3 bg-blue-50/80 dark:bg-blue-950/30 border-b border-blue-200 dark:border-blue-800 space-y-2">
+        <div className="text-[11px] font-black text-blue-900 dark:text-blue-200 flex items-center justify-between">
+          <span>
+            {isEn ? `Add Criterion to Domain ${letter}` : `إضافة معيار جديد للمحور ${letter}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setAddingDomain(null)}
+            className="text-slate-500 hover:text-rose-600 cursor-pointer"
+          >
+            <i className="fas fa-times"></i>
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input
+            type="text"
+            value={newCode}
+            onChange={(e) => setNewCode(e.target.value)}
+            placeholder={isEn ? 'Code' : 'الرمز'}
+            className="sm:col-span-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <input
+            type="text"
+            value={newNameAr}
+            onChange={(e) => setNewNameAr(e.target.value)}
+            placeholder={isEn ? 'Criterion name (Arabic)' : 'اسم المعيار بالعربي'}
+            className="sm:col-span-4 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                confirmAddCriterion(domainKey, letter);
+              }
+            }}
+          />
+          <input
+            type="text"
+            value={newNameEn}
+            onChange={(e) => setNewNameEn(e.target.value)}
+            placeholder={isEn ? 'Criterion name (English)' : 'اسم المعيار بالإنجليزي (اختياري)'}
+            dir="ltr"
+            className="sm:col-span-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                confirmAddCriterion(domainKey, letter);
+              }
+            }}
+          />
+          <select
+            value={String(newRating)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setNewRating(v === 'NA' ? 'NA' : (Number(v) as 1 | 2 | 3));
+            }}
+            className="sm:col-span-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-1.5 py-1.5 text-xs font-bold outline-none"
+          >
+            <option value="3">3</option>
+            <option value="2">2</option>
+            <option value="1">1</option>
+            <option value="NA">N/A</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => confirmAddCriterion(domainKey, letter)}
+            disabled={!newNameAr.trim() && !newNameEn.trim()}
+            className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-1"
+          >
+            <i className="fas fa-plus"></i>
+            <span>{isEn ? 'Add' : 'إضافة'}</span>
+          </button>
+        </div>
+      </div>
+    );
   };
 
   const toggleVbhcRec = (rec: 'recognition' | 'rewarding' | 'financial_incentives') => {
@@ -239,10 +355,34 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
                   : `المحور الأول (${medicalData.domainACriteria.length} معايير • الوزن 25%)`}
               </p>
             </div>
-            <span className="px-3 py-1 rounded-full bg-blue-500/20 border border-blue-400/40 text-blue-100 font-black text-xs">
-              {computed.statsA.percentage !== null ? `${computed.statsA.percentage}% (${computed.weightedA}/25)` : 'Not final'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openAddCriterion('domainACriteria', 'A')}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black cursor-pointer inline-flex items-center gap-1"
+              >
+                <i className="fas fa-plus"></i>
+                <span>{isEn ? 'Add Criterion' : 'إضافة معيار'}</span>
+              </button>
+              {onSaveAsCategoryTemplate && (
+                <button
+                  type="button"
+                  onClick={onSaveAsCategoryTemplate}
+                  disabled={savingTemplate}
+                  className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                  title={isEn ? 'Save current criteria as default for this category' : 'تثبيت المعايير الحالية كقالب افتراضي لهذه الفئة'}
+                >
+                  <i className={savingTemplate ? 'fas fa-spinner fa-spin' : 'fas fa-bookmark'}></i>
+                  <span className="hidden sm:inline">{isEn ? 'Save as Default' : 'تثبيت للفئة'}</span>
+                </button>
+              )}
+              <span className="px-3 py-1 rounded-full bg-blue-500/20 border border-blue-400/40 text-blue-100 font-black text-xs">
+                {computed.statsA.percentage !== null ? `${computed.statsA.percentage}% (${computed.weightedA}/25)` : 'Not final'}
+              </span>
+            </div>
           </div>
+
+          {renderInlineAddForm('domainACriteria', 'A')}
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800 p-3 space-y-2">
             {medicalData.domainACriteria.map((c) => (
@@ -263,13 +403,24 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
                     value={c.rating}
                     onSelect={(v) => updateCriterion('domainACriteria', c.id, { rating: v })}
                   />
-                  <input
-                    type="text"
-                    value={c.evidence || ''}
-                    onChange={(e) => updateCriterion('domainACriteria', c.id, { evidence: e.target.value })}
-                    placeholder={isEn ? 'Evidence / Ref...' : 'الدليل / المرجع...'}
-                    className="w-full sm:w-44 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={c.evidence || ''}
+                      onChange={(e) => updateCriterion('domainACriteria', c.id, { evidence: e.target.value })}
+                      placeholder={isEn ? 'Evidence / Ref...' : 'الدليل / المرجع...'}
+                      className="w-full sm:w-40 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeCriterion('domainACriteria', c.id)}
+                      disabled={medicalData.domainACriteria.length <= 1}
+                      className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 disabled:opacity-30 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 cursor-pointer"
+                      title={isEn ? 'Delete Criterion' : 'حذف المعيار'}
+                    >
+                      <i className="fas fa-trash-alt text-[10px]"></i>
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -306,10 +457,34 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
                   : `المحور الثاني (${medicalData.domainBCriteria.length} معايير • الوزن 55%)`}
               </p>
             </div>
-            <span className="px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-100 font-black text-xs">
-              {computed.statsB.percentage !== null ? `${computed.statsB.percentage}% (${computed.weightedB}/55)` : 'Not final'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openAddCriterion('domainBCriteria', 'B')}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black cursor-pointer inline-flex items-center gap-1"
+              >
+                <i className="fas fa-plus"></i>
+                <span>{isEn ? 'Add Criterion' : 'إضافة معيار'}</span>
+              </button>
+              {onSaveAsCategoryTemplate && (
+                <button
+                  type="button"
+                  onClick={onSaveAsCategoryTemplate}
+                  disabled={savingTemplate}
+                  className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                  title={isEn ? 'Save current criteria as default for this category' : 'تثبيت المعايير الحالية كقالب افتراضي لهذه الفئة'}
+                >
+                  <i className={savingTemplate ? 'fas fa-spinner fa-spin' : 'fas fa-bookmark'}></i>
+                  <span className="hidden sm:inline">{isEn ? 'Save as Default' : 'تثبيت للفئة'}</span>
+                </button>
+              )}
+              <span className="px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-100 font-black text-xs">
+                {computed.statsB.percentage !== null ? `${computed.statsB.percentage}% (${computed.weightedB}/55)` : 'Not final'}
+              </span>
+            </div>
           </div>
+
+          {renderInlineAddForm('domainBCriteria', 'B')}
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800 p-3 space-y-2">
             {medicalData.domainBCriteria.map((c) => (
@@ -330,13 +505,24 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
                     value={c.rating}
                     onSelect={(v) => updateCriterion('domainBCriteria', c.id, { rating: v })}
                   />
-                  <input
-                    type="text"
-                    value={c.evidence || ''}
-                    onChange={(e) => updateCriterion('domainBCriteria', c.id, { evidence: e.target.value })}
-                    placeholder={isEn ? 'Evidence / Ref...' : 'الدليل / المرجع...'}
-                    className="w-full sm:w-44 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={c.evidence || ''}
+                      onChange={(e) => updateCriterion('domainBCriteria', c.id, { evidence: e.target.value })}
+                      placeholder={isEn ? 'Evidence / Ref...' : 'الدليل / المرجع...'}
+                      className="w-full sm:w-40 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeCriterion('domainBCriteria', c.id)}
+                      disabled={medicalData.domainBCriteria.length <= 1}
+                      className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 disabled:opacity-30 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 cursor-pointer"
+                      title={isEn ? 'Delete Criterion' : 'حذف المعيار'}
+                    >
+                      <i className="fas fa-trash-alt text-[10px]"></i>
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -412,10 +598,34 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
                   : `المحور الثالث (${medicalData.domainCCriteria.length} معايير • الوزن 20%)`}
               </p>
             </div>
-            <span className="px-3 py-1 rounded-full bg-teal-500/20 border border-teal-400/40 text-teal-100 font-black text-xs">
-              {computed.statsC.percentage !== null ? `${computed.statsC.percentage}% (${computed.weightedC}/20)` : 'Not final'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openAddCriterion('domainCCriteria', 'C')}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black cursor-pointer inline-flex items-center gap-1"
+              >
+                <i className="fas fa-plus"></i>
+                <span>{isEn ? 'Add Criterion' : 'إضافة معيار'}</span>
+              </button>
+              {onSaveAsCategoryTemplate && (
+                <button
+                  type="button"
+                  onClick={onSaveAsCategoryTemplate}
+                  disabled={savingTemplate}
+                  className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                  title={isEn ? 'Save current criteria as default for this category' : 'تثبيت المعايير الحالية كقالب افتراضي لهذه الفئة'}
+                >
+                  <i className={savingTemplate ? 'fas fa-spinner fa-spin' : 'fas fa-bookmark'}></i>
+                  <span className="hidden sm:inline">{isEn ? 'Save as Default' : 'تثبيت للفئة'}</span>
+                </button>
+              )}
+              <span className="px-3 py-1 rounded-full bg-teal-500/20 border border-teal-400/40 text-teal-100 font-black text-xs">
+                {computed.statsC.percentage !== null ? `${computed.statsC.percentage}% (${computed.weightedC}/20)` : 'Not final'}
+              </span>
+            </div>
           </div>
+
+          {renderInlineAddForm('domainCCriteria', 'C')}
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800 p-3 space-y-2">
             {medicalData.domainCCriteria.map((c) => (
@@ -436,13 +646,24 @@ export const MedicalStaffEvaluationTabs: React.FC<MedicalStaffEvaluationTabsProp
                     value={c.rating}
                     onSelect={(v) => updateCriterion('domainCCriteria', c.id, { rating: v })}
                   />
-                  <input
-                    type="text"
-                    value={c.evidence || ''}
-                    onChange={(e) => updateCriterion('domainCCriteria', c.id, { evidence: e.target.value })}
-                    placeholder={isEn ? 'Evidence / Ref...' : 'الدليل / المرجع...'}
-                    className="w-full sm:w-44 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-teal-500"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={c.evidence || ''}
+                      onChange={(e) => updateCriterion('domainCCriteria', c.id, { evidence: e.target.value })}
+                      placeholder={isEn ? 'Evidence / Ref...' : 'الدليل / المرجع...'}
+                      className="w-full sm:w-40 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeCriterion('domainCCriteria', c.id)}
+                      disabled={medicalData.domainCCriteria.length <= 1}
+                      className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 disabled:opacity-30 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 cursor-pointer"
+                      title={isEn ? 'Delete Criterion' : 'حذف المعيار'}
+                    >
+                      <i className="fas fa-trash-alt text-[10px]"></i>
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

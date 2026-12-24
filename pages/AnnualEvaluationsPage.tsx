@@ -11,6 +11,7 @@ import { JOB_PROFILE_OPTIONS, getJobEvaluationProfile, resolveEmployeeJobCategor
 import { EvaluationFormModal } from '../components/evaluation/EvaluationFormModal';
 import { EvaluationPrintView } from '../components/evaluation/EvaluationPrintView';
 import { EmployeeAcknowledgeModal } from '../components/evaluation/EmployeeAcknowledgeModal';
+import { ManageCriteriaModal } from '../components/evaluation/ManageCriteriaModal';
 import Loading from '../components/Loading';
 
 export const AnnualEvaluationsPage: React.FC = () => {
@@ -36,6 +37,7 @@ export const AnnualEvaluationsPage: React.FC = () => {
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [printingEvaluation, setPrintingEvaluation] = useState<AnnualEvaluation | null>(null);
   const [acknowledgingEvaluation, setAcknowledgingEvaluation] = useState<AnnualEvaluation | null>(null);
+  const [isCriteriaModalOpen, setIsCriteriaModalOpen] = useState(false);
 
   const isSupervisorOrAdmin = 
     role?.toLowerCase() === UserRole.ADMIN.toLowerCase() ||
@@ -261,18 +263,28 @@ export const AnnualEvaluationsPage: React.FC = () => {
               </select>
             </div>
 
-            {/* Supervisor Action Button: Add New Evaluation */}
+            {/* Supervisor Action Buttons: Manage Criteria + Add New Evaluation */}
             {isSupervisorOrAdmin && (
-              <button
-                onClick={() => {
-                  setEditingEvaluation(null);
-                  setIsFormModalOpen(true);
-                }}
-                className="px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md hover:shadow-indigo-500/25 transition-all flex items-center gap-2"
-              >
-                <i className="fas fa-plus-circle"></i>
-                <span>{t('eval.createNew')}</span>
-              </button>
+              <>
+                <button
+                  onClick={() => setIsCriteriaModalOpen(true)}
+                  className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-bold rounded-xl transition-all flex items-center gap-2 cursor-pointer"
+                  title={isEn ? 'Add, edit, or delete criteria for any job category' : 'إضافة أو تعديل أو حذف معايير التقييم لأي فئة'}
+                >
+                  <i className="fas fa-sliders-h text-blue-600 dark:text-blue-400"></i>
+                  <span>{isEn ? 'Manage Criteria' : 'إدارة المعايير'}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setEditingEvaluation(null);
+                    setIsFormModalOpen(true);
+                  }}
+                  className="px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md hover:shadow-indigo-500/25 transition-all flex items-center gap-2 cursor-pointer"
+                >
+                  <i className="fas fa-plus-circle"></i>
+                  <span>{t('eval.createNew')}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -826,6 +838,16 @@ export const AnnualEvaluationsPage: React.FC = () => {
           onAcknowledged={(updated) => {
             setAcknowledgingEvaluation(null);
           }}
+        />
+      )}
+
+      {/* Manage Criteria by Job Category Modal */}
+      {isCriteriaModalOpen && (
+        <ManageCriteriaModal
+          onClose={() => setIsCriteriaModalOpen(false)}
+          initialCategory={
+            categoryFilter !== 'all' ? (categoryFilter as any) : 'technician'
+          }
         />
       )}
 

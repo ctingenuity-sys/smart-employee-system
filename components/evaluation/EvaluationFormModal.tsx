@@ -29,6 +29,12 @@ import {
   TrainingProgramPreset
 } from '../../data/evaluationSuggestions';
 import { MedicalStaffEvaluationTabs } from './MedicalStaffEvaluationTabs';
+import {
+  AllCriteriaTemplatesMap,
+  applyTemplateToMedicalData,
+  saveCategoryCriteriaTemplate,
+  subscribeCriteriaTemplates,
+} from '../../services/evaluationCriteriaTemplates';
 import { db, auth } from '../../firebase';
 import { useAuth } from '../../contexts/AuthContext';
 // @ts-ignore
@@ -104,6 +110,16 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
   const [jobCategory, setJobCategory] = useState<JobEvaluationCategory>(initialJobCat);
   const currentProfile = useMemo(() => getJobEvaluationProfile(jobCategory), [jobCategory]);
   const isMedicalModel = currentProfile.evaluationModel === 'medical_staff';
+
+  // Custom per-category criteria templates synced from Firestore
+  const [criteriaTemplates, setCriteriaTemplates] = useState<AllCriteriaTemplatesMap>({});
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeCriteriaTemplates((map) => setCriteriaTemplates(map));
+    return () => unsub();
+  }, []);
 
   // Medical Staff Evaluation Data
   const [medicalData, setMedicalData] = useState<MedicalStaffEvaluationData>(() =>
@@ -203,12 +219,16 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
     }
   }, [selectedUserId, initialEvaluation?.employeeId, users, employeeName]);
 
-  // Switch Job Evaluation Profile & reload tailored criteria
+  // Switch Job Evaluation Profile & reload tailored criteria (preferring saved custom category template)
   const applyJobCategoryTemplate = (newCat: JobEvaluationCategory) => {
     setJobCategory(newCat);
     const prof = getJobEvaluationProfile(newCat);
     if (prof.evaluationModel === 'medical_staff') {
-      const template = createDefaultMedicalStaffData(evaluationYear, newCat);
+      const template = applyTemplateToMedicalData(
+        createDefaultMedicalStaffData(evaluationYear, newCat),
+        newCat,
+        criteriaTemplates
+      );
       setMedicalData((prev) => ({
         ...template,
         specialty: prev.specialty || (prof.isClinicalMedicalProfile ? departmentName : prof.labelEn),
@@ -241,6 +261,34 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
     }
   };
 
+  const handleSaveAsCategoryTemplate = async () => {
+    setSavingTemplate(true);
+    setTemplateNotice(null);
+    try {
+      await saveCategoryCriteriaTemplate(
+        jobCategory,
+        {
+          domainACriteria: medicalData.domainACriteria,
+          domainBCriteria: medicalData.domainBCriteria,
+          domainCCriteria: medicalData.domainCCriteria,
+        },
+        userName || ''
+      );
+      setTemplateNotice(
+        isEn
+          ? `Saved as default criteria template for "${currentProfile.labelEn}".`
+          : `تم تثبيت المعايير الحالية كقالب افتراضي لفئة "${currentProfile.labelAr}".`
+      );
+      setTimeout(() => setTemplateNotice(null), 4000);
+    } catch (err: any) {
+      setTemplateNotice(
+        (isEn ? 'Failed to save template: ' : 'تعذر حفظ القالب: ') + (err?.message || '')
+      );
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
   // Auto-fill when selecting employee
   const handleSelectUser = (userId: string) => {
     setSelectedUserId(userId);
@@ -270,10 +318,14 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
         (m) => m.role === 'manager' && (!u.departmentId || m.departmentId === u.departmentId)
       );
 
-      // Apply category-tailored criteria automatically
+      // Apply category-tailored criteria automatically (preferring saved custom category template)
       setJobCategory(resolvedCat);
       if (prof.evaluationModel === 'medical_staff') {
-        const freshMed = createDefaultMedicalStaffData(evaluationYear, resolvedCat);
+        const freshMed = applyTemplateToMedicalData(
+          createDefaultMedicalStaffData(evaluationYear, resolvedCat),
+          resolvedCat,
+          criteriaTemplates
+        );
         freshMed.specialty = prof.isClinicalMedicalProfile ? friendlyDeptName : prof.labelEn;
         freshMed.scfhsNumber = u.employeeNumber || '';
         freshMed.clinicalReviewerName = deptHeadUser?.name || supervisorName;
@@ -1053,13 +1105,29 @@ export const EvaluationFormModal: React.FC<EvaluationFormModalProps> = ({
 
           {/* ============ MEDICAL STAFF TABS (Domains A, B, C & Scorecard) ============ */}
           {isMedicalModel && (activeTab === 'domainA' || activeTab === 'domainB' || activeTab === 'domainC' || activeTab === 'summary') && (
-            <MedicalStaffEvaluationTabs
-              medicalData={medicalData}
-              onChange={setMedicalData}
-              activeTab={activeTab}
-              isEn={isEn}
-              profile={currentProfile}
-            />
+            <>
+              {templateNotice && (
+                <div className="mb-3 px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-between gap-2">
+                  <span>{templateNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateNotice(null)}
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <i className="fas fa-times"></i>
+                  </button>
+                </div>
+              )}
+              <MedicalStaffEvaluationTabs
+                medicalData={medicalData}
+                onChange={setMedicalData}
+                activeTab={activeTab}
+                isEn={isEn}
+                profile={currentProfile}
+                onSaveAsCategoryTemplate={handleSaveAsCategoryTemplate}
+                savingTemplate={savingTemplate}
+              />
+            </>
           )}
 
           {/* ============ TAB 2: SCORING (STANDARD JOB-SPECIFIC MODEL) ============ */}

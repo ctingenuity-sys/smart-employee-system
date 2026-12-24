@@ -133,7 +133,7 @@
   }
 
   /* Keep #root visible for regular app pages, hide attached portals */
-  body:not(.print-sticker-only):not(.print-logbook-only) #root {
+  body:not(.print-sticker-only):not(.print-logbook-only):not(.print-radiology-form-only) #root {
     display: block !important;
     visibility: visible !important;
     width: 100% !important;

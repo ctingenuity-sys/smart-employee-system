@@ -569,6 +569,11 @@ const Layout: React.FC<LayoutProps> = ({ children, userRole, userName, permissio
                   {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'نماذج السلامة والتعقيم' : 'Safety Forms'}</span>}
                </Link>
              )}
+
+             <Link to="/radiology-forms" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/radiology-forms')}`} title={language === 'ar' ? 'مكتبة نماذج الأشعة' : 'Radiology Forms Library'}>
+                <i className="fas fa-print w-5 text-center text-teal-400"></i>
+                {!isDesktopCollapsed && <span className="font-medium mr-2 ml-2">{language === 'ar' ? 'مكتبة نماذج الأشعة' : 'Radiology Forms'}</span>}
+             </Link>
               
              {(userRole === UserRole.ADMIN || userRole === UserRole.SUPERVISOR || userRole === UserRole.MANAGER || userRole === UserRole.DOCTOR || userRole === UserRole.USER) && canAccess('handover') && canAccess('communications') && (
                  <Link to="/communications" className={`flex items-center ${isDesktopCollapsed ? 'lg:justify-center px-2' : 'px-3'} py-2.5 rounded-lg transition-colors text-xs ${isActive('/communications')}`} title={t('nav.handover')}>

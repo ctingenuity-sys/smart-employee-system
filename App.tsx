@@ -72,6 +72,7 @@ const CTConsentPage = React.lazy(() => import('./pages/CTConsentPage'));
 const ModalityLogbook = React.lazy(() => import('./pages/ModalityLogbook'));
 const StandaloneRadiologyLogbook = React.lazy(() => import('./pages/StandaloneRadiologyLogbook'));
 const SafetyFormsPage = React.lazy(() => import('./pages/SafetyFormsPage'));
+const RadiologyFormsLibrary = React.lazy(() => import('./pages/RadiologyFormsLibrary'));
 const AnnualEvaluationsPage = React.lazy(() => import('./pages/AnnualEvaluationsPage').then(m => ({ default: m.AnnualEvaluationsPage })));
 
 // --- Protected Route Component ---
@@ -331,6 +332,7 @@ const AppRoutes: React.FC = () => {
           {/* Shared Routes with Permissions */}
           <Route path="/radiology-logbook" element={<ProtectedRoute requiredPermission="radiology_log"><StandaloneRadiologyLogbook /></ProtectedRoute>} />
           <Route path="/safety-forms" element={<ProtectedRoute requiredPermission="safety_forms"><SafetyFormsPage /></ProtectedRoute>} />
+          <Route path="/radiology-forms" element={<ProtectedRoute><RadiologyFormsLibrary /></ProtectedRoute>} />
           <Route path="/communications" element={<ProtectedRoute requiredPermission="communications"><CommunicationPage /></ProtectedRoute>} />
           <Route path="/inventory" element={<ProtectedRoute requiredPermission={['inventory', 'custody_distribution', 'my_custody', 'inventory_incoming']}><InventoryPage /></ProtectedRoute>} />
           <Route path="/cath-lab-usage" element={<ProtectedRoute allowedRoles={[UserRole.CATH_LAB, UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.MANAGER, UserRole.USER, UserRole.DOCTOR, 'cath_lab', 'cath', 'cathlab']} requiredPermission="catheter_supplies"><CathLabUsage /></ProtectedRoute>} />

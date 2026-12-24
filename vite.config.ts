@@ -50,7 +50,11 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve('./src'),
-    }
+    },
+    dedupe: ['react', 'react-dom', 'react-router-dom'],
+  },
+  optimizeDeps: {
+    include: ['react', 'react-dom', 'react-dom/client', 'react-router-dom'],
   },
   plugins: [
     react(),

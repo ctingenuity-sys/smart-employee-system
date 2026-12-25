@@ -212,6 +212,16 @@ function getExtendedGroupPalette(colorClass?: string): {
     }
 }
 
+export interface ExtendedPrintGeneralRow {
+    id: string;
+    userId?: string;
+    name: string;
+    location: string;
+    note?: string;
+    shifts: Array<{ startTime: string; endTime: string; hours: number }>;
+    dailyHours: number;
+}
+
 export interface ExtendedPrintOptions {
     layout: 'full_month' | 'biweekly_split';
     showLocationInCell: boolean;
@@ -230,6 +240,8 @@ export interface ExtendedPrintOptions {
     ramadanStartDate?: string;
     ramadanEndDate?: string;
     includeFridayRoster?: boolean;
+    generalRows?: ExtendedPrintGeneralRow[];
+    includeGeneralStaff?: boolean;
 }
 
 function calcShiftHours(startTime: string, endTime: string): number {
@@ -274,7 +286,10 @@ export function buildExtendedSchedulePrintHtml(
         ramadanStartDate = '',
         ramadanEndDate = '',
         includeFridayRoster = true,
+        generalRows = [],
+        includeGeneralStaff = false,
     } = options;
+    const activeGeneralRows = includeGeneralStaff ? generalRows : [];
 
     const allDates = enumerateDateRange(effectiveStart, effectiveEnd);
     const hasFridaySource =
@@ -345,12 +360,12 @@ export function buildExtendedSchedulePrintHtml(
             const isFull = layout === 'full_month' || pageDates.length > 18;
             const daysCount = Math.max(1, pageDates.length);
             const nameColPct = isFull ? 10.5 : 13;
-            const unitColPct = isFull ? 5.5 : 7.5;
-            const totalColPct = isFull ? 4.8 : 6.2;
+            const unitColPct = isFull ? 6.8 : 8.8;
+            const totalColPct = isFull ? 4.6 : 6.0;
             const dayColPct = ((100 - nameColPct - unitColPct - totalColPct) / daysCount).toFixed(3);
 
-            // Compute monthly/page daily coverage
-            const dailyStats: Record<string, { working: number; off: number; friWorking: number; friTotal: number }> = {};
+            // Compute monthly/page daily coverage (Extended + optional General)
+            const dailyStats: Record<string, { working: number; genWorking: number; off: number; friWorking: number; friTotal: number }> = {};
             pageDates.forEach(dStr => {
                 if (getSaudiWorkdaySlot(dStr) === -1) {
                     const friAll = fridayShiftsByDate.get(dStr) || [];
@@ -360,9 +375,15 @@ export function buildExtendedSchedulePrintHtml(
                             friMatchedUsers.add(e.userId || normalizeStaffName(e.name));
                         }
                     });
+                    activeGeneralRows.forEach(gr => {
+                        if (findMatchingFridayShifts({ userId: gr.userId, name: gr.name }, friAll).length > 0) {
+                            friMatchedUsers.add(gr.userId || normalizeStaffName(gr.name));
+                        }
+                    });
                     const friAllUnique = new Set(friAll.map(s => s.userId || normalizeStaffName(s.name)));
                     dailyStats[dStr] = {
                         working: 0,
+                        genWorking: 0,
                         off: 0,
                         friWorking: friMatchedUsers.size,
                         friTotal: friAllUnique.size,
@@ -377,7 +398,8 @@ export function buildExtendedSchedulePrintHtml(
                     if (a.status === 'off') off++;
                     else working++;
                 });
-                dailyStats[dStr] = { working, off, friWorking: 0, friTotal: 0 };
+                const genWorking = activeGeneralRows.length;
+                dailyStats[dStr] = { working, genWorking, off, friWorking: 0, friTotal: 0 };
             });
 
             // Group rows optionally by initialGroupId
@@ -509,8 +531,8 @@ export function buildExtendedSchedulePrintHtml(
                                     return `
                                       <td class="shift-cell${isShort ? ' short-day' : ''}${weekSepClass}" style="background:${isShort ? pal.bg8 : pal.bg10};color:${isShort ? pal.text8 : pal.text10};border-color:${isShort ? pal.border8 : '#cbd5e1'};">
                                         <div class="shift-time mono-ltr">${escapeHtml(compactTime)}</div>
-                                        ${isShort ? `<div class="short-badge">${assign.hours}${isAr ? 'س' : 'h'}</div>` : ''}
-                                        ${showLocationInCell && cellLoc && !isFull ? `<div class="cell-loc">${escapeHtml(cellLoc)}</div>` : ''}
+                                        ${isShort ? `<div class="short-badge">${assign.hours}${isAr ? 'س' : 'h'}</div>` : assign.hours >= 12 ? `<div class="long12-badge">${assign.hours}${isAr ? 'س' : 'h'}</div>` : ''}
+                                        ${showLocationInCell && cellLoc ? `<div class="cell-loc">${escapeHtml(cellLoc)}</div>` : ''}
                                       </td>
                                     `;
                                 })
@@ -537,6 +559,88 @@ export function buildExtendedSchedulePrintHtml(
                 })
                 .join('');
 
+            const generalRowsHtml =
+                activeGeneralRows.length > 0
+                    ? `
+                      <tr class="group-divider-row">
+                        <td colspan="${totalCols}" style="background:#ccfbf1;color:#115e59;border-color:#5eead4;">
+                          <span class="grp-dot" style="background:#0d9488;"></span>
+                          <strong>${isAr ? 'موظفو الجدول العام (لإظهار تغطية اليوم كاملة)' : 'General Duty Staff (Combined Daily View)'}</strong>
+                          <span class="grp-count">— ${activeGeneralRows.length} ${isAr ? 'موظف' : 'staff'}</span>
+                        </td>
+                      </tr>
+                    ` +
+                      activeGeneralRows
+                          .map((gr, idx) => {
+                              let totalHours = 0;
+                              let workDays = 0;
+                              let friCount = 0;
+                              allDates.forEach(d => {
+                                  if (getSaudiWorkdaySlot(d) === -1) {
+                                      if (hasFridaySource) {
+                                          const fm = findMatchingFridayShifts({ userId: gr.userId, name: gr.name }, fridayShiftsByDate.get(d) || []);
+                                          if (fm.length > 0) {
+                                              friCount++;
+                                              fm.forEach(sh => { totalHours += calcShiftHours(sh.startTime, sh.endTime); });
+                                          }
+                                      }
+                                      return;
+                                  }
+                                  workDays++;
+                                  totalHours += gr.dailyHours || 0;
+                              });
+                              totalHours = Math.round(totalHours * 10) / 10;
+
+                              const gCells = pageDates
+                                  .map(dStr => {
+                                      const dow = new Date(`${dStr}T12:00:00`).getDay();
+                                      const isFri = dow === 5;
+                                      const weekSepClass = dow === 6 ? ' week-sep' : '';
+                                      if (isFri) {
+                                          if (hasFridaySource) {
+                                              const fm = findMatchingFridayShifts({ userId: gr.userId, name: gr.name }, fridayShiftsByDate.get(dStr) || []);
+                                              if (fm.length > 0) {
+                                                  const tLines = fm
+                                                      .map(sh => `<div class="shift-time fri-time mono-ltr">${escapeHtml(formatShiftTimeHuman(sh.startTime, sh.endTime, isAr))}</div>`)
+                                                      .join('');
+                                                  return `<td class="fri-work-cell${weekSepClass}">${tLines}<div class="fri-badge">${isAr ? 'ج' : 'F'}</div></td>`;
+                                              }
+                                          }
+                                          return `<td class="fri-cell${weekSepClass}">${isAr ? 'ج' : 'F'}</td>`;
+                                      }
+                                      const timeHtml = gr.shifts
+                                          .map(sh => `<div class="shift-time mono-ltr">${escapeHtml(formatShiftTimeHuman(sh.startTime, sh.endTime, isAr))}</div>`)
+                                          .join('');
+                                      return `
+                                        <td class="shift-cell gen-cell${weekSepClass}">
+                                          ${timeHtml}
+                                          ${showLocationInCell && gr.location ? `<div class="cell-loc gen-loc">${escapeHtml(gr.location)}</div>` : ''}
+                                        </td>
+                                      `;
+                                  })
+                                  .join('');
+
+                              return `
+                                <tr class="emp-row gen-row ${idx % 2 === 1 ? 'alt-row' : ''}">
+                                  <td class="emp-name-cell">
+                                    <span class="emp-dot" style="background:#0d9488;"></span>
+                                    <span class="emp-name-text">${escapeHtml(gr.name)}</span>
+                                    <span class="gen-tag">${isAr ? 'عام' : 'GEN'}</span>
+                                  </td>
+                                  <td class="emp-unit-cell gen-unit">${escapeHtml(gr.location || '—')}</td>
+                                  <td class="emp-total-cell">
+                                    <div class="tot-hrs" style="color:#0f766e;">${totalHours}${isAr ? 'س' : 'h'}</div>
+                                    <div class="tot-sub">${workDays}${isAr ? 'ع' : 'd'}${friCount > 0 ? `/${friCount}${isAr ? 'ج' : 'F'}` : ''}</div>
+                                  </td>
+                                  ${gCells}
+                                </tr>
+                              `;
+                          })
+                          .join('')
+                    : '';
+
+            const combinedBodyRowsHtml = bodyRowsHtml + generalRowsHtml;
+
             const headerDaysHtml = pageDates
                 .map(dStr => {
                     const dt = new Date(`${dStr}T12:00:00`);
@@ -557,8 +661,8 @@ export function buildExtendedSchedulePrintHtml(
                 ? `
                   <tfoot>
                     <tr class="coverage-foot">
-                      <td colspan="2" class="foot-label">${isAr ? 'إجمالي التغطية اليومية (حضور / أوف)' : 'Daily Coverage (On / OFF)'}</td>
-                      <td class="foot-meta">${entries.length} ${isAr ? 'موظف' : 'staff'}</td>
+                      <td colspan="2" class="foot-label">${isAr ? (activeGeneralRows.length > 0 ? 'إجمالي التغطية اليومية (ممتد + عام / أوف)' : 'إجمالي التغطية اليومية (حضور / أوف)') : (activeGeneralRows.length > 0 ? 'Daily Coverage (Ext + Gen / OFF)' : 'Daily Coverage (On / OFF)')}</td>
+                      <td class="foot-meta">${entries.length + activeGeneralRows.length} ${isAr ? 'موظف' : 'staff'}</td>
                       ${pageDates
                           .map(dStr => {
                               const isFri = getSaudiWorkdaySlot(dStr) === -1;
@@ -575,10 +679,12 @@ export function buildExtendedSchedulePrintHtml(
                                   }
                                   return `<td class="fri-foot ${isWeekStart ? 'week-sep' : ''}">—</td>`;
                               }
-                              const st = dailyStats[dStr] || { working: 0, off: 0, friWorking: 0, friTotal: 0 };
+                              const st = dailyStats[dStr] || { working: 0, genWorking: 0, off: 0, friWorking: 0, friTotal: 0 };
+                              const totalOn = st.working + st.genWorking;
                               return `
                                 <td class="foot-cell ${isWeekStart ? 'week-sep' : ''}">
-                                  <div class="f-on">${st.working}</div>
+                                  <div class="f-on">${totalOn}</div>
+                                  ${st.genWorking > 0 ? `<div class="f-split">${st.working}+${st.genWorking}</div>` : ''}
                                   <div class="f-off">-${st.off}</div>
                                 </td>
                               `;
@@ -654,7 +760,7 @@ export function buildExtendedSchedulePrintHtml(
                       </tr>
                     </thead>
                     <tbody>
-                      ${bodyRowsHtml}
+                      ${combinedBodyRowsHtml}
                     </tbody>
                     ${footerRowHtml}
                   </table>
@@ -923,6 +1029,36 @@ export function buildExtendedSchedulePrintHtml(
               letter-spacing: -0.25px;
               white-space: nowrap;
             }
+            .long12-badge {
+              display: inline-block;
+              font-size: 3.9pt;
+              font-weight: 900;
+              background: #6d28d9;
+              color: #ffffff;
+              padding: 0 2px;
+              border-radius: 2px;
+              line-height: 1.15;
+              margin-top: 0.5px;
+            }
+            .gen-cell {
+              background: #f0fdfa !important;
+              color: #134e4a !important;
+              border-color: #99f6e4 !important;
+            }
+            .gen-unit { color: #0f766e !important; }
+            .gen-loc { color: #0f766e !important; font-weight: 900; }
+            .gen-tag {
+              display: inline-block;
+              font-size: 4.2pt;
+              font-weight: 900;
+              background: #0d9488;
+              color: #ffffff;
+              padding: 0 2.5px;
+              border-radius: 2px;
+              margin-inline-start: 2px;
+              vertical-align: middle;
+            }
+            .f-split { font-size: 4.1pt; font-weight: 800; color: #0f766e; line-height: 1; }
             .mode-split .shift-time { font-size: 6.8pt; letter-spacing: -0.1px; }
             .short-badge {
               display: inline-block;

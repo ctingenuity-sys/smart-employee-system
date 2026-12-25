@@ -2690,6 +2690,7 @@ const ScheduleBuilder: React.FC = () => {
                                 publishMonth={publishMonth}
                                 searchTerm={searchTerm}
                                 generalColumns={generalData}
+                                commonDuties={commonDuties}
                                 locations={allLocations}
                                 generalAssignedMap={generalAssignedMap}
                                 onMoveFromGeneralToExtended={handleMoveFromGeneralToExtended}

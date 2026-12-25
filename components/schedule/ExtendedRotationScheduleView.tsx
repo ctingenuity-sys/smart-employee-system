@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+    CommonDuty,
     ExtendedScheduleConfig,
     ExtendedShiftGroup,
     ExtendedDayAssignment,
@@ -21,9 +22,11 @@ import {
 } from '../../utils/extendedScheduleGenerator';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { useLanguage } from '../../contexts/LanguageContext';
-import { printExtendedRotationSchedule } from '../../utils/schedulePrintGenerators';
-import { FridayEntryShift, getFridayShiftsForDate } from '../../utils/coverageAnalytics';
+import { printExtendedRotationSchedule, ExtendedPrintGeneralRow } from '../../utils/schedulePrintGenerators';
+import { FridayEntryShift, getFridayShiftsForDate, parseCoverageShifts } from '../../utils/coverageAnalytics';
 import { normalizeStaffName } from '../../utils/staffUtils';
+import RotationOptimizerModal from './RotationOptimizerModal';
+import { buildCanonicalUnits, normalizeUnitKey } from '../../utils/extendedRotationOptimizer';
 
 interface ExtendedRotationScheduleViewProps {
     config: ExtendedScheduleConfig;
@@ -35,6 +38,7 @@ interface ExtendedRotationScheduleViewProps {
     publishMonth: string;
     searchTerm?: string;
     generalColumns?: ModalityColumn[];
+    commonDuties?: CommonDuty[];
     locations?: { id: string; name: string }[];
     generalAssignedMap?: Map<string, string>;
     onMoveFromGeneralToExtended?: (userId: string, targetGroupId: string) => void;
@@ -145,6 +149,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
     publishMonth,
     searchTerm = '',
     generalColumns = [],
+    commonDuties = [],
     locations = [],
     generalAssignedMap,
     onMoveFromGeneralToExtended,
@@ -181,6 +186,23 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
     const [printShowSigs, setPrintShowSigs] = useState(true);
     const [printGroupByShift, setPrintGroupByShift] = useState(true);
     const [printIncludeFriday, setPrintIncludeFriday] = useState(true);
+    const [printIncludeGeneral, setPrintIncludeGeneral] = useState(true);
+    const [showOptimizerModal, setShowOptimizerModal] = useState(false);
+    const [showGeneralInMatrix, setShowGeneralInMatrix] = useState(true);
+    const [matrixUnitFilters, setMatrixUnitFilters] = useState<string[]>([]);
+    const [isUnitFilterOpen, setIsUnitFilterOpen] = useState(false);
+    const unitFilterRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        if (!isUnitFilterOpen) return;
+        const onDocClick = (ev: MouseEvent) => {
+            if (unitFilterRef.current && !unitFilterRef.current.contains(ev.target as Node)) {
+                setIsUnitFilterOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [isUnitFilterOpen]);
 
     useEffect(() => {
         const openPrint = () => {
@@ -244,17 +266,66 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
         return Math.round((((e > s ? e - s : 1440 - s + e) / 60) * 10)) / 10;
     };
 
+    const canonicalUnits = useMemo(
+        () => buildCanonicalUnits(generalColumns, commonDuties, locations),
+        [generalColumns, commonDuties, locations]
+    );
+
+    const canonicalUnitByKey = useMemo(() => {
+        const m = new Map<string, (typeof canonicalUnits)[number]>();
+        canonicalUnits.forEach(u => m.set(u.key, u));
+        return m;
+    }, [canonicalUnits]);
+
+    const renderUnitSelectOptions = (currentVal: string, emptyLabel: string) => {
+        const trimmed = (currentVal || '').trim();
+        const inCanonical = !trimmed || canonicalUnits.some(u => u.label === trimmed);
+        const genCols = canonicalUnits.filter(u => u.source === 'general_col');
+        const duties = canonicalUnits.filter(u => u.source === 'common_duty');
+        const locs = canonicalUnits.filter(u => u.source === 'location');
+        return (
+            <>
+                <option value="">{emptyLabel}</option>
+                {genCols.length > 0 && (
+                    <optgroup label={isAr ? 'أماكن الجدول العام' : 'General Schedule Units'}>
+                        {genCols.map(u => (
+                            <option key={u.key} value={u.label}>
+                                {u.label} {u.generalStaffCount > 0 ? `(${u.generalStaffCount} ${isAr ? 'عام' : 'Gen'})` : ''}
+                            </option>
+                        ))}
+                    </optgroup>
+                )}
+                {duties.length > 0 && (
+                    <optgroup label={isAr ? 'المناوبات المشتركة' : 'Common Duties'}>
+                        {duties.map(u => (
+                            <option key={u.key} value={u.label}>
+                                {u.label} {u.generalStaffCount > 0 ? `(${u.generalStaffCount} ${isAr ? 'عام' : 'Gen'})` : ''}
+                            </option>
+                        ))}
+                    </optgroup>
+                )}
+                {locs.length > 0 && (
+                    <optgroup label={isAr ? 'أماكن الإعدادات' : 'Settings Locations'}>
+                        {locs.map(u => (
+                            <option key={u.key} value={u.label}>
+                                {u.label}
+                            </option>
+                        ))}
+                    </optgroup>
+                )}
+                {!inCanonical && (
+                    <option value={trimmed}>{trimmed}</option>
+                )}
+            </>
+        );
+    };
+
     const locationSuggestions = useMemo(() => {
         const set = new Set<string>();
-        generalColumns.forEach(c => {
-            if (c.title && c.title.trim()) set.add(c.title.trim());
-        });
-        locations.forEach(l => {
-            if (l.name && l.name.trim()) set.add(l.name.trim());
-        });
+        canonicalUnits.forEach(u => set.add(u.label));
         COMMON_MODALITY_SUGGESTIONS.forEach(s => set.add(s));
         return Array.from(set);
-    }, [generalColumns, locations]);
+    }, [canonicalUnits]);
 
     const assignedElsewhere = useMemo(() => {
         const map = new Map<string, string>();
@@ -657,29 +728,178 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
         onChange({ ...config, enabled: true, entries: nextEntries });
     };
 
+    // Build read-only General Schedule rows (deduplicated against Extended Schedule staff)
+    // so supervisors see the ENTIRE day across every unit inside the final Extended Schedule view.
+    const integratedGeneralRows = useMemo<ExtendedPrintGeneralRow[]>(() => {
+        const extIds = new Set(config.entries.map(e => e.userId).filter(Boolean));
+        const extNames = new Set(config.entries.map(e => normalizeStaffName(e.name)).filter(Boolean));
+        const rows: ExtendedPrintGeneralRow[] = [];
+        const seenKeys = new Set<string>();
+
+        const pushList = (
+            list: { name: string; userId?: string; time?: string; note?: string }[] | undefined,
+            unitLabel: string,
+            fallbackTime: string,
+            prefix: string
+        ) => {
+            if (!Array.isArray(list)) return;
+            list.forEach((st, idx) => {
+                const rawName = (st?.name || '').trim();
+                if (!rawName || /^[-_—–.]+$/.test(rawName) || /^(tbd|tba|empty|vacant|none)$/i.test(rawName)) {
+                    return;
+                }
+                const normName = normalizeStaffName(rawName);
+                if (st.userId && extIds.has(st.userId)) return;
+                if (normName && extNames.has(normName)) return;
+
+                const loc = (unitLabel || '').trim() || (isAr ? 'عام' : 'General');
+                const dedupeKey = `${st.userId || normName}__${normalizeUnitKey(loc)}`;
+                if (seenKeys.has(dedupeKey)) return;
+                seenKeys.add(dedupeKey);
+
+                const rawTime = st.time && st.time.trim() ? st.time : fallbackTime;
+                const parsed = parseCoverageShifts(rawTime);
+                const fallbackParsed = parsed.length > 0 ? parsed : parseCoverageShifts(fallbackTime);
+                const effective =
+                    fallbackParsed.length > 0
+                        ? fallbackParsed
+                        : [{ start: '08:00', end: '16:00' }];
+                const shifts = effective.map(sh => ({
+                    startTime: sh.start,
+                    endTime: sh.end,
+                    hours: getShiftDurationHoursSafe(sh.start, sh.end),
+                }));
+                const dailyHours = Math.round(shifts.reduce((s, x) => s + x.hours, 0) * 10) / 10;
+
+                rows.push({
+                    id: `${prefix}_${st.userId || normName}_${idx}`,
+                    userId: st.userId,
+                    name: rawName,
+                    location: loc,
+                    note: st.note,
+                    shifts,
+                    dailyHours,
+                });
+            });
+        };
+
+        generalColumns.forEach(col => {
+            const fb = col.defaultTime && col.defaultTime.trim() ? col.defaultTime : '08:00 - 16:00';
+            pushList(col.staff, col.title, fb, `gcol_${col.id}`);
+        });
+        commonDuties.forEach((duty, dIdx) => {
+            const fb = duty.time && duty.time.trim() ? duty.time : '23:00 - 08:00';
+            pushList(duty.staff, duty.section, fb, `gduty_${dIdx}`);
+        });
+
+        return rows;
+    }, [generalColumns, commonDuties, config.entries, isAr]);
+
+    const matrixFilterUnits = useMemo(() => {
+        const map = new Map<string, { label: string; extCount: number; genCount: number }>();
+        const ensure = (raw: string) => {
+            const label = raw.trim();
+            if (!label) return null;
+            const key = normalizeUnitKey(label);
+            if (!map.has(key)) map.set(key, { label, extCount: 0, genCount: 0 });
+            return map.get(key)!;
+        };
+
+        config.entries.forEach(e => {
+            const grp = config.groups.find(g => g.id === e.initialGroupId);
+            const mainLoc = (e.defaultLocation || grp?.defaultLocation || '').trim();
+            const seenForEmp = new Set<string>();
+            if (mainLoc) {
+                seenForEmp.add(normalizeUnitKey(mainLoc));
+                ensure(mainLoc);
+            }
+            Object.values(e.days || {}).forEach(a => {
+                if (a && a.status !== 'off' && a.location && a.location.trim()) {
+                    seenForEmp.add(normalizeUnitKey(a.location));
+                    ensure(a.location);
+                }
+            });
+            seenForEmp.forEach(k => {
+                const rec = map.get(k);
+                if (rec) rec.extCount += 1;
+            });
+        });
+
+        integratedGeneralRows.forEach(r => {
+            const rec = ensure(r.location);
+            if (rec) rec.genCount += 1;
+        });
+
+        return Array.from(map.values());
+    }, [config.entries, config.groups, integratedGeneralRows]);
+
+    const activeUnitFilterKeys = useMemo(
+        () => new Set(matrixUnitFilters.map(u => normalizeUnitKey(u))),
+        [matrixUnitFilters]
+    );
+
+    const toggleMatrixUnitFilter = (label: string) => {
+        const k = normalizeUnitKey(label);
+        setMatrixUnitFilters(prev => {
+            const exists = prev.some(x => normalizeUnitKey(x) === k);
+            if (exists) return prev.filter(x => normalizeUnitKey(x) !== k);
+            return [...prev, label];
+        });
+    };
+
     const filteredEntries = useMemo(() => {
         const term = searchTerm.trim().toLowerCase();
-        if (!term) return config.entries;
-        return config.entries.filter(
-            e =>
-                e.name.toLowerCase().includes(term) ||
-                (e.defaultLocation || '').toLowerCase().includes(term) ||
-                (e.note || '').toLowerCase().includes(term)
-        );
-    }, [config.entries, searchTerm]);
+        const hasUnitFilter = activeUnitFilterKeys.size > 0;
+        return config.entries.filter(e => {
+            const grp = config.groups.find(g => g.id === e.initialGroupId);
+            const mainLoc = (e.defaultLocation || grp?.defaultLocation || '').trim();
+            if (term) {
+                const matchText =
+                    e.name.toLowerCase().includes(term) ||
+                    mainLoc.toLowerCase().includes(term) ||
+                    (e.note || '').toLowerCase().includes(term);
+                if (!matchText) return false;
+            }
+            if (hasUnitFilter) {
+                const matchMain = activeUnitFilterKeys.has(normalizeUnitKey(mainLoc));
+                const matchAnyDay = Object.values(e.days || {}).some(
+                    a => a && a.status !== 'off' && activeUnitFilterKeys.has(normalizeUnitKey(a.location || mainLoc))
+                );
+                if (!matchMain && !matchAnyDay) return false;
+            }
+            return true;
+        });
+    }, [config.entries, config.groups, searchTerm, activeUnitFilterKeys]);
 
-    // Calculate daily group coverage for footer
+    const filteredGeneralRows = useMemo(() => {
+        if (!showGeneralInMatrix) return [];
+        const term = searchTerm.trim().toLowerCase();
+        const hasUnitFilter = activeUnitFilterKeys.size > 0;
+        return integratedGeneralRows.filter(r => {
+            if (term) {
+                const matchText =
+                    r.name.toLowerCase().includes(term) ||
+                    r.location.toLowerCase().includes(term) ||
+                    (r.note || '').toLowerCase().includes(term);
+                if (!matchText) return false;
+            }
+            if (hasUnitFilter && !activeUnitFilterKeys.has(normalizeUnitKey(r.location))) return false;
+            return true;
+        });
+    }, [integratedGeneralRows, showGeneralInMatrix, searchTerm, activeUnitFilterKeys]);
+
+    // Calculate daily coverage for footer (Extended + General when enabled)
     const dailyStats = useMemo(() => {
         const stats: Record<
             string,
-            { working: number; off: number; byGroup: Record<string, number> }
+            { working: number; genWorking: number; off: number; byGroup: Record<string, number> }
         > = {};
         allDates.forEach(d => {
             const byGroup: Record<string, number> = {};
             config.groups.forEach(g => (byGroup[g.id] = 0));
             let working = 0;
             let off = 0;
-            config.entries.forEach(e => {
+            filteredEntries.forEach(e => {
                 const assign = e.days[d];
                 if (!assign) return;
                 if (assign.status === 'off') {
@@ -689,10 +909,11 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                     byGroup[assign.shiftGroupId] = (byGroup[assign.shiftGroupId] || 0) + 1;
                 }
             });
-            stats[d] = { working, off, byGroup };
+            const genWorking = getSaudiWorkdaySlot(d) === -1 ? 0 : filteredGeneralRows.length;
+            stats[d] = { working, genWorking, off, byGroup };
         });
         return stats;
-    }, [allDates, config.entries, config.groups]);
+    }, [allDates, filteredEntries, filteredGeneralRows, config.groups]);
 
     const getGroupColor = (groupId: string) => {
         const grp = config.groups.find(g => g.id === groupId);
@@ -763,6 +984,15 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                         {isAr ? 'تفعيل هذا الجدول عند النشر' : 'Enable on Publish'}
                                     </span>
                                 </label>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowOptimizerModal(true)}
+                                    className="bg-gradient-to-l from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+                                    title={isAr ? 'مُقترح الروتيشن الذكي لحساب أفضل توزيع (12س / 10س / 8س / مختلط) لتحقيق أقل عدد تغطية' : 'Smart rotation optimizer for 12h / 10h / 8h / hybrid mixes'}
+                                >
+                                    <i className="fas fa-wand-magic-sparkles"></i>
+                                    {isAr ? 'مُقترح الروتيشن الذكي' : 'Smart Optimizer'}
+                                </button>
                                 <button
                                     type="button"
                                     onClick={handleResetPreset}
@@ -1160,19 +1390,30 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                         {/* Group Default Location, Group Note & Trim Preference */}
                                         <div className="grid grid-cols-2 gap-2">
                                             <div>
-                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
-                                                    {isAr ? 'مكان العمل الافتراضي' : 'Default Unit / Location'}
+                                                <label className="flex items-center justify-between text-[10px] font-bold text-slate-400 mb-0.5">
+                                                    <span>{isAr ? 'مكان العمل (مربوط بالعام)' : 'Unit (Linked to General)'}</span>
+                                                    {(() => {
+                                                        const match = canonicalUnitByKey.get(normalizeUnitKey(grp.defaultLocation));
+                                                        if (!match || match.generalStaffCount === 0) return null;
+                                                        return (
+                                                            <span className="text-[9px] font-black text-indigo-600 tabular-nums">
+                                                                {isAr ? `${match.generalStaffCount} بالعام` : `${match.generalStaffCount} in Gen`}
+                                                            </span>
+                                                        );
+                                                    })()}
                                                 </label>
-                                                <input
-                                                    type="text"
-                                                    list="extended-locations-list"
+                                                <select
                                                     value={grp.defaultLocation || ''}
                                                     onChange={e =>
                                                         handleUpdateGroup(grp.id, { defaultLocation: e.target.value })
                                                     }
-                                                    placeholder={isAr ? 'مثل: CT Scan / Portable' : 'e.g. CT Scan / Portable'}
-                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700 outline-none focus:border-indigo-400"
-                                                />
+                                                    className="w-full bg-slate-50 border border-indigo-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-800 outline-none focus:border-indigo-400"
+                                                >
+                                                    {renderUnitSelectOptions(
+                                                        grp.defaultLocation || '',
+                                                        isAr ? '— اختر من أماكن الجدول العام —' : '— Pick General unit —'
+                                                    )}
+                                                </select>
                                             </div>
                                             <div>
                                                 <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
@@ -1284,9 +1525,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                                 </button>
                                                             </div>
                                                             <div className="grid grid-cols-2 gap-1.5">
-                                                                <input
-                                                                    type="text"
-                                                                    list="extended-locations-list"
+                                                                <select
                                                                     value={meta.location || ''}
                                                                     onChange={e =>
                                                                         handleUpdateStaffMeta(
@@ -1296,9 +1535,15 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                                             e.target.value
                                                                         )
                                                                     }
-                                                                    placeholder={grp.defaultLocation || (isAr ? 'مكان العمل (CT / Portable)' : 'Unit (CT / Portable)')}
                                                                     className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1 text-[10px] font-bold text-indigo-800 outline-none focus:border-indigo-400"
-                                                                />
+                                                                >
+                                                                    {renderUnitSelectOptions(
+                                                                        meta.location || '',
+                                                                        grp.defaultLocation
+                                                                            ? (isAr ? `افتراضي (${grp.defaultLocation})` : `Default (${grp.defaultLocation})`)
+                                                                            : (isAr ? '— مكان العمل —' : '— Unit —')
+                                                                    )}
+                                                                </select>
                                                                 <input
                                                                     type="text"
                                                                     value={meta.note || ''}
@@ -1432,9 +1677,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                             <span className="text-[11px] font-black text-amber-900 shrink-0">
                                 {isAr ? 'مكان اليوم:' : 'Day Unit:'}
                             </span>
-                            <input
-                                type="text"
-                                list="extended-locations-list"
+                            <select
                                 value={selectedDayAssign?.location || ''}
                                 onChange={e =>
                                     handleCellMutation(
@@ -1446,9 +1689,13 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                         e.target.value
                                     )
                                 }
-                                placeholder={isAr ? 'مثل: Portable / CT Scan' : 'e.g. Portable / CT Scan'}
                                 className="flex-1 bg-white border border-amber-300 rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-800 outline-none"
-                            />
+                            >
+                                {renderUnitSelectOptions(
+                                    selectedDayAssign?.location || '',
+                                    isAr ? '— نفس مكان الموظف/الفترة —' : '— Inherit staff/group unit —'
+                                )}
+                            </select>
                         </div>
                         <div className="flex items-center gap-2">
                             <span className="text-[11px] font-black text-amber-900 shrink-0">
@@ -1498,7 +1745,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                 </div>
             )}
 
-            {filteredEntries.length === 0 ? (
+            {filteredEntries.length === 0 && filteredGeneralRows.length === 0 ? (
                 <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-300 text-slate-500 space-y-3">
                     <i className="fas fa-calendar-plus text-3xl text-indigo-400"></i>
                     <p className="font-black text-sm text-slate-700">
@@ -1510,17 +1757,29 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 ? 'لا توجد نتائج مطابقة للبحث'
                                 : 'No matching staff found'}
                     </p>
-                    {isEditing && config.entries.length === 0 && totalAssignedStaff > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => handleRegenerate()}
-                            className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-xs font-black shadow-sm"
-                        >
-                            <i className="fas fa-bolt"></i>
-                            {isAr
-                                ? `توليد الجدول الآن (${totalAssignedStaff} موظف)`
-                                : `Generate Schedule Now (${totalAssignedStaff} staff)`}
-                        </button>
+                    {isEditing && config.entries.length === 0 && (
+                        <div className="flex flex-wrap items-center justify-center gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setShowOptimizerModal(true)}
+                                className="inline-flex items-center gap-2 bg-gradient-to-l from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white px-5 py-2.5 rounded-xl text-xs font-black shadow-sm cursor-pointer"
+                            >
+                                <i className="fas fa-wand-magic-sparkles"></i>
+                                {isAr ? 'مُقترح الروتيشن الذكي' : 'Smart Rotation Optimizer'}
+                            </button>
+                            {totalAssignedStaff > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => handleRegenerate()}
+                                    className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-xs font-black shadow-sm cursor-pointer"
+                                >
+                                    <i className="fas fa-bolt"></i>
+                                    {isAr
+                                        ? `توليد الجدول الآن (${totalAssignedStaff} موظف)`
+                                        : `Generate Schedule Now (${totalAssignedStaff} staff)`}
+                                </button>
+                            )}
+                        </div>
                     )}
                 </div>
             ) : (
@@ -1544,7 +1803,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                             )}
                             <button
                                 type="button"
-                                disabled={filteredEntries.length === 0}
+                                disabled={filteredEntries.length === 0 && filteredGeneralRows.length === 0}
                                 onClick={() => setShowPrintModal(true)}
                                 className="print:hidden inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-white px-3 py-1 rounded-lg text-[11px] font-black shadow-2xs transition-all cursor-pointer"
                                 title={isAr ? 'طباعة جدول الشهر الممتد بشكل واضح ومقروء (A4 عرضي)' : 'Print full extended month schedule cleanly (A4 Landscape)'}
@@ -1552,15 +1811,145 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 <i className="fas fa-print"></i>
                                 {isAr ? 'طباعة الجدول' : 'Print Schedule'}
                             </button>
+
+                            {integratedGeneralRows.length > 0 && (
+                                <label className="print:hidden inline-flex items-center gap-1.5 bg-teal-50 border border-teal-300 text-teal-900 px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={showGeneralInMatrix}
+                                        onChange={e => setShowGeneralInMatrix(e.target.checked)}
+                                        className="w-3.5 h-3.5 rounded text-teal-600"
+                                    />
+                                    <span>
+                                        {isAr
+                                            ? `إظهار موظفي الجدول العام (${integratedGeneralRows.length})`
+                                            : `Show General Staff (${integratedGeneralRows.length})`}
+                                    </span>
+                                </label>
+                            )}
+
+                            {matrixFilterUnits.length > 0 && (
+                                <div className="relative print:hidden flex flex-wrap items-center gap-1.5" ref={unitFilterRef}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsUnitFilterOpen(v => !v)}
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-black cursor-pointer transition-colors ${
+                                            matrixUnitFilters.length > 0
+                                                ? 'bg-indigo-600 text-white border-indigo-700'
+                                                : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                                        }`}
+                                        title={isAr ? 'اختر مكان واحد أو أكثر للعرض معاً' : 'Select one or more units to view together'}
+                                    >
+                                        <i className="fas fa-filter text-[10px]"></i>
+                                        <span>
+                                            {matrixUnitFilters.length === 0
+                                                ? (isAr ? 'تصفية الأماكن: الكل' : 'Units: All')
+                                                : isAr
+                                                ? `الأماكن (${matrixUnitFilters.length})`
+                                                : `Units (${matrixUnitFilters.length})`}
+                                        </span>
+                                        <i className={`fas fa-chevron-${isUnitFilterOpen ? 'up' : 'down'} text-[9px] opacity-80`}></i>
+                                    </button>
+
+                                    {matrixUnitFilters.map(label => (
+                                        <button
+                                            key={label}
+                                            type="button"
+                                            onClick={() => toggleMatrixUnitFilter(label)}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-200 text-[10px] font-black hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 cursor-pointer transition-colors"
+                                            title={isAr ? 'إزالة من الفلتر' : 'Remove from filter'}
+                                        >
+                                            <span>{label}</span>
+                                            <i className="fas fa-times text-[8.5px]"></i>
+                                        </button>
+                                    ))}
+
+                                    {matrixUnitFilters.length > 1 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setMatrixUnitFilters([])}
+                                            className="text-[10px] font-black text-rose-600 hover:text-rose-800 px-1 cursor-pointer"
+                                        >
+                                            {isAr ? 'مسح الكل' : 'Clear'}
+                                        </button>
+                                    )}
+
+                                    {isUnitFilterOpen && (
+                                        <div
+                                            className={`absolute top-full mt-1.5 z-40 w-64 bg-white border border-slate-200 rounded-xl shadow-xl p-2 space-y-1.5 ${
+                                                isAr ? 'right-0' : 'left-0'
+                                            }`}
+                                        >
+                                            <div className="flex items-center justify-between px-1 pb-1.5 border-b border-slate-100 text-[10px] font-black">
+                                                <span className="text-slate-700">
+                                                    {isAr ? 'اختر الأماكن المطلوبة:' : 'Select units:'}
+                                                </span>
+                                                <div className="flex items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setMatrixUnitFilters(matrixFilterUnits.map(u => u.label))}
+                                                        className="text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                                                    >
+                                                        {isAr ? 'الكل' : 'All'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setMatrixUnitFilters([])}
+                                                        className="text-rose-600 hover:text-rose-800 cursor-pointer"
+                                                    >
+                                                        {isAr ? 'مسح' : 'Clear'}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <div className="max-h-56 overflow-y-auto space-y-0.5">
+                                                {matrixFilterUnits.map(u => {
+                                                    const checked = activeUnitFilterKeys.has(normalizeUnitKey(u.label));
+                                                    return (
+                                                        <label
+                                                            key={u.label}
+                                                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg cursor-pointer text-[11px] font-bold transition-colors ${
+                                                                checked ? 'bg-indigo-50 text-indigo-950' : 'hover:bg-slate-50 text-slate-700'
+                                                            }`}
+                                                        >
+                                                            <span className="flex items-center gap-2 min-w-0">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={checked}
+                                                                    onChange={() => toggleMatrixUnitFilter(u.label)}
+                                                                    className="w-3.5 h-3.5 rounded text-indigo-600 shrink-0"
+                                                                />
+                                                                <span className="truncate">{u.label}</span>
+                                                            </span>
+                                                            <span className="text-[9.5px] font-black text-slate-500 tabular-nums shrink-0">
+                                                                {u.extCount > 0 ? `${u.extCount}${isAr ? 'م' : 'E'}` : ''}
+                                                                {u.extCount > 0 && u.genCount > 0 ? '+' : ''}
+                                                                {u.genCount > 0 ? `${u.genCount}${isAr ? 'ع' : 'G'}` : ''}
+                                                            </span>
+                                                        </label>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
                         <div className="flex flex-wrap items-center gap-3 font-bold">
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="w-3 h-3 rounded bg-violet-200 border border-violet-500"></span>
+                                {isAr ? 'شفت 12 ساعة' : '12h Shift'}
+                            </span>
                             <span className="inline-flex items-center gap-1.5">
                                 <span className="w-3 h-3 rounded bg-sky-100 border border-sky-300"></span>
                                 {isAr ? 'دوام 10 ساعات' : '10h Shift'}
                             </span>
                             <span className="inline-flex items-center gap-1.5">
                                 <span className="w-3 h-3 rounded bg-cyan-200 border border-cyan-500"></span>
-                                {isAr ? 'يوم 8 ساعات (48س/أسبوع)' : '8h Day (48h/wk)'}
+                                {isAr ? 'يوم 8 ساعات' : '8h Day'}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-teal-900">
+                                <span className="w-3 h-3 rounded bg-teal-100 border border-teal-500"></span>
+                                {isAr ? 'موظفو الجدول العام' : 'General Duty Staff'}
                             </span>
                             <span className="inline-flex items-center gap-1.5">
                                 <span className="w-3 h-3 rounded bg-rose-100 border border-rose-300"></span>
@@ -1584,13 +1973,13 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                         <table className="w-full text-[10px] border-collapse">
                             <thead>
                                 <tr className="bg-slate-900 text-white">
-                                    <th className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-slate-900 px-3 py-2 text-start font-black min-w-[130px] border-s border-slate-700`}>
+                                    <th className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-slate-900 px-3 py-2 text-start font-black min-w-[148px] border-s border-slate-700`}>
                                         {isAr ? 'الموظف' : 'Employee'}
                                     </th>
-                                    <th className="px-2 py-2 text-center font-black min-w-[95px] border-s border-slate-700">
+                                    <th className="px-2 py-2 text-center font-black min-w-[115px] border-s border-slate-700">
                                         {isAr ? 'مكان العمل / ملاحظة' : 'Unit / Note'}
                                     </th>
-                                    <th className="px-2 py-2 text-center font-black min-w-[70px] border-s border-slate-700">
+                                    <th className="px-2 py-2 text-center font-black min-w-[74px] border-s border-slate-700">
                                         {isAr ? 'الإجمالي' : 'Totals'}
                                     </th>
                                     {allDates.map(dStr => {
@@ -1600,7 +1989,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                         return (
                                             <th
                                                 key={dStr}
-                                                className={`px-1 py-1.5 text-center border-s border-slate-700 min-w-[52px] ${
+                                                className={`px-1 py-1.5 text-center border-s border-slate-700 min-w-[66px] ${
                                                     isFri ? 'bg-slate-700 text-amber-300' : ''
                                                 }`}
                                             >
@@ -1664,15 +2053,15 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                             </td>
                                             <td className="px-2 py-1 text-center border-s border-slate-200 bg-slate-50/40">
                                                 {displayLocation ? (
-                                                    <div className="font-black text-indigo-800 text-[10px] leading-tight">
+                                                    <span className="inline-block px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-200 font-black text-[10px] leading-tight whitespace-nowrap">
                                                         {displayLocation}
-                                                    </div>
+                                                    </span>
                                                 ) : (
                                                     <div className="text-[9px] text-slate-300">—</div>
                                                 )}
                                                 {displayNote && (
                                                     <div
-                                                        className="text-[8px] font-semibold text-slate-500 truncate max-w-[95px] mx-auto mt-0.5"
+                                                        className="text-[8.5px] font-semibold text-slate-500 truncate max-w-[110px] mx-auto mt-0.5"
                                                         title={localizeExtendedText(displayNote, isAr)}
                                                     >
                                                         {localizeExtendedText(displayNote, isAr)}
@@ -1760,7 +2149,11 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                 }
 
                                                 const cellColor =
-                                                    assign.status === 'work_8' ? theme.cell8 : theme.cell10;
+                                                    assign.hours >= 12
+                                                        ? 'bg-violet-100 text-violet-950 border-violet-400'
+                                                        : assign.status === 'work_8'
+                                                        ? theme.cell8
+                                                        : theme.cell10;
                                                 const cellLoc = assign.location || displayLocation;
                                                 const hrUnit = isAr ? 'س' : 'h';
 
@@ -1778,16 +2171,150 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                     >
                                                         <div className="font-mono text-[9px] font-black leading-tight tracking-tighter tabular-nums">
                                                             {formatCompactShift(assign.startTime, assign.endTime)}
+                                                            <span className="opacity-75 ms-0.5 text-[7.5px]">({assign.hours}{hrUnit})</span>
                                                         </div>
-                                                        <div className="text-[8px] font-extrabold opacity-85 leading-none mt-0.5 truncate max-w-[50px] mx-auto">
-                                                            {cellLoc ? `${assign.hours}${hrUnit}·${cellLoc}` : `${assign.hours}${hrUnit}`}
-                                                        </div>
+                                                        {cellLoc && (
+                                                            <div
+                                                                className="mt-0.5 inline-block px-1 py-[1px] rounded bg-white/75 border border-black/10 text-[7.8px] font-black leading-none text-slate-900 max-w-[64px] truncate"
+                                                                title={cellLoc}
+                                                            >
+                                                                {cellLoc}
+                                                            </div>
+                                                        )}
                                                     </td>
                                                 );
                                             })}
                                         </tr>
                                     );
                                 })}
+
+                                {/* Integrated Read-Only General Schedule Staff Section */}
+                                {filteredGeneralRows.length > 0 && (
+                                    <>
+                                        <tr className="bg-teal-50 border-t-2 border-teal-400">
+                                            <td
+                                                colSpan={3 + allDates.length}
+                                                className="px-3 py-1.5 text-[11px] font-black text-teal-900"
+                                            >
+                                                <i className="fas fa-link me-1.5 text-teal-600"></i>
+                                                {isAr
+                                                    ? `موظفو الجدول العام — مدمجون للعرض لتوضيح تغطية اليوم كاملة (${filteredGeneralRows.length} موظف)`
+                                                    : `General Duty Staff — Combined Read-Only Full Day View (${filteredGeneralRows.length} staff)`}
+                                            </td>
+                                        </tr>
+                                        {filteredGeneralRows.map(gr => {
+                                            let totalHours = 0;
+                                            let workDays = 0;
+                                            let friCount = 0;
+                                            allDates.forEach(dStr => {
+                                                if (getSaudiWorkdaySlot(dStr) === -1) {
+                                                    if (hasFridayData) {
+                                                        const fs = getEntryFridayShifts({ userId: gr.userId, name: gr.name }, dStr);
+                                                        if (fs.length > 0) {
+                                                            friCount++;
+                                                            fs.forEach(sh => {
+                                                                totalHours += getShiftDurationHoursSafe(sh.startTime, sh.endTime);
+                                                            });
+                                                        }
+                                                    }
+                                                    return;
+                                                }
+                                                workDays++;
+                                                totalHours += gr.dailyHours || 0;
+                                            });
+                                            totalHours = Math.round(totalHours * 10) / 10;
+
+                                            return (
+                                                <tr key={gr.id} className="bg-teal-50/25 hover:bg-teal-50/60">
+                                                    <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-teal-50/95 px-2.5 py-1.5 border-s border-slate-200 font-black text-teal-950`}>
+                                                        <div className="flex items-center justify-between gap-1">
+                                                            <span className="truncate max-w-[105px]" title={gr.name}>
+                                                                {gr.name}
+                                                            </span>
+                                                            <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[8px] font-black shrink-0">
+                                                                {isAr ? 'عام' : 'GEN'}
+                                                            </span>
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-2 py-1 text-center border-s border-slate-200 bg-teal-50/40">
+                                                        <span className="inline-block px-2 py-0.5 rounded-md bg-teal-100 text-teal-900 border border-teal-300 font-black text-[10px] leading-tight whitespace-nowrap">
+                                                            {gr.location}
+                                                        </span>
+                                                        {gr.note && (
+                                                            <div
+                                                                className="text-[8px] font-semibold text-slate-500 truncate max-w-[110px] mx-auto mt-0.5"
+                                                                title={gr.note}
+                                                            >
+                                                                {gr.note}
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                    <td className="px-1.5 py-1 text-center border-s border-slate-200 bg-teal-50/50 font-bold text-teal-900 whitespace-nowrap tabular-nums">
+                                                        <div className="font-black text-teal-700">
+                                                            {totalHours}{isAr ? 'س' : 'h'}
+                                                        </div>
+                                                        <div className="text-[9px] text-slate-500">
+                                                            {workDays}{isAr ? 'د' : 'd'}
+                                                            {friCount > 0 ? ` / ${friCount}${isAr ? 'ج' : 'F'}` : ''}
+                                                        </div>
+                                                    </td>
+                                                    {allDates.map(dStr => {
+                                                        const isFri = getSaudiWorkdaySlot(dStr) === -1;
+                                                        if (isFri) {
+                                                            const fShifts = hasFridayData
+                                                                ? getEntryFridayShifts({ userId: gr.userId, name: gr.name }, dStr)
+                                                                : [];
+                                                            if (fShifts.length > 0) {
+                                                                return (
+                                                                    <td
+                                                                        key={dStr}
+                                                                        className="bg-amber-100 text-amber-950 text-center border-s border-amber-400 px-0.5 py-1"
+                                                                    >
+                                                                        {fShifts.map((sh, sIdx) => (
+                                                                            <div key={sIdx} className="font-mono text-[8.5px] font-black leading-tight tracking-tighter tabular-nums">
+                                                                                {formatCompactShift(sh.startTime, sh.endTime)}
+                                                                            </div>
+                                                                        ))}
+                                                                        <div className="text-[7.5px] font-black text-amber-800 leading-none mt-0.5">
+                                                                            {isAr ? 'جمعة' : 'Fri'}
+                                                                        </div>
+                                                                    </td>
+                                                                );
+                                                            }
+                                                            return (
+                                                                <td
+                                                                    key={dStr}
+                                                                    className="bg-slate-100/90 text-slate-400 text-center border-s border-slate-200 text-[9px] font-bold"
+                                                                >
+                                                                    {isAr ? 'جمعة' : 'Fri'}
+                                                                </td>
+                                                            );
+                                                        }
+                                                        return (
+                                                            <td
+                                                                key={dStr}
+                                                                className="text-center border-s border-slate-200 px-0.5 py-1 bg-teal-50/70 text-teal-950"
+                                                                title={`${isAr ? 'الجدول العام' : 'General Duty'} — ${gr.location}: ${gr.shifts.map(sh => `${sh.startTime}-${sh.endTime}`).join(' / ')}`}
+                                                            >
+                                                                {gr.shifts.map((sh, sIdx) => (
+                                                                    <div key={sIdx} className="font-mono text-[8.8px] font-black leading-tight tracking-tighter tabular-nums">
+                                                                        {formatCompactShift(sh.startTime, sh.endTime)}
+                                                                    </div>
+                                                                ))}
+                                                                <div
+                                                                    className="mt-0.5 inline-block px-1 py-[1px] rounded bg-white/85 border border-teal-200 text-[7.5px] font-black leading-none text-teal-900 max-w-[64px] truncate"
+                                                                    title={gr.location}
+                                                                >
+                                                                    {gr.location}
+                                                                </div>
+                                                            </td>
+                                                        );
+                                                    })}
+                                                </tr>
+                                            );
+                                        })}
+                                    </>
+                                )}
                             </tbody>
                             {/* Daily Coverage Summary Footer */}
                             <tfoot>
@@ -1835,17 +2362,28 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                             );
                                         }
                                         const st = dailyStats[dStr];
+                                        const totalOn = (st?.working ?? 0) + (st?.genWorking ?? 0);
                                         return (
                                             <td
                                                 key={dStr}
                                                 className="text-center border-s border-slate-300 py-1 px-0.5 tabular-nums"
-                                                title={config.groups
-                                                    .map(g => `${localizeExtendedText(g.title, isAr)}: ${st?.byGroup[g.id] || 0}`)
-                                                    .join(' | ')}
+                                                title={
+                                                    [
+                                                        ...config.groups.map(g => `${localizeExtendedText(g.title, isAr)}: ${st?.byGroup[g.id] || 0}`),
+                                                        st?.genWorking ? `${isAr ? 'الجدول العام' : 'General'}: ${st.genWorking}` : '',
+                                                    ]
+                                                        .filter(Boolean)
+                                                        .join(' | ')
+                                                }
                                             >
-                                                <div className="text-[10px] text-emerald-700 leading-tight">
-                                                    {st?.working ?? 0}
+                                                <div className="text-[10.5px] text-emerald-700 leading-tight font-black">
+                                                    {totalOn}
                                                 </div>
+                                                {st?.genWorking > 0 && (
+                                                    <div className="text-[7.5px] text-teal-700 leading-none font-bold">
+                                                        {st.working}{isAr ? 'م' : 'E'}+{st.genWorking}{isAr ? 'ع' : 'G'}
+                                                    </div>
+                                                )}
                                                 <div className="text-[8px] text-rose-600 leading-none">
                                                     -{st?.off ?? 0} {isAr ? 'أوف' : 'OFF'}
                                                 </div>
@@ -1989,18 +2527,35 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                     />
                                     <span>{isAr ? 'تجميع الموظفين حسب الشفت (مع فواصل ملونة واضحة)' : 'Group staff by shift with color-coded headers'}</span>
                                 </label>
-                                <label className={`flex items-center gap-2.5 text-xs font-bold cursor-pointer select-none ${printLayout === 'biweekly_split' ? 'text-slate-700' : 'text-slate-400'}`}>
+                                <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
                                     <input
                                         type="checkbox"
                                         checked={printShowLoc}
-                                        disabled={printLayout !== 'biweekly_split'}
                                         onChange={e => setPrintShowLoc(e.target.checked)}
-                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
                                     />
                                     <span>
                                         {isAr
-                                            ? 'إظهار مكان العمل داخل كل خلية (متاح في وضع الصفحتين)'
-                                            : 'Show unit/location inside each cell (2-page mode)'}
+                                            ? 'إظهار اسم مكان العمل داخل كل خلية في الجدول المطبوع'
+                                            : 'Show unit/location name inside every cell'}
+                                    </span>
+                                </label>
+                                <label className={`flex items-center gap-2.5 text-xs font-bold cursor-pointer select-none ${integratedGeneralRows.length > 0 ? 'text-teal-900' : 'text-slate-400'}`}>
+                                    <input
+                                        type="checkbox"
+                                        checked={printIncludeGeneral && integratedGeneralRows.length > 0}
+                                        disabled={integratedGeneralRows.length === 0}
+                                        onChange={e => setPrintIncludeGeneral(e.target.checked)}
+                                        className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500 disabled:opacity-50"
+                                    />
+                                    <span>
+                                        {integratedGeneralRows.length > 0
+                                            ? isAr
+                                                ? `إدراج باقي موظفي الجدول العام في الطباعة (${integratedGeneralRows.length} موظف) لتوضيح اليوم كامل`
+                                                : `Include General Duty staff in print (${integratedGeneralRows.length} staff)`
+                                            : isAr
+                                            ? 'إدراج موظفي الجدول العام (لا توجد بيانات في الجدول العام)'
+                                            : 'Include General Duty staff (none available)'}
                                     </span>
                                 </label>
                                 <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
@@ -2053,7 +2608,19 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                             <button
                                 type="button"
                                 onClick={() => {
-                                    printExtendedRotationSchedule(config, {
+                                    const printConfig =
+                                        matrixUnitFilters.length > 0
+                                            ? {
+                                                  ...config,
+                                                  title: `${localizeExtendedText(config.title, isAr) || (isAr ? 'جدول الورديات الممتدة' : 'Extended Shifts Schedule')} (${matrixUnitFilters.join(' + ')})`,
+                                                  entries: filteredEntries,
+                                              }
+                                            : config;
+                                    const printGeneral =
+                                        matrixUnitFilters.length > 0
+                                            ? filteredGeneralRows
+                                            : integratedGeneralRows;
+                                    printExtendedRotationSchedule(printConfig, {
                                         layout: printLayout,
                                         showLocationInCell: printShowLoc,
                                         showDailyTotals: printShowTotals,
@@ -2071,6 +2638,8 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                         ramadanStartDate,
                                         ramadanEndDate,
                                         includeFridayRoster: printIncludeFriday,
+                                        generalRows: printGeneral,
+                                        includeGeneralStaff: printIncludeGeneral,
                                     });
                                     setShowPrintModal(false);
                                 }}
@@ -2083,6 +2652,27 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                     </div>
                 </div>
             )}
+
+            <RotationOptimizerModal
+                isOpen={showOptimizerModal}
+                onClose={() => setShowOptimizerModal(false)}
+                config={config}
+                allUsers={allUsers}
+                globalStartDate={effectiveStart}
+                globalEndDate={effectiveEnd}
+                generalColumns={generalColumns}
+                commonDuties={commonDuties}
+                locations={locations}
+                unitSuggestions={locationSuggestions}
+                isAr={isAr}
+                onApply={(nextCfg, msg) => {
+                    onChange(nextCfg);
+                    setHasPendingChanges(false);
+                    setDateRangeError(null);
+                    setGenerationFeedback(msg);
+                    setSelectedCell(null);
+                }}
+            />
         </div>
     );
 };

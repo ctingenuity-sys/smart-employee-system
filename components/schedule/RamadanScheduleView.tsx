@@ -1,9 +1,10 @@
 
 import React, { useState } from 'react';
-import { ModalityColumn, CommonDuty, SavedTemplate, FridayScheduleRow, ScheduleColumn } from '../../types';
+import { ModalityColumn, CommonDuty, SavedTemplate, FridayScheduleRow, ScheduleColumn, ExtendedStaffUnavailability } from '../../types';
 import GeneralScheduleView from './GeneralScheduleView';
 import FridayScheduleView from './FridayScheduleView';
 import Modal from '../Modal';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 interface RamadanScheduleViewProps {
     // Regular Ramadan Data
@@ -32,6 +33,7 @@ interface RamadanScheduleViewProps {
     allUsers: any[];
     locations: any[];
     savedTemplates: SavedTemplate[];
+    unavailabilities?: ExtendedStaffUnavailability[];
 }
 
 const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
@@ -42,8 +44,11 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
     ramadanStartDate, setRamadanStartDate,
     ramadanEndDate, setRamadanEndDate,
     scheduleNote, setScheduleNote,
-    isEditing, allUsers, locations, savedTemplates
+    isEditing, allUsers, locations, savedTemplates,
+    unavailabilities = []
 }) => {
+    const { language, dir } = useLanguage();
+    const isAr = language === 'ar' || dir === 'rtl';
     const [activeTab, setActiveTab] = useState<'weekly' | 'friday'>('weekly');
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
@@ -88,15 +93,17 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                 <div className="relative z-10 flex flex-col md:flex-row justify-between items-center gap-6">
                     <div>
                         <h2 className="text-3xl font-black text-amber-400 tracking-tight flex items-center gap-3">
-                            <i className="fas fa-moon"></i> Ramadan Schedule
+                            <i className="fas fa-moon"></i> {isAr ? 'جدول رمضان' : 'Ramadan Schedule'}
                         </h2>
-                        <p className="text-indigo-200 text-sm mt-1 font-medium">Special timings and shifts for the holy month.</p>
+                        <p className="text-indigo-200 text-sm mt-1 font-medium">
+                            {isAr ? 'مواعيد ومناوبات خاصة بالشهر الكريم.' : 'Special timings and shifts for the holy month.'}
+                        </p>
                     </div>
 
                     <div className="flex flex-col gap-2 w-full md:w-auto">
                         <div className="flex items-center gap-2 bg-white/10 p-2 rounded-xl backdrop-blur-md border border-white/10">
                             <div className="flex flex-col">
-                                <label className="text-[9px] uppercase font-bold text-amber-400/80">From</label>
+                                <label className="text-[9px] uppercase font-bold text-amber-400/80">{isAr ? 'من' : 'From'}</label>
                                 <input 
                                     type="date" 
                                     value={ramadanStartDate}
@@ -106,7 +113,7 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                             </div>
                             <span className="text-white/30">➜</span>
                             <div className="flex flex-col">
-                                <label className="text-[9px] uppercase font-bold text-amber-400/80">To</label>
+                                <label className="text-[9px] uppercase font-bold text-amber-400/80">{isAr ? 'إلى' : 'To'}</label>
                                 <input 
                                     type="date" 
                                     value={ramadanEndDate}
@@ -122,13 +129,13 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                                     onClick={() => setActiveTab('weekly')}
                                     className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-all ${activeTab === 'weekly' ? 'bg-amber-500 text-slate-900' : 'text-slate-400 hover:text-white'}`}
                                 >
-                                    Weekly
+                                    {isAr ? 'الأسبوعي' : 'Weekly'}
                                 </button>
                                 <button 
                                     onClick={() => setActiveTab('friday')}
                                     className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-all ${activeTab === 'friday' ? 'bg-amber-500 text-slate-900' : 'text-slate-400 hover:text-white'}`}
                                 >
-                                    Fridays
+                                    {isAr ? 'الجمعات' : 'Fridays'}
                                 </button>
                             </div>
                             
@@ -136,7 +143,9 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                                 <button 
                                     onClick={() => setIsImportModalOpen(true)}
                                     className="px-3 bg-indigo-600 text-white rounded-lg font-bold text-xs hover:bg-indigo-500 transition-colors shadow-lg border border-indigo-400"
-                                    title={`Import ${activeTab === 'weekly' ? 'Structure' : 'Friday Columns & Data'}`}
+                                    title={isAr
+                                        ? (activeTab === 'weekly' ? 'استيراد هيكل الأسبوعي' : 'استيراد أعمدة وبيانات الجمعة')
+                                        : `Import ${activeTab === 'weekly' ? 'Structure' : 'Friday Columns & Data'}`}
                                 >
                                     <i className="fas fa-file-import"></i>
                                 </button>
@@ -148,12 +157,14 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
 
             {/* Title Input (Local to Ramadan View) */}
             <div className="print:hidden mb-2">
-                <label className="text-[10px] uppercase font-bold text-indigo-400 mb-1 block">Ramadan Schedule Title</label>
+                <label className="text-[10px] uppercase font-bold text-indigo-400 mb-1 block">
+                    {isAr ? 'عنوان جدول رمضان' : 'Ramadan Schedule Title'}
+                </label>
                 <input 
                     value={scheduleNote}
                     onChange={e => setScheduleNote(e.target.value)}
                     className="bg-white text-indigo-900 px-4 py-3 rounded-xl border border-indigo-100 text-lg font-black w-full outline-none focus:ring-2 focus:ring-amber-200 shadow-sm"
-                    placeholder="e.g. RAMADAN 1446"
+                    placeholder={isAr ? 'مثال: RAMADAN 1446' : 'e.g. RAMADAN 1446'}
                 />
             </div>
 
@@ -183,6 +194,7 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                         locations={locations}
                         allUsers={allUsers}
                         searchTerm=""
+                        unavailabilities={unavailabilities}
                     />
                 ) : (
                     <FridayScheduleView
@@ -197,21 +209,31 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                         onUpdateColumn={(i, c) => { const n = [...ramadanFridayColumns]; n[i] = c; setRamadanFridayColumns(n); }}
                         onRemoveColumn={(id) => setRamadanFridayColumns(ramadanFridayColumns.filter(c => c.id !== id))}
                         searchTerm=""
+                        unavailabilities={unavailabilities}
                     />
                 )}
             </div>
 
             {/* Import Modal */}
-            <Modal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} title={`Import ${activeTab === 'weekly' ? 'Weekly' : 'Friday'} Template`}>
+            <Modal
+                isOpen={isImportModalOpen}
+                onClose={() => setIsImportModalOpen(false)}
+                title={isAr
+                    ? (activeTab === 'weekly' ? 'استيراد قالب الجدول الأسبوعي' : 'استيراد قالب الجمعات')
+                    : `Import ${activeTab === 'weekly' ? 'Weekly' : 'Friday'} Template`}
+            >
                 <div className="space-y-3 max-h-[60vh] overflow-y-auto">
                     <p className="text-xs text-slate-500 mb-2">
-                        {activeTab === 'weekly' 
-                            ? "Choose a template to copy its General Structure (Staff & Duties)." 
-                            : "Choose a template to copy its Friday Rows & Columns."
-                        }
+                        {isAr
+                            ? (activeTab === 'weekly'
+                                ? 'اختر قالباً لنسخ الهيكل العام (الموظفين والمهام).'
+                                : 'اختر قالباً لنسخ صفوف وأعمدة الجمعة.')
+                            : (activeTab === 'weekly'
+                                ? 'Choose a template to copy its General Structure (Staff & Duties).'
+                                : 'Choose a template to copy its Friday Rows & Columns.')}
                     </p>
                     {savedTemplates.length === 0 ? (
-                        <p className="text-center text-slate-400 py-6">No saved templates found.</p>
+                        <p className="text-center text-slate-400 py-6">{isAr ? 'لا توجد قوالب محفوظة.' : 'No saved templates found.'}</p>
                     ) : (
                         savedTemplates.map(tpl => (
                             <button
@@ -221,7 +243,7 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                             >
                                 <div>
                                     <h4 className="font-bold text-slate-800 text-sm group-hover:text-indigo-700">{tpl.name}</h4>
-                                    <p className="text-[10px] text-slate-400">Created: {new Date(tpl.createdAt?.seconds * 1000).toLocaleDateString()}</p>
+                                    <p className="text-[10px] text-slate-400">{isAr ? 'تاريخ الإنشاء:' : 'Created:'} {new Date(tpl.createdAt?.seconds * 1000).toLocaleDateString()}</p>
                                 </div>
                                 <i className="fas fa-download text-slate-300 group-hover:text-indigo-500"></i>
                             </button>

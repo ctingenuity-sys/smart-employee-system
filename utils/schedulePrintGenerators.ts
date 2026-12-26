@@ -6,6 +6,8 @@ import {
 } from '../types';
 import {
     enumerateDateRange,
+    findUnavailabilityForDate,
+    formatBilingualLeaveLabel,
     getSaudiWorkdaySlot,
     toMinutes,
 } from './extendedScheduleGenerator';
@@ -355,27 +357,40 @@ export function buildExtendedSchedulePrintHtml(
         })
         .join('');
 
+    const printUnavailabilities = Array.isArray(config.unavailabilities) ? config.unavailabilities : [];
+    const hasLong12 = entries.some(e =>
+        allDates.some(d => {
+            const a = e.days[d];
+            return a && a.status !== 'off' && a.status !== 'leave' && (a.hours || 0) >= 12;
+        })
+    );
+    const hasLeaves =
+        printUnavailabilities.length > 0 ||
+        entries.some(e => allDates.some(d => e.days[d]?.status === 'leave'));
+
     const pagesHtml = datePages
         .map((pageDates, pageIdx) => {
             const isFull = layout === 'full_month' || pageDates.length > 18;
             const daysCount = Math.max(1, pageDates.length);
-            const nameColPct = isFull ? 10.5 : 13;
-            const unitColPct = isFull ? 6.8 : 8.8;
-            const totalColPct = isFull ? 4.6 : 6.0;
+            const nameColPct = isFull ? 10.8 : 13.5;
+            const unitColPct = isFull ? 7.2 : 9.0;
+            const totalColPct = isFull ? 4.8 : 6.2;
             const dayColPct = ((100 - nameColPct - unitColPct - totalColPct) / daysCount).toFixed(3);
 
-            // Compute monthly/page daily coverage (Extended + optional General)
-            const dailyStats: Record<string, { working: number; genWorking: number; off: number; friWorking: number; friTotal: number }> = {};
+            // Compute monthly/page daily coverage (Extended + optional General, excluding leaves)
+            const dailyStats: Record<string, { working: number; genWorking: number; off: number; leave: number; friWorking: number; friTotal: number }> = {};
             pageDates.forEach(dStr => {
                 if (getSaudiWorkdaySlot(dStr) === -1) {
                     const friAll = fridayShiftsByDate.get(dStr) || [];
                     const friMatchedUsers = new Set<string>();
                     entries.forEach(e => {
+                        if (findUnavailabilityForDate(printUnavailabilities, { userId: e.userId, name: e.name }, dStr)) return;
                         if (findMatchingFridayShifts(e, friAll).length > 0) {
                             friMatchedUsers.add(e.userId || normalizeStaffName(e.name));
                         }
                     });
                     activeGeneralRows.forEach(gr => {
+                        if (findUnavailabilityForDate(printUnavailabilities, { userId: gr.userId, name: gr.name }, dStr)) return;
                         if (findMatchingFridayShifts({ userId: gr.userId, name: gr.name }, friAll).length > 0) {
                             friMatchedUsers.add(gr.userId || normalizeStaffName(gr.name));
                         }
@@ -385,6 +400,7 @@ export function buildExtendedSchedulePrintHtml(
                         working: 0,
                         genWorking: 0,
                         off: 0,
+                        leave: 0,
                         friWorking: friMatchedUsers.size,
                         friTotal: friAllUnique.size,
                     };
@@ -392,14 +408,28 @@ export function buildExtendedSchedulePrintHtml(
                 }
                 let working = 0;
                 let off = 0;
+                let leave = 0;
                 entries.forEach(e => {
                     const a = e.days[dStr];
-                    if (!a) return;
-                    if (a.status === 'off') off++;
-                    else working++;
+                    if (a) {
+                        if (a.status === 'leave') leave++;
+                        else if (a.status === 'off') off++;
+                        else working++;
+                        return;
+                    }
+                    if (findUnavailabilityForDate(printUnavailabilities, { userId: e.userId, name: e.name }, dStr)) {
+                        leave++;
+                    }
                 });
-                const genWorking = activeGeneralRows.length;
-                dailyStats[dStr] = { working, genWorking, off, friWorking: 0, friTotal: 0 };
+                let genWorking = 0;
+                activeGeneralRows.forEach(gr => {
+                    if (findUnavailabilityForDate(printUnavailabilities, { userId: gr.userId, name: gr.name }, dStr)) {
+                        leave++;
+                    } else {
+                        genWorking++;
+                    }
+                });
+                dailyStats[dStr] = { working, genWorking, off, leave, friWorking: 0, friTotal: 0 };
             });
 
             // Group rows optionally by initialGroupId
@@ -440,13 +470,16 @@ export function buildExtendedSchedulePrintHtml(
                         .map((entry, idx) => {
                             let totalHours = 0;
                             let offCount = 0;
+                            let leaveCount = 0;
                             let workDays = 0;
                             let shortCount = 0;
                             let friCount = 0;
 
                             // Compute totals across ALL dates of the schedule (accurate monthly total!)
                             allDates.forEach(d => {
+                                const rLeave = findUnavailabilityForDate(printUnavailabilities, { userId: entry.userId, name: entry.name }, d);
                                 if (getSaudiWorkdaySlot(d) === -1) {
+                                    if (rLeave) return;
                                     if (hasFridaySource) {
                                         const friMatched = findMatchingFridayShifts(
                                             entry,
@@ -462,7 +495,14 @@ export function buildExtendedSchedulePrintHtml(
                                     return;
                                 }
                                 const day = entry.days[d];
-                                if (!day) return;
+                                if (!day) {
+                                    if (rLeave) leaveCount++;
+                                    return;
+                                }
+                                if (day.status === 'leave') {
+                                    leaveCount++;
+                                    return;
+                                }
                                 if (day.status === 'off') offCount++;
                                 else {
                                     workDays++;
@@ -484,7 +524,15 @@ export function buildExtendedSchedulePrintHtml(
                                     const isWeekStart = dow === 6;
                                     const weekSepClass = isWeekStart ? ' week-sep' : '';
 
+                                    const matchedLeave = findUnavailabilityForDate(
+                                        printUnavailabilities,
+                                        { userId: entry.userId, name: entry.name },
+                                        dStr
+                                    );
                                     if (isFri) {
+                                        if (matchedLeave) {
+                                            return `<td class="leave-cell${weekSepClass}"><span class="leave-pill">${escapeHtml(formatBilingualLeaveLabel(matchedLeave.label))}</span></td>`;
+                                        }
                                         if (hasFridaySource) {
                                             const friMatched = findMatchingFridayShifts(
                                                 entry,
@@ -510,17 +558,22 @@ export function buildExtendedSchedulePrintHtml(
                                     }
 
                                     const assign = entry.days[dStr];
+                                    if (assign?.status === 'leave' || (!assign && matchedLeave)) {
+                                        const lvLabel = formatBilingualLeaveLabel(assign?.leaveLabel || matchedLeave?.label);
+                                        return `<td class="leave-cell${weekSepClass}"><span class="leave-pill">${escapeHtml(lvLabel)}</span></td>`;
+                                    }
                                     if (!assign) {
                                         return `<td class="empty-cell${weekSepClass}">—</td>`;
                                     }
 
                                     if (assign.status === 'off') {
-                                        return `<td class="off-cell${weekSepClass}"><span>OFF</span></td>`;
+                                        return `<td class="off-cell${weekSepClass}"><span class="off-pill">OFF</span></td>`;
                                     }
 
                                     const grp = getGroupById(assign.shiftGroupId) || initGrp;
                                     const pal = getExtendedGroupPalette(grp?.colorClass);
                                     const isShort = assign.status === 'work_8';
+                                    const isLong12 = (assign.hours || 0) >= 12;
                                     const compactTime = formatShiftTimeHuman(
                                         assign.startTime,
                                         assign.endTime,
@@ -529,10 +582,12 @@ export function buildExtendedSchedulePrintHtml(
                                     const cellLoc = assign.location || (displayLocation !== '—' ? displayLocation : '');
 
                                     return `
-                                      <td class="shift-cell${isShort ? ' short-day' : ''}${weekSepClass}" style="background:${isShort ? pal.bg8 : pal.bg10};color:${isShort ? pal.text8 : pal.text10};border-color:${isShort ? pal.border8 : '#cbd5e1'};">
+                                      <td class="shift-cell${isShort ? ' short-day' : isLong12 ? ' long12-day' : ''}${weekSepClass}" style="background:${isLong12 ? '#ede9fe' : isShort ? pal.bg8 : pal.bg10};color:${isLong12 ? '#4c1d95' : isShort ? pal.text8 : pal.text10};border-color:${isLong12 ? '#8b5cf6' : isShort ? pal.border8 : '#cbd5e1'};">
                                         <div class="shift-time mono-ltr">${escapeHtml(compactTime)}</div>
-                                        ${isShort ? `<div class="short-badge">${assign.hours}${isAr ? 'س' : 'h'}</div>` : assign.hours >= 12 ? `<div class="long12-badge">${assign.hours}${isAr ? 'س' : 'h'}</div>` : ''}
-                                        ${showLocationInCell && cellLoc ? `<div class="cell-loc">${escapeHtml(cellLoc)}</div>` : ''}
+                                        <div class="shift-meta-row">
+                                          ${isShort ? `<span class="short-badge">${assign.hours}${isAr ? 'س' : 'h'}</span>` : isLong12 ? `<span class="long12-badge">${assign.hours}${isAr ? 'س' : 'h'}</span>` : ''}
+                                          ${showLocationInCell && cellLoc ? `<span class="cell-loc">${escapeHtml(cellLoc)}</span>` : ''}
+                                        </div>
                                       </td>
                                     `;
                                 })
@@ -541,13 +596,15 @@ export function buildExtendedSchedulePrintHtml(
                             return `
                               <tr class="emp-row ${idx % 2 === 1 ? 'alt-row' : ''}">
                                 <td class="emp-name-cell">
-                                  <span class="emp-dot" style="background:${initPalette.dot};"></span>
-                                  <span class="emp-name-text">${escapeHtml(entry.name)}</span>
+                                  <div class="emp-name-inner">
+                                    <span class="emp-bar" style="background:${initPalette.dot};"></span>
+                                    <span class="emp-name-text">${escapeHtml(entry.name)}</span>
+                                  </div>
                                 </td>
-                                <td class="emp-unit-cell">${escapeHtml(displayLocation)}</td>
+                                <td class="emp-unit-cell">${displayLocation !== '—' ? `<span class="emp-unit-pill">${escapeHtml(displayLocation)}</span>` : '—'}</td>
                                 <td class="emp-total-cell">
                                   <div class="tot-hrs">${totalHours}${isAr ? 'س' : 'h'}</div>
-                                  <div class="tot-sub">${workDays}${isAr ? 'ع' : 'd'}/${offCount}${isAr ? 'أ' : 'o'}${friCount > 0 ? `/${friCount}${isAr ? 'ج' : 'F'}` : ''}${shortCount > 0 && !isFull && friCount === 0 ? ` (${shortCount}×8)` : ''}</div>
+                                  <div class="tot-sub">${workDays}${isAr ? 'ع' : 'd'}/${offCount}${isAr ? 'أ' : 'o'}${leaveCount > 0 ? `/${leaveCount}${isAr ? 'إج' : 'L'}` : ''}${friCount > 0 ? `/${friCount}${isAr ? 'ج' : 'F'}` : ''}${shortCount > 0 && !isFull && friCount === 0 && leaveCount === 0 ? ` (${shortCount}×8)` : ''}</div>
                                 </td>
                                 ${dayCellsHtml}
                               </tr>
@@ -574,9 +631,12 @@ export function buildExtendedSchedulePrintHtml(
                           .map((gr, idx) => {
                               let totalHours = 0;
                               let workDays = 0;
+                              let leaveCount = 0;
                               let friCount = 0;
                               allDates.forEach(d => {
+                                  const grLeave = findUnavailabilityForDate(printUnavailabilities, { userId: gr.userId, name: gr.name }, d);
                                   if (getSaudiWorkdaySlot(d) === -1) {
+                                      if (grLeave) return;
                                       if (hasFridaySource) {
                                           const fm = findMatchingFridayShifts({ userId: gr.userId, name: gr.name }, fridayShiftsByDate.get(d) || []);
                                           if (fm.length > 0) {
@@ -584,6 +644,10 @@ export function buildExtendedSchedulePrintHtml(
                                               fm.forEach(sh => { totalHours += calcShiftHours(sh.startTime, sh.endTime); });
                                           }
                                       }
+                                      return;
+                                  }
+                                  if (grLeave) {
+                                      leaveCount++;
                                       return;
                                   }
                                   workDays++;
@@ -596,6 +660,10 @@ export function buildExtendedSchedulePrintHtml(
                                       const dow = new Date(`${dStr}T12:00:00`).getDay();
                                       const isFri = dow === 5;
                                       const weekSepClass = dow === 6 ? ' week-sep' : '';
+                                      const grLeave = findUnavailabilityForDate(printUnavailabilities, { userId: gr.userId, name: gr.name }, dStr);
+                                      if (grLeave) {
+                                          return `<td class="leave-cell${weekSepClass}"><span class="leave-pill">${escapeHtml(formatBilingualLeaveLabel(grLeave.label))}</span></td>`;
+                                      }
                                       if (isFri) {
                                           if (hasFridaySource) {
                                               const fm = findMatchingFridayShifts({ userId: gr.userId, name: gr.name }, fridayShiftsByDate.get(dStr) || []);
@@ -614,7 +682,7 @@ export function buildExtendedSchedulePrintHtml(
                                       return `
                                         <td class="shift-cell gen-cell${weekSepClass}">
                                           ${timeHtml}
-                                          ${showLocationInCell && gr.location ? `<div class="cell-loc gen-loc">${escapeHtml(gr.location)}</div>` : ''}
+                                          ${showLocationInCell && gr.location ? `<div class="shift-meta-row"><span class="cell-loc gen-loc">${escapeHtml(gr.location)}</span></div>` : ''}
                                         </td>
                                       `;
                                   })
@@ -623,14 +691,16 @@ export function buildExtendedSchedulePrintHtml(
                               return `
                                 <tr class="emp-row gen-row ${idx % 2 === 1 ? 'alt-row' : ''}">
                                   <td class="emp-name-cell">
-                                    <span class="emp-dot" style="background:#0d9488;"></span>
-                                    <span class="emp-name-text">${escapeHtml(gr.name)}</span>
-                                    <span class="gen-tag">${isAr ? 'عام' : 'GEN'}</span>
+                                    <div class="emp-name-inner">
+                                      <span class="emp-bar" style="background:#0d9488;"></span>
+                                      <span class="emp-name-text">${escapeHtml(gr.name)}</span>
+                                      <span class="gen-tag">${isAr ? 'عام' : 'GEN'}</span>
+                                    </div>
                                   </td>
-                                  <td class="emp-unit-cell gen-unit">${escapeHtml(gr.location || '—')}</td>
-                                  <td class="emp-total-cell">
+                                  <td class="emp-unit-cell gen-unit">${gr.location ? `<span class="emp-unit-pill gen-unit-pill">${escapeHtml(gr.location)}</span>` : '—'}</td>
+                                  <td class="emp-total-cell gen-total-cell">
                                     <div class="tot-hrs" style="color:#0f766e;">${totalHours}${isAr ? 'س' : 'h'}</div>
-                                    <div class="tot-sub">${workDays}${isAr ? 'ع' : 'd'}${friCount > 0 ? `/${friCount}${isAr ? 'ج' : 'F'}` : ''}</div>
+                                    <div class="tot-sub">${workDays}${isAr ? 'ع' : 'd'}${leaveCount > 0 ? `/${leaveCount}${isAr ? 'إج' : 'L'}` : ''}${friCount > 0 ? `/${friCount}${isAr ? 'ج' : 'F'}` : ''}</div>
                                   </td>
                                   ${gCells}
                                 </tr>
@@ -679,13 +749,14 @@ export function buildExtendedSchedulePrintHtml(
                                   }
                                   return `<td class="fri-foot ${isWeekStart ? 'week-sep' : ''}">—</td>`;
                               }
-                              const st = dailyStats[dStr] || { working: 0, genWorking: 0, off: 0, friWorking: 0, friTotal: 0 };
+                              const st = dailyStats[dStr] || { working: 0, genWorking: 0, off: 0, leave: 0, friWorking: 0, friTotal: 0 };
                               const totalOn = st.working + st.genWorking;
                               return `
                                 <td class="foot-cell ${isWeekStart ? 'week-sep' : ''}">
                                   <div class="f-on">${totalOn}</div>
                                   ${st.genWorking > 0 ? `<div class="f-split">${st.working}+${st.genWorking}</div>` : ''}
                                   <div class="f-off">-${st.off}</div>
+                                  ${st.leave > 0 ? `<div class="f-leave">-${st.leave}${isAr ? 'إج' : 'L'}</div>` : ''}
                                 </td>
                               `;
                           })
@@ -724,10 +795,37 @@ export function buildExtendedSchedulePrintHtml(
                     <span class="leg-swatch" style="background:#cffafe;border:1.5px solid #0891b2;"></span>
                     <span>${isAr ? 'يوم مخفّض (8 ساعات)' : 'Reduced Day (8h)'}</span>
                   </span>
+                  ${
+                      hasLong12
+                          ? `
+                  <span class="leg-item">
+                    <span class="leg-swatch" style="background:#ede9fe;border:1.5px solid #7c3aed;"></span>
+                    <span>${isAr ? 'وردية طويلة (12 ساعة)' : 'Long Shift (12h)'}</span>
+                  </span>`
+                          : ''
+                  }
                   <span class="leg-item">
                     <span class="leg-swatch" style="background:#ffe4e6;border:1.2px solid #f43f5e;"></span>
                     <span>${isAr ? 'OFF أوف أسبوعي دوّار' : 'OFF Rotating Day Off'}</span>
                   </span>
+                  ${
+                      hasLeaves
+                          ? `
+                  <span class="leg-item">
+                    <span class="leg-swatch" style="background:#ffedd5;border:1.4px solid #ea580c;"></span>
+                    <span>إجازة / غير متاح (Leave / Unavailable)</span>
+                  </span>`
+                          : ''
+                  }
+                  ${
+                      activeGeneralRows.length > 0
+                          ? `
+                  <span class="leg-item">
+                    <span class="leg-swatch" style="background:#ccfbf1;border:1.4px solid #0d9488;"></span>
+                    <span>${isAr ? 'عام (الجدول العام)' : 'General Duty'}</span>
+                  </span>`
+                          : ''
+                  }
                   ${
                       hasFridaySource
                           ? `
@@ -870,19 +968,19 @@ export function buildExtendedSchedulePrintHtml(
               flex-wrap: wrap;
               align-items: center;
               justify-content: center;
-              gap: 4px 10px;
+              gap: 4px 12px;
               background: #f8fafc;
-              border: 0.8px solid #cbd5e1;
-              border-radius: 4px;
-              padding: 2.5px 6px;
-              font-size: 6.3pt;
+              border: 0.9px solid #cbd5e1;
+              border-radius: 5px;
+              padding: 3.5px 8px;
+              font-size: 6.6pt;
               color: #1e293b;
             }
-            .leg-item { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-            .leg-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
+            .leg-item { display: inline-flex; align-items: center; gap: 3.5px; white-space: nowrap; }
+            .leg-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2.5px; }
 
             /* Table */
-            .table-wrap { width: 100%; overflow: hidden; }
+            .table-wrap { width: 100%; overflow: hidden; border-radius: 5px; border: 1.1px solid #475569; }
             .roster-table {
               width: 100%;
               border-collapse: collapse;
@@ -892,240 +990,320 @@ export function buildExtendedSchedulePrintHtml(
               border: 0.65px solid #94a3b8;
               text-align: center;
               vertical-align: middle;
-              padding: 1.5px 0.8px;
+              padding: 2px 1px;
               overflow: hidden;
             }
             .roster-table thead th {
               background: #0f172a;
               color: #ffffff;
               font-weight: 900;
-              padding: 3px 1px;
-              line-height: 1.1;
+              padding: 4px 1px;
+              line-height: 1.12;
+              border-color: #334155;
             }
             .roster-table thead th.fri-th {
               background: #334155;
               color: #fde68a;
             }
             .week-sep {
-              border-inline-start: 1.8px solid #334155 !important;
+              border-inline-start: 2px solid #1e293b !important;
             }
-            .th-dow { font-size: 5.5pt; font-weight: 800; opacity: 0.92; }
-            .th-num { font-size: 6.8pt; font-weight: 900; margin-top: 1px; }
-            .th-mon { font-size: 4.8pt; opacity: 0.78; }
-            .mode-split .th-dow { font-size: 6.8pt; }
-            .mode-split .th-num { font-size: 8.5pt; }
+            .th-dow { font-size: 5.8pt; font-weight: 800; opacity: 0.94; }
+            .th-num { font-size: 7.4pt; font-weight: 900; margin-top: 1px; }
+            .th-mon { font-size: 5.2pt; opacity: 0.8; }
+            .mode-split .th-dow { font-size: 7.2pt; }
+            .mode-split .th-num { font-size: 9pt; }
 
             .group-divider-row td {
               text-align: start !important;
-              padding: 2.5px 6px !important;
-              font-size: 6.6pt;
-              border-width: 1px 0.65px;
+              padding: 3px 7px !important;
+              font-size: 7pt;
+              border-width: 1.2px 0.65px;
             }
             .grp-dot {
               display: inline-block;
-              width: 6px;
-              height: 6px;
+              width: 7px;
+              height: 7px;
               border-radius: 99px;
-              margin-inline-end: 4px;
+              margin-inline-end: 5px;
               vertical-align: middle;
             }
-            .grp-time { font-size: 6pt; opacity: 0.85; margin-inline-start: 4px; font-weight: 700; }
-            .grp-loc { font-size: 6pt; font-weight: 800; margin-inline-start: 4px; }
-            .grp-count { font-size: 5.8pt; opacity: 0.75; margin-inline-start: 6px; }
+            .grp-time { font-size: 6.2pt; opacity: 0.88; margin-inline-start: 4px; font-weight: 700; }
+            .grp-loc { font-size: 6.3pt; font-weight: 900; margin-inline-start: 5px; }
+            .grp-count { font-size: 6pt; opacity: 0.8; margin-inline-start: 6px; }
 
-            .emp-row td { height: 22px; }
-            .mode-split .emp-row td { height: 29px; }
-            .alt-row .emp-name-cell, .alt-row .emp-unit-cell, .alt-row .emp-total-cell {
+            .emp-row td { height: 26px; }
+            .mode-split .emp-row td { height: 32px; }
+            .alt-row .emp-name-cell, .alt-row .emp-unit-cell {
               background: #f8fafc;
             }
             .emp-name-cell {
               text-align: start !important;
-              padding: 2px 4px !important;
+              padding: 2.5px 5px !important;
               font-weight: 900;
-              font-size: 6.2pt;
+              font-size: 6.8pt;
               color: #0f172a;
               white-space: nowrap;
-              text-overflow: ellipsis;
             }
-            .mode-split .emp-name-cell { font-size: 7.4pt; }
-            .emp-dot {
+            .mode-split .emp-name-cell { font-size: 8pt; }
+            .emp-name-inner {
+              display: flex;
+              align-items: center;
+              gap: 4px;
+              min-width: 0;
+            }
+            .emp-bar {
               display: inline-block;
-              width: 5px;
-              height: 5px;
-              border-radius: 99px;
-              margin-inline-end: 3px;
-              vertical-align: middle;
+              width: 2.6px;
+              height: 15px;
+              border-radius: 2px;
+              flex-shrink: 0;
+            }
+            .emp-name-text {
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+              min-width: 0;
+              flex: 1;
             }
             .emp-unit-cell {
-              font-size: 5.6pt;
-              font-weight: 800;
-              color: #1e3a8a;
-              line-height: 1.1;
-              word-break: break-word;
+              padding: 2px 2.5px !important;
+              line-height: 1.15;
             }
-            .mode-split .emp-unit-cell { font-size: 6.6pt; }
+            .emp-unit-pill {
+              display: inline-block;
+              max-width: 100%;
+              padding: 1.5px 4.5px;
+              border-radius: 3.5px;
+              background: #eff6ff;
+              border: 0.7px solid #bfdbfe;
+              color: #1e3a8a;
+              font-size: 5.4pt;
+              font-weight: 900;
+              line-height: 1.15;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .mode-split .emp-unit-pill { font-size: 6.5pt; padding: 2px 6px; }
+            .gen-unit-pill {
+              background: #ccfbf1 !important;
+              border-color: #5eead4 !important;
+              color: #115e59 !important;
+            }
             .emp-total-cell {
               background: #f1f5f9 !important;
-              line-height: 1.1;
+              line-height: 1.15;
+              padding: 2px 1.5px !important;
             }
-            .tot-hrs { font-size: 6.2pt; font-weight: 900; color: #1e3a8a; }
-            .tot-sub { font-size: 4.8pt; font-weight: 700; color: #475569; }
-            .mode-split .tot-hrs { font-size: 7.2pt; }
-            .mode-split .tot-sub { font-size: 5.5pt; }
+            .gen-total-cell { background: #f0fdfa !important; }
+            .tot-hrs { font-size: 6.6pt; font-weight: 900; color: #1e3a8a; }
+            .tot-sub { font-size: 5.1pt; font-weight: 700; color: #475569; margin-top: 0.5px; }
+            .mode-split .tot-hrs { font-size: 7.6pt; }
+            .mode-split .tot-sub { font-size: 5.9pt; }
 
             .fri-cell {
               background: #e2e8f0;
-              color: #475569;
-              font-size: 5.6pt;
+              color: #64748b;
+              font-size: 5.8pt;
               font-weight: 900;
             }
             .fri-work-cell {
               background: #fef3c7 !important;
               color: #78350f !important;
               border-color: #d97706 !important;
-              box-shadow: inset 0 0 0 0.9px rgba(217, 119, 6, 0.7);
-              padding: 1px 0.4px !important;
-              line-height: 1.05;
+              box-shadow: inset 0 0 0 1px rgba(217, 119, 6, 0.65);
+              padding: 1.5px 0.6px !important;
+              line-height: 1.08;
             }
             .fri-time {
-              font-size: 4.5pt;
+              font-size: 4.9pt;
               color: #78350f;
               font-weight: 900;
-              line-height: 1.02;
+              line-height: 1.05;
             }
-            .mode-split .fri-time { font-size: 6.2pt; }
+            .mode-split .fri-time { font-size: 6.6pt; }
             .fri-badge {
               display: inline-block;
-              font-size: 4.1pt;
+              font-size: 4.4pt;
               font-weight: 900;
-              line-height: 1;
+              line-height: 1.1;
               margin-top: 1px;
-              padding: 0.4px 2px;
+              padding: 0.5px 2.5px;
               border-radius: 2px;
               background: #d97706;
               color: #ffffff;
             }
-            .mode-split .fri-badge { font-size: 5pt; }
-            .empty-cell { color: #cbd5e1; font-size: 5.5pt; }
+            .mode-split .fri-badge { font-size: 5.2pt; }
+            .empty-cell { color: #cbd5e1; font-size: 6pt; }
             .off-cell {
-              background: #ffe4e6 !important;
-              color: #9f1239 !important;
+              background: #fff1f2 !important;
+              padding: 1.5px 0.8px !important;
+            }
+            .off-pill {
+              display: inline-block;
+              padding: 1.5px 3.5px;
+              border-radius: 3px;
+              background: #ffe4e6;
+              border: 0.7px solid #fda4af;
+              color: #9f1239;
               font-weight: 900;
               font-size: 5.2pt;
-              letter-spacing: -0.2px;
+              letter-spacing: 0.1px;
+              line-height: 1.1;
             }
-            .mode-split .off-cell { font-size: 6.8pt; }
+            .mode-split .off-pill { font-size: 6.6pt; padding: 2px 6px; }
+            .leave-cell {
+              background: #ffedd5 !important;
+              padding: 1.5px 0.6px !important;
+            }
+            .leave-pill {
+              display: inline-block;
+              max-width: 96%;
+              padding: 1px 2px;
+              border-radius: 3px;
+              background: rgba(255, 255, 255, 0.92);
+              border: 0.8px solid #fb923c;
+              color: #9a3412;
+              font-weight: 900;
+              font-size: 4.1pt;
+              line-height: 1.08;
+              white-space: normal;
+              word-break: break-word;
+            }
+            .mode-split .leave-pill { font-size: 5.4pt; padding: 1.8px 3.5px; }
+            .f-leave { font-size: 4.4pt; color: #c2410c; font-weight: 900; line-height: 1.05; margin-top: 0.5px; }
 
             .shift-cell {
-              padding: 1px 0.4px !important;
-              line-height: 1.05;
+              padding: 1.5px 0.6px !important;
+              line-height: 1.08;
             }
             .shift-cell.short-day {
-              box-shadow: inset 0 0 0 1.1px rgba(8, 145, 178, 0.75);
+              box-shadow: inset 0 0 0 1.15px rgba(8, 145, 178, 0.78);
+            }
+            .shift-cell.long12-day {
+              box-shadow: inset 0 0 0 1.15px rgba(109, 40, 217, 0.7);
             }
             .shift-time {
-              font-size: 4.85pt;
+              font-size: 5.3pt;
               font-weight: 900;
-              letter-spacing: -0.25px;
+              letter-spacing: -0.2px;
               white-space: nowrap;
+            }
+            .mode-split .shift-time { font-size: 7.2pt; letter-spacing: -0.05px; }
+            .shift-meta-row {
+              display: flex;
+              flex-wrap: wrap;
+              align-items: center;
+              justify-content: center;
+              gap: 1.5px;
+              margin-top: 1px;
             }
             .long12-badge {
               display: inline-block;
-              font-size: 3.9pt;
+              font-size: 4.1pt;
               font-weight: 900;
               background: #6d28d9;
               color: #ffffff;
-              padding: 0 2px;
+              padding: 0.4px 2.2px;
               border-radius: 2px;
               line-height: 1.15;
-              margin-top: 0.5px;
             }
+            .short-badge {
+              display: inline-block;
+              font-size: 4.2pt;
+              font-weight: 900;
+              line-height: 1.15;
+              padding: 0.4px 2.2px;
+              border-radius: 2px;
+              background: #0e7490;
+              color: #ffffff;
+            }
+            .mode-split .short-badge, .mode-split .long12-badge { font-size: 5.2pt; padding: 0.5px 3px; }
+            .cell-loc {
+              display: inline-block;
+              max-width: 96%;
+              font-size: 4.6pt;
+              font-weight: 900;
+              line-height: 1.1;
+              padding: 0.4px 2.2px;
+              border-radius: 2px;
+              background: rgba(255, 255, 255, 0.88);
+              border: 0.5px solid rgba(15, 23, 42, 0.16);
+              color: #0f172a;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
+            }
+            .mode-split .cell-loc { font-size: 5.4pt; padding: 0.5px 3px; }
             .gen-cell {
               background: #f0fdfa !important;
               color: #134e4a !important;
               border-color: #99f6e4 !important;
             }
             .gen-unit { color: #0f766e !important; }
-            .gen-loc { color: #0f766e !important; font-weight: 900; }
+            .gen-loc {
+              color: #0f766e !important;
+              border-color: rgba(13, 148, 136, 0.35) !important;
+            }
             .gen-tag {
               display: inline-block;
-              font-size: 4.2pt;
+              font-size: 4.4pt;
               font-weight: 900;
               background: #0d9488;
               color: #ffffff;
-              padding: 0 2.5px;
-              border-radius: 2px;
-              margin-inline-start: 2px;
-              vertical-align: middle;
+              padding: 0.5px 3px;
+              border-radius: 2.5px;
+              flex-shrink: 0;
+              line-height: 1.15;
             }
-            .f-split { font-size: 4.1pt; font-weight: 800; color: #0f766e; line-height: 1; }
-            .mode-split .shift-time { font-size: 6.8pt; letter-spacing: -0.1px; }
-            .short-badge {
-              display: inline-block;
-              font-size: 4.2pt;
-              font-weight: 900;
-              line-height: 1;
-              margin-top: 1px;
-              padding: 0.5px 2px;
-              border-radius: 2px;
-              background: rgba(15, 23, 42, 0.1);
-            }
-            .mode-split .short-badge { font-size: 5.3pt; }
-            .cell-loc {
-              font-size: 4.9pt;
-              font-weight: 800;
-              opacity: 0.85;
-              white-space: nowrap;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              margin-top: 1px;
-            }
+            .f-split { font-size: 4.3pt; font-weight: 800; color: #0f766e; line-height: 1.05; margin-top: 0.5px; }
 
             /* Footer Row */
             .coverage-foot td {
               background: #f1f5f9;
-              border-top: 1.5px solid #334155 !important;
+              border-top: 1.8px solid #1e293b !important;
               font-weight: 900;
-              padding: 2px 1px;
-              line-height: 1.05;
+              padding: 3px 1px;
+              line-height: 1.1;
             }
-            .foot-label { text-align: start !important; padding-inline-start: 5px !important; font-size: 6pt; color: #0f172a; }
-            .foot-meta { font-size: 5.5pt; color: #334155; }
-            .fri-foot { background: #cbd5e1 !important; color: #475569; font-size: 5.5pt; }
-            .fri-foot-active { background: #fef3c7 !important; color: #92400e !important; border-top: 1.5px solid #d97706 !important; }
-            .f-fri { font-size: 6pt; color: #b45309; font-weight: 900; }
-            .f-fri-sub { font-size: 4.5pt; color: #92400e; font-weight: 800; }
-            .f-on { font-size: 6pt; color: #047857; font-weight: 900; }
-            .f-off { font-size: 4.7pt; color: #be123c; font-weight: 800; }
-            .mode-split .f-on, .mode-split .f-fri { font-size: 7.2pt; }
-            .mode-split .f-off, .mode-split .f-fri-sub { font-size: 5.6pt; }
+            .foot-label { text-align: start !important; padding-inline-start: 6px !important; font-size: 6.4pt; color: #0f172a; }
+            .foot-meta { font-size: 5.8pt; color: #334155; }
+            .fri-foot { background: #cbd5e1 !important; color: #475569; font-size: 5.8pt; }
+            .fri-foot-active { background: #fef3c7 !important; color: #92400e !important; border-top: 1.8px solid #d97706 !important; }
+            .f-fri { font-size: 6.4pt; color: #b45309; font-weight: 900; }
+            .f-fri-sub { font-size: 4.7pt; color: #92400e; font-weight: 800; }
+            .f-on { font-size: 6.5pt; color: #047857; font-weight: 900; }
+            .f-off { font-size: 4.9pt; color: #be123c; font-weight: 800; }
+            .mode-split .f-on, .mode-split .f-fri { font-size: 7.6pt; }
+            .mode-split .f-off, .mode-split .f-fri-sub { font-size: 5.9pt; }
 
             .notes-box {
               background: #fffbeb;
-              border: 0.8px solid #f59e0b;
-              border-radius: 4px;
-              padding: 3px 8px;
-              font-size: 6.4pt;
+              border: 0.9px solid #f59e0b;
+              border-radius: 5px;
+              padding: 4px 10px;
+              font-size: 6.6pt;
               color: #78350f;
-              line-height: 1.3;
-              margin-top: 2px;
+              line-height: 1.35;
+              margin-top: 3px;
             }
 
             .hosp-footer {
               margin-top: auto;
-              padding-top: 6px;
-              border-top: 0.8px solid #cbd5e1;
+              padding-top: 8px;
+              border-top: 0.9px solid #cbd5e1;
               display: flex;
               align-items: flex-end;
               justify-content: space-between;
-              gap: 16px;
+              gap: 18px;
             }
-            .sig-box { width: 150px; text-align: center; }
-            .sig-line { height: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 2px; }
-            .sig-label { font-size: 6.5pt; font-weight: 900; color: #0f172a; }
-            .footer-center { text-align: center; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-            .page-chip { font-size: 6pt; font-weight: 900; background: #e2e8f0; color: #0f172a; padding: 1px 7px; border-radius: 99px; }
-            .footer-note { font-size: 5.8pt; font-weight: 700; color: #64748b; }
+            .sig-box { width: 160px; text-align: center; }
+            .sig-line { height: 20px; border-bottom: 1.1px solid #1e293b; margin-bottom: 2.5px; }
+            .sig-label { font-size: 6.8pt; font-weight: 900; color: #0f172a; }
+            .footer-center { text-align: center; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2.5px; }
+            .page-chip { font-size: 6.2pt; font-weight: 900; background: #e2e8f0; color: #0f172a; padding: 1.5px 8px; border-radius: 99px; }
+            .footer-note { font-size: 6pt; font-weight: 700; color: #64748b; }
           </style>
         </head>
         <body>

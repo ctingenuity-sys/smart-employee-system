@@ -357,7 +357,7 @@ export function applyRebalanceActions(
                 status: swapTemplateShift.status,
                 location: swapOffLocation || a.targetModalityLabel,
             };
-            if (swapOffDate && entry.days[swapOffDate] && entry.days[swapOffDate].status !== 'off') {
+            if (swapOffDate && entry.days[swapOffDate] && entry.days[swapOffDate].status !== 'off' && entry.days[swapOffDate].status !== 'leave') {
                 entry.days[swapOffDate] = {
                     ...entry.days[swapOffDate],
                     hours: 0,
@@ -1081,7 +1081,7 @@ export function generateScheduleRebalancePlan(
                 const extDonor = input.extendedSchedule.entries
                     .map(entry => {
                         const dayAssign = entry.days[rep.date];
-                        if (!dayAssign || dayAssign.status === 'off') return null;
+                        if (!dayAssign || dayAssign.status === 'off' || dayAssign.status === 'leave') return null;
                         if (extUsedPerDay.has(`${entry.userId}:${rep.date}`)) return null;
                         const cat = inferStaffCategory({ userId: entry.userId, name: entry.name }, userLookup);
                         if (!isCompatibleCategory(cat, neededCat)) return null;

@@ -495,7 +495,7 @@ export const computeExistingExtendedUnitCoverage = (
     config.entries.forEach(entry => {
         const grp = config.groups.find(g => g.id === entry.initialGroupId);
         Object.entries(entry.days || {}).forEach(([dStr, assign]) => {
-            if (!assign || assign.status === 'off') return;
+            if (!assign || assign.status === 'off' || assign.status === 'leave') return;
             const slot = getSaudiWorkdaySlot(dStr);
             if (slot === -1) return;
             const assignLoc = normalizeUnitKey(assign.location || entry.defaultLocation || grp?.defaultLocation);
@@ -513,7 +513,7 @@ export const computeExistingExtendedUnitCoverage = (
     config.entries.forEach(entry => {
         const grp = config.groups.find(g => g.id === entry.initialGroupId);
         Object.entries(entry.days || {}).forEach(([dStr, assign]) => {
-            if (!assign || assign.status === 'off') return;
+            if (!assign || assign.status === 'off' || assign.status === 'leave') return;
             const slot = getSaudiWorkdaySlot(dStr);
             if (slot === -1) return;
             const assignLoc = normalizeUnitKey(assign.location || entry.defaultLocation || grp?.defaultLocation);

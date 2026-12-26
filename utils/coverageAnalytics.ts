@@ -11,7 +11,7 @@ import {
     User,
     VisualStaff,
 } from '../types';
-import { enumerateDateRange, getSaudiWorkdaySlot, toMinutes } from './extendedScheduleGenerator';
+import { enumerateDateRange, findUnavailabilityForDate, getSaudiWorkdaySlot, toMinutes } from './extendedScheduleGenerator';
 import { normalizeStaffName } from './staffUtils';
 
 export type StaffCategoryKey =
@@ -1196,6 +1196,23 @@ const getRawShiftsForDate = (
             const category = resolveStaffCategory(s.userId, s.name, location, source, userIndex);
             if (input.categoryFilter !== 'all' && category !== input.categoryFilter) return;
 
+            const activeLeave = findUnavailabilityForDate(
+                input.extendedSchedule?.unavailabilities,
+                { userId: s.userId, name: s.name },
+                dateStr
+            );
+            if (activeLeave) {
+                offStaff.push({
+                    staffKey: s.userId || normalizeStaffName(s.name),
+                    userId: s.userId,
+                    name: s.name,
+                    category,
+                    groupTitle: location,
+                    note: activeLeave.label || activeLeave.note || 'إجازة',
+                });
+                return;
+            }
+
             const effectiveFallback = inferFallbackTimeForColumn(location, s.shiftType, fallbackTime);
             const rawTime = s.time && s.time.trim() ? s.time : effectiveFallback;
             const parsed = parseCoverageShifts(rawTime);
@@ -1273,14 +1290,14 @@ const getRawShiftsForDate = (
                 const category = resolveStaffCategory(entry.userId, entry.name, loc, 'extended', userIndex);
                 if (input.categoryFilter !== 'all' && category !== input.categoryFilter) return;
 
-                if (assign.status === 'off') {
+                if (assign.status === 'off' || assign.status === 'leave') {
                     offStaff.push({
                         staffKey: entry.userId || normalizeStaffName(entry.name),
                         userId: entry.userId,
                         name: entry.name,
                         category,
                         groupTitle: assign.shiftTitle || grp?.title,
-                        note: assign.note,
+                        note: assign.status === 'leave' ? (assign.leaveLabel || assign.note || 'إجازة') : assign.note,
                     });
                     return;
                 }

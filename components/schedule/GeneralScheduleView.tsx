@@ -1,10 +1,11 @@
 
 import React, { useState } from 'react';
-import { ModalityColumn, CommonDuty } from '../../types';
+import { ModalityColumn, CommonDuty, ExtendedStaffUnavailability } from '../../types';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { getSoftStaffColor } from './scheduleColorUtils';
 import { GenderBadge, resolveUserGender } from './GenderIndicator';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { StaffLeaveInlineBadge } from './StaffUnavailabilityBar';
 
 // Solid, Fixed Colors for Headers to look professional and consistent
 const fixedHeaderColors = [
@@ -62,6 +63,7 @@ interface GeneralScheduleViewProps {
   onReorderColumns: (fromIndex: number, toIndex: number) => void;
   onAddDuty: () => void;
   onRemoveDuty: (index: number) => void;
+  unavailabilities?: ExtendedStaffUnavailability[];
 }
 
 const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({ 
@@ -87,7 +89,8 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
     onRemoveColumn,
     onReorderColumns,
     onAddDuty,
-    onRemoveDuty
+    onRemoveDuty,
+    unavailabilities = []
 }) => {
   const { language, dir } = useLanguage();
   const isAr = language === 'ar' || dir === 'rtl';
@@ -427,7 +430,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
         >
             {isEditing && column.staff.length === 0 && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-30 text-xs font-bold text-slate-400 uppercase tracking-widest print:hidden">
-                    Drop Staff Here
+                    {isAr ? 'اسحب الموظف هنا' : 'Drop Staff Here'}
                 </div>
             )}
 
@@ -476,7 +479,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                                 onChange={(e) => handleStaffChange(colIndex, staffIndex, 'name', e.target.value)}
                                 onMouseDown={(e) => e.stopPropagation()} 
                                 className="w-full bg-white border border-slate-200 rounded px-1 text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-blue-300 print:hidden font-oswald"
-                                placeholder="Name"
+                                placeholder={isAr ? 'الاسم' : 'Name'}
                             />
                             {staffGender && (
                                 <GenderBadge gender={staffGender} variant="mini" isAr={true} className="shrink-0 print:hidden" />
@@ -549,6 +552,17 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                              FROM {formatDate(staff.startDate)} TO {formatDate(staff.endDate)}
                          </div>
                      )}
+                     <div className="mt-1 flex justify-center w-full">
+                         <StaffLeaveInlineBadge
+                             unavailabilities={unavailabilities}
+                             userId={staff.userId}
+                             name={staff.name}
+                             rangeStart={staff.startDate || globalStartDate || undefined}
+                             rangeEnd={staff.endDate || globalEndDate || undefined}
+                             publishMonth={publishMonth}
+                             compact
+                         />
+                     </div>
                 </div>
                 
                 {/* --- EDITING EXTRA FIELDS (Time, Note, Start, End) --- */}
@@ -556,7 +570,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                     <div className="flex flex-col w-full gap-1 mt-1 print:hidden">
                         <div className="flex gap-1">
                             <input 
-                                placeholder="Time"
+                                placeholder={isAr ? 'الوقت' : 'Time'}
                                 value={staff.time || ''} 
                                 onChange={(e) => handleStaffChange(colIndex, staffIndex, 'time', e.target.value)}
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -568,17 +582,17 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                                 onMouseDown={(e) => e.stopPropagation()}
                                 className="w-1/2 text-xs text-slate-500 bg-white border border-slate-200 rounded px-1 focus:outline-none"
                             >
-                                <option value="">Type</option>
-                                <option value="morning">Morning</option>
-                                <option value="evening">Evening</option>
-                                <option value="night">Night</option>
-                                <option value="broken">Broken</option>
-                                <option value="high_broken">High Broken</option>
-                                <option value="long_duty">Long Duty</option> {/* تم التغيير هنا */}
+                                <option value="">{isAr ? 'النوع' : 'Type'}</option>
+                                <option value="morning">{isAr ? 'صباحي' : 'Morning'}</option>
+                                <option value="evening">{isAr ? 'مسائي' : 'Evening'}</option>
+                                <option value="night">{isAr ? 'ليلي' : 'Night'}</option>
+                                <option value="broken">{isAr ? 'مقسم' : 'Broken'}</option>
+                                <option value="high_broken">{isAr ? 'مقسم طويل' : 'High Broken'}</option>
+                                <option value="long_duty">{isAr ? 'دوام طويل' : 'Long Duty'}</option>
                             </select>
                         </div>
                         <input 
-                            placeholder="Note (e.g. 4PM-12AM)"
+                            placeholder={isAr ? 'ملاحظة (مثال: 4م-12ص)' : 'Note (e.g. 4PM-12AM)'}
                             value={staff.note || ''} 
                             onChange={(e) => handleStaffChange(colIndex, staffIndex, 'note', e.target.value)}
                             onMouseDown={(e) => e.stopPropagation()}
@@ -587,7 +601,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                         <div className="flex gap-1">
                             <input 
                                 type="date"
-                                title="Start Date Override"
+                                title={isAr ? 'تخصيص تاريخ البداية' : 'Start Date Override'}
                                 value={staff.startDate || ''}
                                 onChange={(e) => handleStaffChange(colIndex, staffIndex, 'startDate', e.target.value)}
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -595,7 +609,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                             />
                             <input 
                                 type="date"
-                                title="End Date Override"
+                                title={isAr ? 'تخصيص تاريخ النهاية' : 'End Date Override'}
                                 value={staff.endDate || ''}
                                 onChange={(e) => handleStaffChange(colIndex, staffIndex, 'endDate', e.target.value)}
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -680,7 +694,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); addStaff(colIndex); }}
                 className="w-full py-2 border-2 border-dashed border-slate-200 rounded-lg text-slate-400 flex items-center justify-center gap-1 hover:border-blue-300 hover:text-blue-500 transition-colors text-xs font-medium uppercase tracking-wide z-20 relative print:hidden"
                 >
-                    <i className="fas fa-plus"></i> Add Staff
+                    <i className="fas fa-plus"></i> {isAr ? 'إضافة موظف' : 'Add Staff'}
                 </button>
             )}
         </div>
@@ -728,12 +742,12 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
 
       {/* Title Input (Local, but updates shared state) */}
       <div className="print:hidden mb-4">
-          <label className="text-[10px] uppercase font-bold text-slate-400 mb-1 block">Schedule Title</label>
+          <label className="text-[10px] uppercase font-bold text-slate-400 mb-1 block">{isAr ? 'عنوان الجدول' : 'Schedule Title'}</label>
           <input 
               value={scheduleNote}
               onChange={e => setScheduleNote(e.target.value)}
               className="bg-white text-slate-800 px-4 py-3 rounded-xl border border-slate-200 text-lg font-black w-full outline-none focus:ring-2 focus:ring-blue-100 shadow-sm"
-              placeholder="e.g. FEBRUARY 2026 - GENERAL DUTY"
+              placeholder={isAr ? 'مثال: FEBRUARY 2026 - GENERAL DUTY' : 'e.g. FEBRUARY 2026 - GENERAL DUTY'}
           />
       </div>
 
@@ -780,41 +794,41 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
           if (totalMorning > 0 || totalEvening > 0 || totalNight > 0 || totalBroken > 0 || totalHighBroken > 0 || totalLongDuty > 0) {
               return (
                   <div className="flex flex-wrap items-center justify-center gap-4 mb-4 bg-slate-50 border border-slate-200 p-3 rounded-xl shadow-sm print:hidden">
-                      <span className="font-bold text-slate-600 uppercase text-xs tracking-wider mr-2">Total Shifts:</span>
+                      <span className="font-bold text-slate-600 uppercase text-xs tracking-wider mr-2">{isAr ? 'إجمالي الشفتات:' : 'Total Shifts:'}</span>
                       {totalMorning > 0 && (
                           <div className="flex items-center gap-2 bg-amber-50 text-amber-700 px-3 py-1.5 rounded-lg border border-amber-200 print:bg-white print:border-none print:p-0 print:text-black">
                               <i className="fas fa-sun text-amber-500"></i>
-                              <span className="font-bold text-sm print:text-xs">Morning: {totalMorning}</span>
+                              <span className="font-bold text-sm print:text-xs">{isAr ? 'صباحي' : 'Morning'}: {totalMorning}</span>
                           </div>
                       )}
                       {totalEvening > 0 && (
                           <div className="flex items-center gap-2 bg-orange-50 text-orange-700 px-3 py-1.5 rounded-lg border border-orange-200 print:bg-white print:border-none print:p-0 print:text-black">
                               <i className="fas fa-cloud-sun text-orange-500"></i>
-                              <span className="font-bold text-sm print:text-xs">Evening: {totalEvening}</span>
+                              <span className="font-bold text-sm print:text-xs">{isAr ? 'مسائي' : 'Evening'}: {totalEvening}</span>
                           </div>
                       )}
                       {totalNight > 0 && (
                           <div className="flex items-center gap-2 bg-indigo-50 text-indigo-700 px-3 py-1.5 rounded-lg border border-indigo-200 print:bg-white print:border-none print:p-0 print:text-black">
                               <i className="fas fa-moon text-indigo-500"></i>
-                              <span className="font-bold text-sm print:text-xs">Night: {totalNight}</span>
+                              <span className="font-bold text-sm print:text-xs">{isAr ? 'ليلي' : 'Night'}: {totalNight}</span>
                           </div>
                       )}
                       {totalBroken > 0 && (
                           <div className="flex items-center gap-2 bg-red-50 text-red-700 px-3 py-1.5 rounded-lg border border-red-200 print:bg-white print:border-none print:p-0 print:text-black">
                               <i className="fas fa-unlink text-red-500"></i>
-                              <span className="font-bold text-sm print:text-xs">Broken: {totalBroken}</span>
+                              <span className="font-bold text-sm print:text-xs">{isAr ? 'مقسم' : 'Broken'}: {totalBroken}</span>
                           </div>
                       )}
                       {totalHighBroken > 0 && (
                           <div className="flex items-center gap-2 bg-red-100 text-red-800 px-3 py-1.5 rounded-lg border border-red-300 print:bg-white print:border-none print:p-0 print:text-black">
                               <i className="fas fa-bolt text-red-700"></i>
-                              <span className="font-bold text-sm print:text-xs">High Broken: {totalHighBroken}</span>
+                              <span className="font-bold text-sm print:text-xs">{isAr ? 'مقسم طويل' : 'High Broken'}: {totalHighBroken}</span>
                           </div>
                       )}
                       {totalLongDuty > 0 && (
                           <div className="flex items-center gap-2 bg-green-50 text-green-700 px-3 py-1.5 rounded-lg border border-green-200 print:bg-white print:border-none print:p-0 print:text-black">
                               <i className="fas fa-minus text-green-500"></i>
-                              <span className="font-bold text-sm print:text-xs">Straight: {totalLongDuty}</span>
+                              <span className="font-bold text-sm print:text-xs">{isAr ? 'دوام طويل' : 'Straight'}: {totalLongDuty}</span>
                           </div>
                       )}
                   </div>
@@ -846,7 +860,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                 <div className="bg-white p-4 rounded-full shadow-sm">
                     <i className="fas fa-plus-circle text-3xl"></i>
                 </div>
-                <span className="font-bold text-lg">Add New Department</span>
+                <span className="font-bold text-lg">{isAr ? 'إضافة قسم جديد' : 'Add New Department'}</span>
             </button>
         )}
       </div>
@@ -938,7 +952,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                                             value={s.name}
                                             onChange={(e) => handleDutyStaffChange(dutyIndex, sIndex, 'name', e.target.value)}
                                             className="px-2 py-1 rounded text-sm w-full outline-none bg-transparent font-bold font-oswald"
-                                            placeholder="Name"
+                                            placeholder={isAr ? 'الاسم' : 'Name'}
                                         />
                                         {dutyGender && (
                                             <GenderBadge gender={dutyGender} variant="mini" isAr={true} className="shrink-0 print:hidden" />
@@ -955,29 +969,38 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                                         )}
                                         <button onClick={() => removeDutyStaff(dutyIndex, sIndex)} className="text-red-400 hover:text-red-600"><i className="fas fa-times"></i></button>
                                     </div>
+                                    <StaffLeaveInlineBadge
+                                        unavailabilities={unavailabilities}
+                                        userId={s.userId}
+                                        name={s.name}
+                                        rangeStart={s.startDate || globalStartDate || undefined}
+                                        rangeEnd={s.endDate || globalEndDate || undefined}
+                                        publishMonth={publishMonth}
+                                        compact
+                                    />
                                     <div className="flex gap-1">
                                         <input 
                                             value={s.time || ''}
                                             onChange={(e) => handleDutyStaffChange(dutyIndex, sIndex, 'time', e.target.value)}
                                             className="px-2 py-1 rounded text-xs w-1/2 outline-none bg-slate-50 border border-slate-100 text-slate-500"
-                                            placeholder="Time"
+                                            placeholder={isAr ? 'الوقت' : 'Time'}
                                         />
                                         <select
                                             value={s.shiftType || ''}
                                             onChange={(e) => handleDutyStaffChange(dutyIndex, sIndex, 'shiftType', e.target.value)}
                                             className="px-2 py-1 rounded text-xs w-1/2 outline-none bg-slate-50 border border-slate-100 text-slate-500"
                                         >
-                                            <option value="">Type</option>
-                                            <option value="morning">Morning</option>
-                                            <option value="evening">Evening</option>
-                                            <option value="night">Night</option>
+                                            <option value="">{isAr ? 'النوع' : 'Type'}</option>
+                                            <option value="morning">{isAr ? 'صباحي' : 'Morning'}</option>
+                                            <option value="evening">{isAr ? 'مسائي' : 'Evening'}</option>
+                                            <option value="night">{isAr ? 'ليلي' : 'Night'}</option>
                                         </select>
                                     </div>
                                     <input 
                                         value={s.note || ''}
                                         onChange={(e) => handleDutyStaffChange(dutyIndex, sIndex, 'note', e.target.value)}
                                         className="px-2 py-1 rounded text-xs w-full outline-none bg-amber-50 border border-amber-100 text-amber-700"
-                                        placeholder="Note"
+                                        placeholder={isAr ? 'ملاحظة' : 'Note'}
                                     />
                                     <div className="flex gap-1">
                                         <input 
@@ -1073,6 +1096,17 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                                     </div>
                                     {s.time && <span className="text-[11px] bg-white/50 px-1 py-0 rounded mt-1 font-mono border border-black/5" dir="ltr">{s.time}</span>}
                                     {s.note && <span className="text-[10px] text-amber-800 bg-amber-100 px-1 py-0.5 rounded mt-1 w-full italic">{s.note}</span>}
+                                    <div className="mt-1">
+                                        <StaffLeaveInlineBadge
+                                            unavailabilities={unavailabilities}
+                                            userId={s.userId}
+                                            name={s.name}
+                                            rangeStart={s.startDate || globalStartDate || undefined}
+                                            rangeEnd={s.endDate || globalEndDate || undefined}
+                                            publishMonth={publishMonth}
+                                            compact
+                                        />
+                                    </div>
                                 </div>
                             )}
                             
@@ -1097,13 +1131,24 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
                                         FROM {formatDate(s.startDate)} TO {formatDate(s.endDate)}
                                     </div>
                                 )}
+                                <div className="mt-0.5">
+                                    <StaffLeaveInlineBadge
+                                        unavailabilities={unavailabilities}
+                                        userId={s.userId}
+                                        name={s.name}
+                                        rangeStart={s.startDate || globalStartDate || undefined}
+                                        rangeEnd={s.endDate || globalEndDate || undefined}
+                                        publishMonth={publishMonth}
+                                        compact
+                                    />
+                                </div>
                             </div>
                         </div>
                     );
                 })}
                 {isEditing && (
                     <button onClick={() => addDutyStaff(dutyIndex)} className="bg-blue-50 text-blue-600 px-3 py-1 rounded-full text-xs font-bold border border-blue-200 hover:bg-blue-100 uppercase h-fit self-center transition-colors print:hidden">
-                        + Add
+                        {isAr ? '+ إضافة' : '+ Add'}
                     </button>
                 )}
             </div>
@@ -1113,7 +1158,7 @@ const GeneralScheduleView: React.FC<GeneralScheduleViewProps> = ({
         {isEditing && (
             <button onClick={onAddDuty} className="col-span-1 lg:col-span-1 border-2 border-dashed border-slate-300 rounded-3xl p-6 flex flex-col items-center justify-center text-slate-400 hover:text-blue-500 hover:border-blue-400 hover:bg-slate-50 transition-all cursor-pointer min-h-[150px] print:hidden">
                 <i className="fas fa-plus-circle text-3xl mb-2"></i>
-                <span className="font-bold uppercase tracking-wider">Add New Duty Section</span>
+                <span className="font-bold uppercase tracking-wider">{isAr ? 'إضافة قسم مهام جديدة' : 'Add New Duty Section'}</span>
             </button>
         )}
       </div>

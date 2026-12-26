@@ -3,9 +3,11 @@ import {
     ExtendedScheduleStaffEntry,
     ExtendedShiftGroup,
     ExtendedDayAssignment,
+    ExtendedStaffUnavailability,
     ExtendedTrimMode,
     User,
 } from '../types';
+import { normalizeStaffName } from './staffUtils';
 
 export const DEFAULT_EXTENDED_GROUPS: ExtendedShiftGroup[] = [
     {
@@ -52,7 +54,132 @@ export const createDefaultExtendedSchedule = (startDate = '', endDate = ''): Ext
     autoRotateShortDay: true,
     groups: DEFAULT_EXTENDED_GROUPS.map(g => ({ ...g, staffIds: [], staffMeta: {} })),
     entries: [],
+    unavailabilities: [],
 });
+
+export const findUnavailabilityForDate = (
+    unavailabilities: ExtendedStaffUnavailability[] | undefined,
+    staff: { userId?: string; name?: string },
+    dateStr: string
+): ExtendedStaffUnavailability | undefined => {
+    if (!Array.isArray(unavailabilities) || unavailabilities.length === 0 || !dateStr) {
+        return undefined;
+    }
+    const normStaffName = normalizeStaffName(staff.name || '');
+    return unavailabilities.find(u => {
+        if (!u.startDate || !u.endDate) return false;
+        if (dateStr < u.startDate || dateStr > u.endDate) return false;
+        if (staff.userId && u.userId && staff.userId === u.userId) return true;
+        if (normStaffName && u.staffName && normalizeStaffName(u.staffName) === normStaffName) {
+            return true;
+        }
+        return false;
+    });
+};
+
+export const countUnavailabilityDays = (startDate: string, endDate: string): number => {
+    if (!startDate || !endDate || startDate > endDate) return 0;
+    const s = new Date(`${startDate}T12:00:00`).getTime();
+    const e = new Date(`${endDate}T12:00:00`).getTime();
+    if (isNaN(s) || isNaN(e) || e < s) return 0;
+    return Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1;
+};
+
+export const formatShortLeaveDate = (dateStr: string): string => {
+    if (!dateStr || dateStr.length < 10) return dateStr || '';
+    return `${dateStr.slice(8, 10)}/${dateStr.slice(5, 7)}`;
+};
+
+export const getOverlappingUnavailabilities = (
+    unavailabilities: ExtendedStaffUnavailability[] | undefined,
+    staff: { userId?: string; name?: string },
+    rangeStart?: string,
+    rangeEnd?: string
+): ExtendedStaffUnavailability[] => {
+    if (!Array.isArray(unavailabilities) || unavailabilities.length === 0) return [];
+    const normStaffName = normalizeStaffName(staff.name || '');
+    return unavailabilities.filter(u => {
+        if (!u.startDate || !u.endDate) return false;
+        const matchesPerson =
+            (staff.userId && u.userId && staff.userId === u.userId) ||
+            Boolean(normStaffName && u.staffName && normalizeStaffName(u.staffName) === normStaffName);
+        if (!matchesPerson) return false;
+        if (rangeStart && u.endDate < rangeStart) return false;
+        if (rangeEnd && u.startDate > rangeEnd) return false;
+        return true;
+    });
+};
+
+export const getMonthBoundsFromYYYYMM = (ym?: string): { start: string; end: string } => {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return { start: '', end: '' };
+    const [yStr, mStr] = ym.split('-');
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    const lastDay = new Date(y, m, 0).getDate();
+    return {
+        start: `${yStr}-${mStr}-01`,
+        end: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`,
+    };
+};
+
+export const parseFlexibleISODate = (raw?: string): string | undefined => {
+    if (!raw) return undefined;
+    const trimmed = raw.trim();
+    const isoMatch = trimmed.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoMatch) {
+        return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+    }
+    const dmyMatch = trimmed.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (dmyMatch) {
+        return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+    }
+    return undefined;
+};
+
+const BILINGUAL_LEAVE_LABELS: Array<{ patterns: string[]; display: string }> = [
+    {
+        patterns: ['إجازة سنوية', 'اجازة سنوية', 'annual leave', 'annual', 'vacation', 'إجازة اعتيادية', 'اجازة اعتيادية'],
+        display: 'إجازة سنوية / Annual Leave',
+    },
+    {
+        patterns: ['إجازة مرضية', 'اجازة مرضية', 'sick leave', 'sick', 'سكليف'],
+        display: 'إجازة مرضية / Sick Leave',
+    },
+    {
+        patterns: ['إجازة طارئة', 'اجازة طارئة', 'emergency leave', 'emergency'],
+        display: 'إجازة طارئة / Emergency Leave',
+    },
+    {
+        patterns: ['إجازة رسمية', 'اجازة رسمية', 'official leave'],
+        display: 'إجازة رسمية / Official Leave',
+    },
+    {
+        patterns: ['غير متاح', 'unavailable', 'not available'],
+        display: 'غير متاح / Unavailable',
+    },
+    {
+        patterns: ['دورة / مهمة', 'دورة', 'مهمة', 'مأمورية', 'training / mission', 'training', 'mission'],
+        display: 'دورة / مهمة (Training / Mission)',
+    },
+    {
+        patterns: ['إجازة', 'اجازة', 'leave'],
+        display: 'إجازة / Leave',
+    },
+];
+
+export const formatBilingualLeaveLabel = (label?: string): string => {
+    const raw = (label || '').trim();
+    if (!raw) return 'إجازة / Leave';
+    const hasAr = /[\u0600-\u06FF]/.test(raw);
+    const hasEn = /[A-Za-z]/.test(raw);
+    // If already contains both Arabic & English, keep as-is
+    if (hasAr && hasEn) return raw;
+    const norm = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+    for (const entry of BILINGUAL_LEAVE_LABELS) {
+        if (entry.patterns.includes(norm)) return entry.display;
+    }
+    return raw;
+};
 
 export const toMinutes = (hhmm: string): number => {
     if (!hhmm || !hhmm.includes(':')) return 0;
@@ -152,57 +279,104 @@ const getWorkWeekIndex = (dateStr: string, firstDateStr: string): number => {
     return Math.max(0, Math.floor(diffDays / 7));
 };
 
-/**
- * Allocates balanced weekday OFF slots [0..5] across all staff in all groups so that:
- * 1) Members of the same group are spread as far apart as possible (never 2 Dawn staff off together).
- * 2) Total OFF count per day across all groups is evenly balanced (~2/day for 12 staff).
- */
-const computeBalancedBaseSlots = (groups: ExtendedShiftGroup[]): Map<string, number> => {
-    const slotMap = new Map<string, number>();
-    const globalLoad = [0, 0, 0, 0, 0, 0];
+interface BalancedSlotPair {
+    offSlot: number;
+    shortSlot: number;
+}
 
-    // Process smallest groups first so critical small shifts (e.g. 2 Dawn) claim maximally spaced days first,
-    // or largest/smallest cleanly - smallest first ensures Dawn (2) never collides and fills gaps cleanly.
+/**
+ * Computes balanced, conflict-free weekday (OFF, SHORT) slot pairs [0..5] (Sat–Thu) across all staff:
+ * 1) Members of the same group are spread maximally apart for OFF days (never 2 Dawn staff OFF together).
+ * 2) A teammate's 8h SHORT day NEVER collides with another teammate's OFF day in the same group
+ *    whenever free days exist (e.g., for 2-person or 3-person groups, zero blackout/double-reduced hours!).
+ * 3) Global OFF and SHORT counts are balanced evenly across all 6 workdays.
+ */
+const computeBalancedRotationSlots = (groups: ExtendedShiftGroup[]): Map<string, BalancedSlotPair> => {
+    const slotMap = new Map<string, BalancedSlotPair>();
+    const globalOffLoad = [0, 0, 0, 0, 0, 0];
+    const globalShortLoad = [0, 0, 0, 0, 0, 0];
+
+    // Process smallest groups first so critical small shifts (e.g. 2 Dawn, 3 Morning) claim clean non-colliding days first.
     const sortedGroups = [...groups].sort((a, b) => a.staffIds.length - b.staffIds.length);
+
+    const circularDist = (a: number, b: number) => {
+        const diff = Math.abs(a - b);
+        return Math.min(diff, 6 - diff);
+    };
 
     for (const grp of sortedGroups) {
         const count = grp.staffIds.length;
         if (count === 0) continue;
 
-        const groupLoad = [0, 0, 0, 0, 0, 0];
-        // Pick the best starting offset that minimizes globalLoad on evenly-spaced ideal slots
-        let bestOffset = 0;
-        let bestScore = Infinity;
+        const groupOffLoad = [0, 0, 0, 0, 0, 0];
+        const groupShortLoad = [0, 0, 0, 0, 0, 0];
+        const assignedOffs: Array<{ uid: string; offSlot: number }> = [];
 
+        // Step A: Pick best starting offset that minimizes global OFF crowding on evenly spaced slots
+        let bestOffset = 0;
+        let bestOffsetScore = Infinity;
         for (let offset = 0; offset < 6; offset++) {
             let score = 0;
             for (let i = 0; i < count; i++) {
                 const candidate = (offset + Math.floor((i * 6) / count)) % 6;
-                score += globalLoad[candidate] * 10;
+                score += globalOffLoad[candidate] * 1000 + globalShortLoad[candidate] * 25;
             }
-            if (score < bestScore) {
-                bestScore = score;
+            if (score < bestOffsetScore) {
+                bestOffsetScore = score;
                 bestOffset = offset;
             }
         }
 
+        // Assign OFF slot per employee in group
         grp.staffIds.forEach((uid, i) => {
             const ideal = (bestOffset + Math.floor((i * 6) / count)) % 6;
-            // Verify lowest combined load (group collision penalty 1000 + global load)
             let chosen = ideal;
-            let bestCombined = Infinity;
-            for (let step = 0; step < 6; step++) {
-                const slot = (ideal + step) % 6;
-                const combined = groupLoad[slot] * 1000 + globalLoad[slot] * 10;
-                if (combined < bestCombined) {
-                    bestCombined = combined;
+            let bestCost = Infinity;
+            for (let slot = 0; slot < 6; slot++) {
+                const cost =
+                    groupOffLoad[slot] * 100000 +
+                    globalOffLoad[slot] * 1000 +
+                    globalShortLoad[slot] * 25 +
+                    circularDist(slot, ideal) * 2;
+                if (cost < bestCost) {
+                    bestCost = cost;
                     chosen = slot;
                 }
             }
-            groupLoad[chosen]++;
-            globalLoad[chosen]++;
-            slotMap.set(uid, chosen);
+            groupOffLoad[chosen]++;
+            globalOffLoad[chosen]++;
+            assignedOffs.push({ uid, offSlot: chosen });
         });
+
+        // Step B: Assign SHORT (8h) slot per employee in group avoiding:
+        //  - own OFF day (impossible)
+        //  - any teammate's OFF day in the same group (critical!)
+        //  - another teammate's SHORT day in the same group
+        //  - globally crowded OFF / SHORT days
+        // Prefer distance 2–3 from own OFF day for balanced personal rest.
+        for (const item of assignedOffs) {
+            let chosenShort = (item.offSlot + 1) % 6;
+            let bestCost = Infinity;
+            for (let slot = 0; slot < 6; slot++) {
+                if (slot === item.offSlot) continue;
+                const distFromOwnOff = circularDist(slot, item.offSlot);
+                // Prefer mid-week rest balance (dist 2 or 3 slightly cheaper than adjacent 1)
+                const distPenalty = distFromOwnOff === 1 ? 8 : distFromOwnOff === 2 ? 2 : 0;
+                const cost =
+                    groupOffLoad[slot] * 100000 +
+                    groupShortLoad[slot] * 10000 +
+                    globalOffLoad[slot] * 200 +
+                    globalShortLoad[slot] * 100 +
+                    distPenalty;
+                if (cost < bestCost) {
+                    bestCost = cost;
+                    chosenShort = slot;
+                }
+            }
+            groupShortLoad[chosenShort]++;
+            globalShortLoad[chosenShort]++;
+            slotMap.set(item.uid, { offSlot: item.offSlot, shortSlot: chosenShort });
+        }
     }
 
     return slotMap;
@@ -265,7 +439,7 @@ export const generateExtendedRotationSchedule = (
         };
     }
 
-    const baseOffSlots = computeBalancedBaseSlots(config.groups);
+    const balancedSlots = computeBalancedRotationSlots(config.groups);
 
     // Build group-capacity buckets for optional weekly group rotation
     const groupBucketOrder: ExtendedShiftGroup[] = [];
@@ -280,7 +454,10 @@ export const generateExtendedRotationSchedule = (
 
     const entries: ExtendedScheduleStaffEntry[] = roster.map((person, rosterIdx) => {
         const days: Record<string, ExtendedDayAssignment> = {};
-        const baseSlot = baseOffSlots.get(person.userId) ?? (rosterIdx % 6);
+        const pair = balancedSlots.get(person.userId) ?? {
+            offSlot: rosterIdx % 6,
+            shortSlot: (rosterIdx + 1) % 6,
+        };
 
         allDates.forEach(dateStr => {
             const slot = getSaudiWorkdaySlot(dateStr);
@@ -296,20 +473,22 @@ export const generateExtendedRotationSchedule = (
                 config.groups.find(g => g.id === person.initialGroupId) || config.groups[0];
 
             if (config.rotateGroupsWeekly && groupBucketOrder.length === roster.length) {
-                // Shift smoothly across groups each week while preserving exact 4/6/2 counts
+                // Shift smoothly across groups each week while preserving exact group sizes
                 const stepSize = Math.max(1, Math.floor(roster.length / Math.max(1, config.groups.length)));
                 const rotatedIdx = (rosterIdx + weekIdx * stepSize) % groupBucketOrder.length;
                 activeGroup = groupBucketOrder[rotatedIdx] || activeGroup;
             }
 
             const offSlotForWeek = config.autoRotateOffDay
-                ? (baseSlot + weekIdx) % 6
-                : baseSlot;
+                ? (pair.offSlot + weekIdx) % 6
+                : pair.offSlot;
 
-            // Place the 8h short day 3 workday slots away from OFF day so rest and short day stay balanced
-            const shortSlotForWeek = config.autoRotateShortDay
-                ? (offSlotForWeek + 3) % 6
-                : (baseSlot + 3) % 6;
+            // Rotate the SHORT slot together with weekIdx so zero-collision relative spacing holds EVERY week!
+            const rawShortForWeek = config.autoRotateShortDay
+                ? (pair.shortSlot + weekIdx) % 6
+                : pair.shortSlot;
+            const shortSlotForWeek =
+                rawShortForWeek === offSlotForWeek ? (offSlotForWeek + 1) % 6 : rawShortForWeek;
 
             const effectiveTrim: ExtendedTrimMode =
                 activeGroup.trimPreference && activeGroup.trimPreference !== 'inherit'
@@ -318,8 +497,24 @@ export const generateExtendedRotationSchedule = (
 
             const dayLocation = (person.defaultLocation || activeGroup.defaultLocation || '').trim();
             const dayNote = (person.note || activeGroup.groupNote || '').trim();
+            const matchedUnavail = findUnavailabilityForDate(
+                config.unavailabilities,
+                { userId: person.userId, name: person.name },
+                dateStr
+            );
 
-            if (slot === offSlotForWeek) {
+            if (matchedUnavail) {
+                days[dateStr] = {
+                    shiftGroupId: activeGroup.id,
+                    shiftTitle: activeGroup.title,
+                    startTime: '',
+                    endTime: '',
+                    hours: 0,
+                    status: 'leave',
+                    leaveLabel: matchedUnavail.label || 'إجازة',
+                    note: matchedUnavail.note || matchedUnavail.label || 'إجازة / غير متاح',
+                };
+            } else if (slot === offSlotForWeek) {
                 days[dateStr] = {
                     shiftGroupId: activeGroup.id,
                     shiftTitle: activeGroup.title,

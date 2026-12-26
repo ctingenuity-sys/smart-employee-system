@@ -562,6 +562,9 @@ export interface SavedTemplate {
 
   // Extended 10h + Rotating OFF Schedule
   extendedSchedule?: ExtendedScheduleConfig;
+
+  // Shared Employee Leave / Unavailable Ranges across ALL schedules
+  staffUnavailabilities?: ExtendedStaffUnavailability[];
   
   // Department Support
 }
@@ -1032,9 +1035,20 @@ export interface ExtendedDayAssignment {
   startTime: string;
   endTime: string;
   hours: number;           // 10 | 8 | 0 (or custom)
-  status: 'work_10' | 'work_8' | 'off';
+  status: 'work_10' | 'work_8' | 'off' | 'leave';
   trimMode?: ExtendedTrimMode;
   location?: string;
+  note?: string;
+  leaveLabel?: string;
+}
+
+export interface ExtendedStaffUnavailability {
+  id: string;
+  userId?: string;
+  staffName: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  label: string;     // e.g. 'إجازة', 'غير متاح', 'إجازة سنوية', 'إجازة مرضية'
   note?: string;
 }
 
@@ -1060,5 +1074,6 @@ export interface ExtendedScheduleConfig {
   autoRotateShortDay: boolean;
   groups: ExtendedShiftGroup[];
   entries: ExtendedScheduleStaffEntry[];
+  unavailabilities?: ExtendedStaffUnavailability[];
 }
 

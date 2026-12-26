@@ -3,9 +3,9 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '../firebase';
 // @ts-ignore
 import { collection, addDoc, getDocs, Timestamp, query, where, writeBatch, doc, deleteDoc, updateDoc, orderBy, setDoc, getDoc } from 'firebase/firestore';
-import { ModalityColumn, CommonDuty, FridayScheduleRow, HolidayScheduleRow, SavedTemplate, User, Location, VisualStaff, DoctorScheduleRow, DoctorFridayRow, ScheduleColumn, DateException, Schedule, ExtendedScheduleConfig } from '../types';
+import { ModalityColumn, CommonDuty, FridayScheduleRow, HolidayScheduleRow, SavedTemplate, User, Location, VisualStaff, DoctorScheduleRow, DoctorFridayRow, ScheduleColumn, DateException, Schedule, ExtendedScheduleConfig, ExtendedStaffUnavailability } from '../types';
 import { isOperationalStaff } from '../utils/staffUtils';
-import { createDefaultExtendedSchedule, generateExtendedRotationSchedule, getSaudiWorkdaySlot } from '../utils/extendedScheduleGenerator';
+import { createDefaultExtendedSchedule, enumerateDateRange, generateExtendedRotationSchedule, getSaudiWorkdaySlot } from '../utils/extendedScheduleGenerator';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useDepartment } from '../contexts/DepartmentContext';
@@ -19,6 +19,7 @@ import ExceptionScheduleView from '../components/schedule/ExceptionScheduleView'
 import RamadanScheduleView from '../components/schedule/RamadanScheduleView';
 import ExtendedRotationScheduleView from '../components/schedule/ExtendedRotationScheduleView';
 import CoverageAnalyticsView from '../components/schedule/CoverageAnalyticsView';
+import StaffUnavailabilityBar from '../components/schedule/StaffUnavailabilityBar';
 import { DaySolutionApplyPayload } from '../components/schedule/ApplySolutionModal';
 import {
     applyRebalanceActions,
@@ -251,6 +252,60 @@ const ScheduleBuilder: React.FC = () => {
     const [generalData, setGeneralData] = useState<ModalityColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.generalData || getDefaultGeneralData());
     const [commonDuties, setCommonDuties] = useState<CommonDuty[]>(() => readSavedWorkspace(selectedDepartmentId)?.commonDuties || getDefaultCommonDuties());
     const [extendedSchedule, setExtendedSchedule] = useState<ExtendedScheduleConfig>(() => readSavedWorkspace(selectedDepartmentId)?.extendedSchedule || createDefaultExtendedSchedule());
+    const sharedUnavailabilities = useMemo(
+        () => (Array.isArray(extendedSchedule.unavailabilities) ? extendedSchedule.unavailabilities : []),
+        [extendedSchedule.unavailabilities]
+    );
+    const handleUpdateUnavailabilities = (nextList: ExtendedStaffUnavailability[], feedbackMsg?: string) => {
+        setExtendedSchedule(prev => {
+            const prevList = Array.isArray(prev.unavailabilities) ? prev.unavailabilities : [];
+            const removed = prevList.length > nextList.length;
+            const nextCfg: ExtendedScheduleConfig = { ...prev, unavailabilities: nextList };
+            const effStart = prev.startDate || globalStartDate;
+            const effEnd = prev.endDate || globalEndDate;
+
+            if (removed && prev.groups.some(g => g.staffIds.length > 0) && effStart && effEnd && effStart <= effEnd) {
+                return generateExtendedRotationSchedule(nextCfg, employees, effStart, effEnd);
+            }
+
+            // Stamp any newly added leave ranges directly onto matching Extended entries
+            const nextEntries = prev.entries.map(entry => {
+                const normEntry = (entry.name || '').trim().toLowerCase();
+                let changed = false;
+                const nextDays = { ...entry.days };
+                nextList.forEach(item => {
+                    const isNew = !prevList.some(p => p.id === item.id);
+                    if (!isNew) return;
+                    const normTarget = (item.staffName || '').trim().toLowerCase();
+                    const matches =
+                        (item.userId && entry.userId === item.userId) ||
+                        Boolean(normEntry && normTarget && normEntry === normTarget);
+                    if (!matches) return;
+                    enumerateDateRange(item.startDate, item.endDate).forEach(dStr => {
+                        if (getSaudiWorkdaySlot(dStr) === -1) return;
+                        const existing = nextDays[dStr];
+                        const grpId = existing?.shiftGroupId || entry.initialGroupId;
+                        const grp = prev.groups.find(g => g.id === grpId) || prev.groups[0];
+                        nextDays[dStr] = {
+                            shiftGroupId: grp?.id || grpId,
+                            shiftTitle: grp?.title || existing?.shiftTitle || '',
+                            startTime: '',
+                            endTime: '',
+                            hours: 0,
+                            status: 'leave',
+                            leaveLabel: item.label || 'إجازة',
+                            note: item.note || item.label || 'إجازة',
+                        };
+                        changed = true;
+                    });
+                });
+                return changed ? { ...entry, days: nextDays } : entry;
+            });
+
+            return { ...nextCfg, entries: nextEntries };
+        });
+        if (feedbackMsg) setToast({ msg: feedbackMsg, type: 'success' });
+    };
     const [ramadanData, setRamadanData] = useState<ModalityColumn[]>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanData || getDefaultRamadanData());
     const [ramadanCommonDuties, setRamadanCommonDuties] = useState<CommonDuty[]>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanCommonDuties || getDefaultRamadanCommonDuties());
     const [ramadanFridayData, setRamadanFridayData] = useState<FridayScheduleRow[]>(() => readSavedWorkspace(selectedDepartmentId)?.ramadanFridayData || []);
@@ -1167,6 +1222,7 @@ const ScheduleBuilder: React.FC = () => {
                 ramadanScheduleNote,
                 holidayScheduleNote,
                 extendedSchedule,
+                staffUnavailabilities: sharedUnavailabilities,
                 departmentId: selectedDepartmentId
             };
 
@@ -1237,9 +1293,16 @@ const ScheduleBuilder: React.FC = () => {
             if (loadedExt.title && loadedExt.title.includes('الورديات الممتدة') && (loadedExt.title.includes('أوف دوّار') || loadedExt.title.includes('الأوف الدوّار') || loadedExt.title.includes('أوف دوار'))) {
                 loadedExt.title = 'جدول الورديات الممتدة';
             }
+            if ((!loadedExt.unavailabilities || loadedExt.unavailabilities.length === 0) && Array.isArray(tpl.staffUnavailabilities) && tpl.staffUnavailabilities.length > 0) {
+                loadedExt.unavailabilities = JSON.parse(JSON.stringify(tpl.staffUnavailabilities));
+            }
             setExtendedSchedule(loadedExt);
         } else {
-            setExtendedSchedule(createDefaultExtendedSchedule(tpl.globalStartDate || '', tpl.globalEndDate || ''));
+            const freshExt = createDefaultExtendedSchedule(tpl.globalStartDate || '', tpl.globalEndDate || '');
+            if (Array.isArray(tpl.staffUnavailabilities) && tpl.staffUnavailabilities.length > 0) {
+                freshExt.unavailabilities = JSON.parse(JSON.stringify(tpl.staffUnavailabilities));
+            }
+            setExtendedSchedule(freshExt);
         }
     };
 
@@ -1455,6 +1518,7 @@ const ScheduleBuilder: React.FC = () => {
                 ramadanScheduleNote, 
                 holidayScheduleNote,
                 extendedSchedule: effectiveExtendedSchedule,
+                staffUnavailabilities: effectiveExtendedSchedule.unavailabilities || [],
                 publishedAt: Timestamp.now(),
                 departmentId: selectedDepartmentId
             };
@@ -2645,6 +2709,17 @@ const ScheduleBuilder: React.FC = () => {
                         </div>
                     )}
 
+                    {/* Global Employee Leave / Unavailability Bar — Available Across ALL Schedules */}
+                    <StaffUnavailabilityBar
+                        unavailabilities={sharedUnavailabilities}
+                        onChange={handleUpdateUnavailabilities}
+                        isEditing={isEditingVisual}
+                        allUsers={employees}
+                        rangeStart={visualSubTab === 'ramadan' ? (ramadanStartDate || globalStartDate) : globalStartDate}
+                        rangeEnd={visualSubTab === 'ramadan' ? (ramadanEndDate || globalEndDate) : globalEndDate}
+                        publishMonth={publishMonth}
+                    />
+
                     <div className="bg-white rounded-2xl shadow-xs border border-slate-200/80 p-5 min-h-[500px] print:shadow-none print:border-none print:p-0">
                         {isEditingVisual && visualSubTab !== 'general' && visualSubTab !== 'extended' && visualSubTab !== 'analytics' && visualSubTab !== 'exceptions' && visualSubTab !== 'ramadan' && (
                             <div className="mb-4 p-3 bg-slate-50 rounded-xl border border-dashed border-slate-300 flex items-center justify-between print:hidden">
@@ -2676,6 +2751,7 @@ const ScheduleBuilder: React.FC = () => {
                                 onAddDuty={() => setCommonDuties([...commonDuties, { section: 'New Duty', time: '', staff: [] }])}
                                 onRemoveDuty={(i) => setCommonDuties(commonDuties.filter((_, idx) => idx !== i))}
                                 locations={allLocations} allUsers={employees} searchTerm={searchTerm}
+                                unavailabilities={sharedUnavailabilities}
                             />
                         )}
 
@@ -2760,6 +2836,7 @@ const ScheduleBuilder: React.FC = () => {
                                 allUsers={employees}
                                 locations={allLocations}
                                 savedTemplates={savedTemplates}
+                                unavailabilities={sharedUnavailabilities}
                             />
                         )}
 
@@ -2774,6 +2851,7 @@ const ScheduleBuilder: React.FC = () => {
                                 onUpdateColumn={(idx, col) => handleUpdateColumn('friday', idx, col)}
                                 onRemoveColumn={(id) => handleRemoveColumn('friday', id)}
                                 searchTerm={searchTerm}
+                                unavailabilities={sharedUnavailabilities}
                             />
                         )}
                         {visualSubTab === 'holiday' && (
@@ -2787,7 +2865,8 @@ const ScheduleBuilder: React.FC = () => {
                                 onRemoveColumn={(id) => handleRemoveColumn('holiday', id)}
                                 searchTerm={searchTerm}
                                 scheduleNote={holidayScheduleNote} 
-                                setScheduleNote={setHolidayScheduleNote} 
+                                setScheduleNote={setHolidayScheduleNote}
+                                unavailabilities={sharedUnavailabilities}
                             />
                         )}
                         {visualSubTab === 'exceptions' && (
@@ -2798,6 +2877,7 @@ const ScheduleBuilder: React.FC = () => {
                                 allUsers={employees}
                                 locations={allLocations}
                                 savedTemplates={savedTemplates}
+                                unavailabilities={sharedUnavailabilities}
                             />
                         )}
                         {visualSubTab === 'doctor' && (
@@ -2819,6 +2899,7 @@ const ScheduleBuilder: React.FC = () => {
                                 setScheduleNote={setDoctorScheduleNote}
                                 globalStartDate={globalStartDate}
                                 globalEndDate={globalEndDate}
+                                unavailabilities={sharedUnavailabilities}
                             />
                         )}
                         {visualSubTab === 'doctor_friday' && (
@@ -2831,6 +2912,7 @@ const ScheduleBuilder: React.FC = () => {
                                 onUpdateColumn={(idx, col) => handleUpdateColumn('doctor_friday', idx, col)}
                                 onRemoveColumn={(id) => handleRemoveColumn('doctor_friday', id)}
                                 searchTerm={searchTerm}
+                                unavailabilities={sharedUnavailabilities}
                             />
                         )}
                     </div>

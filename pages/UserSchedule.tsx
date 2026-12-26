@@ -21,6 +21,7 @@ import DoctorFridayScheduleView from '../components/schedule/DoctorFridaySchedul
 import ExceptionScheduleView from '../components/schedule/ExceptionScheduleView';
 import RamadanScheduleView from '../components/schedule/RamadanScheduleView';
 import ExtendedRotationScheduleView from '../components/schedule/ExtendedRotationScheduleView';
+import StaffUnavailabilityBar from '../components/schedule/StaffUnavailabilityBar';
 
 // --- CONSTANTS & HELPERS ---
 const RAMADAN_RANGES = [
@@ -636,6 +637,11 @@ const translateKnownScheduleText = (text: string | undefined, isAr: boolean): st
         'الصباح الممتد (9ص - 7م)': 'Extended Morning (9AM - 7PM)',
         'المساء والليل (5م - 3ص)': 'Evening & Night (5PM - 3AM)',
         'الفجر والضحى (2ص - 12ظ)': 'Dawn & Midday (2AM - 12PM)',
+        'إجازة': 'Leave',
+        'إجازة سنوية': 'Annual Leave',
+        'إجازة مرضية': 'Sick Leave',
+        'غير متاح': 'Unavailable',
+        'دورة / مهمة': 'Training / Mission',
     };
     if (directMap[trimmed]) return directMap[trimmed];
     const reducedMatch = trimmed.match(/^يوم مخفض\s*\((\d+(?:\.\d+)?)س\)$/);
@@ -1458,9 +1464,21 @@ const UserSchedule: React.FC = () => {
         // Check if Ramadan or Extended Rotation data exists
         const hasRamadan = publishedData.ramadanData && publishedData.ramadanData.some((c: any) => c.staff.length > 0);
         const hasExtended = publishedData.extendedSchedule?.enabled && Array.isArray(publishedData.extendedSchedule?.entries) && publishedData.extendedSchedule.entries.length > 0;
+        const publishedUnavailabilities = publishedData.staffUnavailabilities || publishedData.extendedSchedule?.unavailabilities || [];
+        const effectivePublishMonth = publishedData.targetMonth || selectedMonth;
 
         return (
             <div className="space-y-12">
+                {publishedUnavailabilities.length > 0 && (
+                    <StaffUnavailabilityBar
+                        unavailabilities={publishedUnavailabilities}
+                        isEditing={false}
+                        allUsers={[]}
+                        rangeStart={publishedData.globalStartDate || undefined}
+                        rangeEnd={publishedData.globalEndDate || undefined}
+                        publishMonth={effectivePublishMonth}
+                    />
+                )}
                 
                 {/* 1. GENERAL DUTY */}
                 <div className="break-after-page">
@@ -1468,13 +1486,14 @@ const UserSchedule: React.FC = () => {
                         data={publishedData.generalData} 
                         commonDuties={publishedData.commonDuties} 
                         isEditing={false} // Read Only
-                        publishMonth={publishedData.targetMonth || selectedMonth} 
+                        publishMonth={effectivePublishMonth} 
                         globalStartDate={publishedData.globalStartDate || ''} 
                         globalEndDate={publishedData.globalEndDate || ''}
                         setGlobalStartDate={()=>{}} setGlobalEndDate={()=>{}}
                         scheduleNote={publishedData.scheduleNote || ''} setScheduleNote={()=>{}}
                         onUpdateColumn={()=>{}} onUpdateDuty={()=>{}} onAddColumn={()=>{}} onRemoveColumn={()=>{}} onReorderColumns={()=>{}} onAddDuty={()=>{}} onRemoveDuty={()=>{}}
                         locations={[]} allUsers={[]} searchTerm=""
+                        unavailabilities={publishedUnavailabilities}
                     />
                 </div>
 
@@ -1491,13 +1510,13 @@ const UserSchedule: React.FC = () => {
                             <span className="text-xs font-bold opacity-80">{isAr ? 'السبت - الخميس' : 'Sat - Thu'}</span>
                         </div>
                         <ExtendedRotationScheduleView
-                            config={publishedData.extendedSchedule}
+                            config={{ ...publishedData.extendedSchedule, unavailabilities: publishedUnavailabilities }}
                             onChange={() => {}}
                             isEditing={false}
                             allUsers={[]}
                             globalStartDate={publishedData.globalStartDate || ''}
                             globalEndDate={publishedData.globalEndDate || ''}
-                            publishMonth={publishedData.targetMonth || selectedMonth}
+                            publishMonth={effectivePublishMonth}
                             fridayData={publishedData.fridayData || []}
                             fridayColumns={publishedData.fridayColumns || []}
                             ramadanFridayData={publishedData.ramadanFridayData || []}
@@ -1523,6 +1542,7 @@ const UserSchedule: React.FC = () => {
                             scheduleNote={publishedData.ramadanScheduleNote || ''} setScheduleNote={()=>{}}
                             isEditing={false}
                             allUsers={[]} locations={[]} savedTemplates={[]}
+                            unavailabilities={publishedUnavailabilities}
                          />
                      </div>
                 )}
@@ -1533,11 +1553,12 @@ const UserSchedule: React.FC = () => {
                         data={publishedData.fridayData} 
                         isEditing={false} 
                         allUsers={[]} 
-                        publishMonth={publishedData.targetMonth || selectedMonth}
+                        publishMonth={effectivePublishMonth}
                         onUpdateRow={()=>{}} onAddRow={()=>{}} onRemoveRow={()=>{}}
                         columns={publishedData.fridayColumns || []}
                         onUpdateColumn={()=>{}} onRemoveColumn={()=>{}}
                         searchTerm=""
+                        unavailabilities={publishedUnavailabilities}
                     />
                 </div>
 
@@ -1547,13 +1568,14 @@ const UserSchedule: React.FC = () => {
                         data={publishedData.holidayData} 
                         isEditing={false} 
                         allUsers={[]} 
-                        publishMonth={publishedData.targetMonth || selectedMonth}
+                        publishMonth={effectivePublishMonth}
                         onUpdateRow={()=>{}} onAddRow={()=>{}} onRemoveRow={()=>{}}
                         columns={publishedData.holidayColumns || []}
                         onUpdateColumn={()=>{}} onRemoveColumn={()=>{}}
                         searchTerm=""
                         scheduleNote={publishedData.holidayScheduleNote || ''} 
                         setScheduleNote={()=>{}} 
+                        unavailabilities={publishedUnavailabilities}
                     />
                 </div>
 
@@ -1565,6 +1587,7 @@ const UserSchedule: React.FC = () => {
                             setExceptions={()=>{}}
                             isEditing={false}
                             allUsers={[]} locations={[]} savedTemplates={[]}
+                            unavailabilities={publishedUnavailabilities}
                         />
                      </div>
                 )}
@@ -1574,11 +1597,14 @@ const UserSchedule: React.FC = () => {
                     <DoctorScheduleView 
                         data={publishedData.doctorData || []} 
                         isEditing={false} 
-                        allUsers={[]} publishMonth={publishedData.targetMonth || selectedMonth}
+                        allUsers={[]} publishMonth={effectivePublishMonth}
                         onUpdateRow={()=>{}} onAddRow={()=>{}} onRemoveRow={()=>{}}
                         columns={publishedData.doctorColumns || []}
                         onUpdateColumn={()=>{}} onRemoveColumn={()=>{}}
                         searchTerm=""
+                        globalStartDate={publishedData.globalStartDate || ''}
+                        globalEndDate={publishedData.globalEndDate || ''}
+                        unavailabilities={publishedUnavailabilities}
                     />
                 </div>
                 
@@ -1588,11 +1614,12 @@ const UserSchedule: React.FC = () => {
                         data={publishedData.doctorFridayData || []} 
                         isEditing={false} 
                         allUsers={[]} 
-                        publishMonth={publishedData.targetMonth || selectedMonth}
+                        publishMonth={effectivePublishMonth}
                         onUpdateRow={()=>{}} onAddRow={()=>{}} onRemoveRow={()=>{}}
                         columns={publishedData.doctorFridayColumns || []}
                         onUpdateColumn={()=>{}} onRemoveColumn={()=>{}}
                         searchTerm=""
+                        unavailabilities={publishedUnavailabilities}
                     />
                 </div>
             </div>

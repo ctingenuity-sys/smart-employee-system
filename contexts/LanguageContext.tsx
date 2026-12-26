@@ -1372,6 +1372,24 @@ const translations: Record<string, { ar: string; en: string }> = {
   'eval.deleteConfirm': { ar: 'هل أنت متأكد من حذف التقييم السنوي للموظف ({name})؟', en: 'Are you sure you want to delete the annual appraisal for ({name})?' },
   'eval.deleteError': { ar: 'خطأ في حذف التقييم: ', en: 'Error deleting appraisal: ' },
   'eval.deptRestrictedNotice': { ar: 'يتم عرض موظفي قسمك الحالي فقط وفقاً لصلاحيات الإشراف ({dept}).', en: 'Showing employees of your current department only ({dept}).' },
+
+  // Missing keys audit fixes
+  'shift.handover.title': { ar: 'تسليم واستلام الشفت', en: 'Shift Handover' },
+  'sbar.title': { ar: 'تقرير SBAR الطبي السريع', en: 'Quick SBAR Clinical Report' },
+  'sbar.desc': { ar: 'حوّل الملاحظات الصوتية أو النصية إلى تقرير SBAR منظّم.', en: 'Convert voice or text notes into a structured SBAR report.' },
+  'sbar.gen': { ar: 'توليد تقرير SBAR', en: 'Generate SBAR Report' },
+  'penalty.print': { ar: 'طباعة', en: 'Print' },
+  'user.hist.pending': { ar: 'قيد الانتظار', en: 'Pending' },
+  'appt.confirmUndo': { ar: 'هل تريد التراجع عن هذا الإجراء؟', en: 'Do you want to undo this action?' },
+  'appt.toast.panic': { ar: 'تم إرسال تنبيه طارئ بنجاح', en: 'Panic alert sent successfully' },
+  'appt.toast.error': { ar: 'حدث خطأ أثناء تنفيذ العملية', en: 'An error occurred while processing the request' },
+  'notifications.markRead': { ar: 'تحديد كمقروء', en: 'Mark as read' },
+  'system_active': { ar: 'النظام متصل ونشط', en: 'System Online & Active' },
+  'tech.ask': { ar: 'اكتب رمز الخطأ أو وصف العطل...', en: 'Enter error code or fault description...' },
+  'required': { ar: 'مطلوب', en: 'required' },
+  'success': { ar: 'بنجاح', en: 'successfully' },
+  'voice': { ar: 'صوتي', en: 'Voice' },
+  'req.type': { ar: 'نوع الطلب', en: 'Request Type' },
 };
 
 export const LanguageContext = createContext<LanguageContextType>({

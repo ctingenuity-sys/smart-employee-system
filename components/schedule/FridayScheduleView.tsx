@@ -1,9 +1,12 @@
 
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
-import { FridayScheduleRow, VisualStaff, User, ScheduleColumn } from '../../types';
+import { FridayScheduleRow, VisualStaff, User, ScheduleColumn, ExtendedStaffUnavailability } from '../../types';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { SoftColorInfo, getSoftStaffColor } from './scheduleColorUtils';
 import { GenderBadge, resolveUserGender } from './GenderIndicator';
+import { StaffLeaveInlineBadge } from './StaffUnavailabilityBar';
+import { parseFlexibleISODate } from '../../utils/extendedScheduleGenerator';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 export type StaffColorInfo = SoftColorInfo;
 
@@ -22,6 +25,7 @@ interface FridayScheduleViewProps {
   columns: ScheduleColumn[];
   onUpdateColumn: (index: number, newCol: ScheduleColumn) => void;
   onRemoveColumn: (colId: string) => void;
+  unavailabilities?: ExtendedStaffUnavailability[];
 }
 
 type HeaderColor = 'teal' | 'blue' | 'purple' | 'rose' | 'indigo' | 'amber' | 'cyan' | 'emerald' | 'slate' | 'violet';
@@ -38,8 +42,11 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
     onRemoveRow,
     columns,
     onUpdateColumn,
-    onRemoveColumn
+    onRemoveColumn,
+    unavailabilities = []
 }) => {
+    const { language, dir } = useLanguage();
+    const isAr = language === 'ar' || dir === 'rtl';
     const [editDragItem, setEditDragItem] = useState<{ rowIndex: number, column: string, index: number } | null>(null);
     const [headerColor, setHeaderColor] = useState<HeaderColor>('teal');
     const [customTitle, setCustomTitle] = useState('');
@@ -269,7 +276,7 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
                             value={col.title}
                             onChange={(e) => onUpdateColumn(index, { ...col, title: e.target.value })}
                             className="bg-white/20 text-white text-center w-full rounded px-1 py-0.5 outline-none placeholder-white/50 text-[10px] font-bold"
-                            placeholder="Title"
+                            placeholder={isAr ? 'العنوان' : 'Title'}
                         />
                         <input 
                             value={col.time || ''}
@@ -302,6 +309,7 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
     // Main Renderer for Staff Lists
     const renderStaffList = (staffList: VisualStaff[], rowIndex: number, columnId: string) => {
         const list = staffList || [];
+        const rowDateIso = parseFlexibleISODate(data[rowIndex]?.date);
         
         // --- EDIT MODE ---
         if (isEditing) {
@@ -393,13 +401,21 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
                                 </div>
                                 
                                 {/* Staff Name Field (Full Width & Autocomplete) */}
-                                <div className="w-full">
+                                <div className="w-full space-y-1">
                                     <input
                                         value={s.name}
                                         onChange={(e) => handleStaffChange(rowIndex, columnId, i, 'name', e.target.value)}
                                         className="w-full text-xs font-black px-2.5 py-1.5 bg-white border border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 rounded-lg outline-none text-slate-900 shadow-xs transition-all placeholder:text-slate-400 placeholder:font-normal"
                                         placeholder="اسم الموظف / Staff Name"
                                         list="friday-all-staff-datalist"
+                                    />
+                                    <StaffLeaveInlineBadge
+                                        unavailabilities={unavailabilities}
+                                        userId={s.userId}
+                                        name={trimmed}
+                                        dateStr={rowDateIso}
+                                        publishMonth={publishMonth}
+                                        compact
                                     />
                                 </div>
                                 
@@ -417,12 +433,12 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
                                             onChange={(e) => handleStaffChange(rowIndex, columnId, i, 'shiftType', e.target.value)}
                                             className="w-1/2 text-xs font-bold px-1.5 py-1 bg-white border border-slate-300 rounded-md outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-400 text-slate-800 shadow-xs"
                                         >
-                                            <option value="morning">Morning (صباحي)</option>
-                                            <option value="evening">Evening (مسائي)</option>
-                                            <option value="night">Night (ليلي)</option>
-                                            <option value="broken">Broken (مقسم)</option>
-                                            <option value="high_broken">High Broken</option>
-                                            <option value="long_duty">Long Duty</option>
+                                            <option value="morning">{isAr ? 'صباحي (Morning)' : 'Morning'}</option>
+                                            <option value="evening">{isAr ? 'مسائي (Evening)' : 'Evening'}</option>
+                                            <option value="night">{isAr ? 'ليلي (Night)' : 'Night'}</option>
+                                            <option value="broken">{isAr ? 'مقسم (Broken)' : 'Broken'}</option>
+                                            <option value="high_broken">{isAr ? 'مقسم طويل (High Broken)' : 'High Broken'}</option>
+                                            <option value="long_duty">{isAr ? 'دوام طويل (Long Duty)' : 'Long Duty'}</option>
                                         </select>
                                     </div>
                                     <input
@@ -577,6 +593,16 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
                                     {s.note}
                                 </span>
                             )}
+                            <div className="mt-0.5">
+                                <StaffLeaveInlineBadge
+                                    unavailabilities={unavailabilities}
+                                    userId={s.userId}
+                                    name={trimmed}
+                                    dateStr={rowDateIso}
+                                    publishMonth={publishMonth}
+                                    compact
+                                />
+                            </div>
                         </div>
                     );
                 })}
@@ -602,19 +628,19 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
             <div className={`bg-slate-800 text-white p-4 rounded-xl shadow-md flex flex-col md:flex-row justify-between items-center gap-4 print:hidden transition-colors duration-300`}>
                 <div className="flex-1">
                     <div className="flex items-center gap-3">
-                        <h2 className="text-xl font-bold uppercase tracking-wide">Friday 24 Hour Coverage</h2>
+                        <h2 className="text-xl font-bold uppercase tracking-wide">{isAr ? 'تغطية يوم الجمعة 24 ساعة' : 'Friday 24 Hour Coverage'}</h2>
                         <span className="bg-teal-500/20 text-teal-300 text-xs px-2.5 py-1 rounded-full font-bold border border-teal-400/30 flex items-center gap-1">
-                            <i className="fas fa-mouse-pointer text-[10px]"></i> اضغط على أي اسم لتتبعه وإحصاء جمعاته
+                            <i className="fas fa-mouse-pointer text-[10px]"></i> {isAr ? 'اضغط على أي اسم لتتبعه وإحصاء جمعاته' : 'Click any name to highlight & count Fridays'}
                         </span>
                     </div>
-                    <p className="text-slate-300 text-sm font-medium opacity-90 mt-0.5">جدول نوباتجيات الجمع وتوزيع الأطباء والفنيين</p>
+                    <p className="text-slate-300 text-sm font-medium opacity-90 mt-0.5">{isAr ? 'جدول نوباتجيات الجمع وتوزيع الأطباء والفنيين' : 'Friday on-call roster for doctors and technologists'}</p>
                 </div>
                 
                 {isEditing && (
                     <div className="flex flex-col gap-2 items-center w-full md:w-auto">
                         <input 
                             className="bg-white/10 border border-white/20 rounded-lg px-3 py-1.5 text-sm text-white placeholder-white/50 w-full font-bold focus:bg-white/20 outline-none transition-colors"
-                            placeholder="Custom Title (Overrides Month)"
+                            placeholder={isAr ? 'عنوان مخصص (يستبدل الشهر)' : 'Custom Title (Overrides Month)'}
                             value={customTitle}
                             onChange={(e) => setCustomTitle(e.target.value)}
                         />
@@ -824,7 +850,7 @@ const FridayScheduleView: React.FC<FridayScheduleViewProps> = ({
                         onClick={onAddRow}
                         className="w-full py-4 bg-slate-50 border-t border-slate-200 text-slate-500 font-medium hover:bg-slate-100 flex items-center justify-center gap-2 transition-colors print:hidden"
                     >
-                        <i className="fas fa-plus mr-2"></i> Add New Friday Row
+                        <i className="fas fa-plus mr-2"></i> {isAr ? 'إضافة صف جمعة جديد' : 'Add New Friday Row'}
                     </button>
                 )}
             </div>

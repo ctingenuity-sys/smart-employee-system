@@ -4,6 +4,7 @@ import {
     ExtendedScheduleConfig,
     ExtendedShiftGroup,
     ExtendedDayAssignment,
+    ExtendedStaffUnavailability,
     ExtendedTrimMode,
     FridayScheduleRow,
     ModalityColumn,
@@ -13,7 +14,10 @@ import {
 import {
     DEFAULT_EXTENDED_GROUPS,
     computeShiftDurationHours,
+    countUnavailabilityDays,
     enumerateDateRange,
+    findUnavailabilityForDate,
+    formatBilingualLeaveLabel,
     formatCompactShift,
     generateExtendedRotationSchedule,
     getSaudiWorkdaySlot,
@@ -192,6 +196,13 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
     const [matrixUnitFilters, setMatrixUnitFilters] = useState<string[]>([]);
     const [isUnitFilterOpen, setIsUnitFilterOpen] = useState(false);
     const unitFilterRef = useRef<HTMLDivElement | null>(null);
+    const [showLeavePanel, setShowLeavePanel] = useState(false);
+    const [leaveDraftKey, setLeaveDraftKey] = useState('');
+    const [leaveDraftStart, setLeaveDraftStart] = useState('');
+    const [leaveDraftEnd, setLeaveDraftEnd] = useState('');
+    const [leaveDraftLabel, setLeaveDraftLabel] = useState('إجازة');
+    const [leaveDraftNote, setLeaveDraftNote] = useState('');
+    const [leaveDraftError, setLeaveDraftError] = useState<string | null>(null);
 
     useEffect(() => {
         if (!isUnitFilterOpen) return;
@@ -459,7 +470,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
             };
             const nextDays: Record<string, ExtendedDayAssignment> = {};
             Object.entries(entry.days || {}).forEach(([dStr, assign]) => {
-                if (assign.status === 'off') {
+                if (assign.status === 'off' || assign.status === 'leave') {
                     nextDays[dStr] = assign;
                 } else {
                     const updated: ExtendedDayAssignment = { ...assign };
@@ -649,11 +660,12 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
     const handleCellMutation = (
         userId: string,
         dateStr: string,
-        status: 'work_10' | 'work_8' | 'off',
+        status: 'work_10' | 'work_8' | 'off' | 'leave',
         trimModeOverride?: ExtendedTrimMode,
         shiftGroupIdOverride?: string,
         locationOverride?: string,
-        noteOverride?: string
+        noteOverride?: string,
+        leaveLabelOverride?: string
     ) => {
         const nextEntries = config.entries.map(entry => {
             if (entry.userId !== userId) return entry;
@@ -671,7 +683,19 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                 noteOverride !== undefined ? noteOverride : existing?.note;
 
             let nextDay: ExtendedDayAssignment;
-            if (status === 'off') {
+            if (status === 'leave') {
+                const lbl = (leaveLabelOverride ?? existing?.leaveLabel ?? (isAr ? 'إجازة' : 'Leave')).trim() || (isAr ? 'إجازة' : 'Leave');
+                nextDay = {
+                    shiftGroupId: grp.id,
+                    shiftTitle: grp.title,
+                    startTime: '',
+                    endTime: '',
+                    hours: 0,
+                    status: 'leave',
+                    leaveLabel: lbl,
+                    note: noteOverride !== undefined ? noteOverride : (existing?.status === 'leave' ? existing.note : lbl),
+                };
+            } else if (status === 'off') {
                 nextDay = {
                     shiftGroupId: grp.id,
                     shiftTitle: grp.title,
@@ -726,6 +750,135 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
         });
 
         onChange({ ...config, enabled: true, entries: nextEntries });
+    };
+
+    const unavailabilities = useMemo(
+        () => (Array.isArray(config.unavailabilities) ? config.unavailabilities : []),
+        [config.unavailabilities]
+    );
+
+    const leaveQuickLabels = [
+        'إجازة / Leave',
+        'إجازة سنوية / Annual Leave',
+        'إجازة مرضية / Sick Leave',
+        'غير متاح / Unavailable',
+        'دورة / مهمة (Training / Mission)',
+    ];
+
+    const leaveDraftDaysCount = useMemo(
+        () => countUnavailabilityDays(leaveDraftStart, leaveDraftEnd),
+        [leaveDraftStart, leaveDraftEnd]
+    );
+
+    const handleOpenLeaveForEmployee = (userId: string) => {
+        setLeaveDraftKey(userId);
+        if (!leaveDraftStart) setLeaveDraftStart(effectiveStart || '');
+        if (!leaveDraftEnd) setLeaveDraftEnd(effectiveStart || '');
+        setLeaveDraftError(null);
+        setShowLeavePanel(true);
+    };
+
+    const handleAddUnavailability = () => {
+        const key = leaveDraftKey.trim();
+        if (!key) {
+            setLeaveDraftError(isAr ? 'اختر الموظف أولاً.' : 'Please select an employee first.');
+            return;
+        }
+        if (!leaveDraftStart || !leaveDraftEnd) {
+            setLeaveDraftError(isAr ? 'حدد تاريخ البداية والنهاية.' : 'Select both start and end dates.');
+            return;
+        }
+        if (leaveDraftStart > leaveDraftEnd) {
+            setLeaveDraftError(isAr ? 'تاريخ النهاية يجب أن يكون بعد أو مساوياً للبداية.' : 'End date must be on or after start date.');
+            return;
+        }
+
+        const extUser = config.entries.find(e => e.userId === key);
+        const sysUser = allUsers.find(u => u.id === key);
+        const genMatch = integratedGeneralRows.find(g => (g.userId || g.id) === key);
+        const staffName = extUser?.name || sysUser?.name || genMatch?.name || key;
+        const resolvedUserId = extUser?.userId || sysUser?.id || genMatch?.userId || undefined;
+        const label = leaveDraftLabel.trim() || (isAr ? 'إجازة' : 'Leave');
+        const note = leaveDraftNote.trim();
+
+        const newItem: ExtendedStaffUnavailability = {
+            id: `unavail_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            ...(resolvedUserId ? { userId: resolvedUserId } : {}),
+            staffName,
+            startDate: leaveDraftStart,
+            endDate: leaveDraftEnd,
+            label,
+            ...(note ? { note } : {}),
+        };
+
+        const nextUnavailabilities = [...unavailabilities, newItem];
+
+        // Apply immediately onto matching Extended Schedule entries for every Sat–Thu day in range
+        const nextEntries = config.entries.map(entry => {
+            const normEntry = normalizeStaffName(entry.name);
+            const normTarget = normalizeStaffName(staffName);
+            const matches =
+                (resolvedUserId && entry.userId === resolvedUserId) ||
+                Boolean(normEntry && normTarget && normEntry === normTarget);
+            if (!matches) return entry;
+
+            const nextDays = { ...entry.days };
+            enumerateDateRange(leaveDraftStart, leaveDraftEnd).forEach(dStr => {
+                if (getSaudiWorkdaySlot(dStr) === -1) return;
+                const existing = nextDays[dStr];
+                const grpId = existing?.shiftGroupId || entry.initialGroupId;
+                const grp = config.groups.find(g => g.id === grpId) || config.groups[0];
+                nextDays[dStr] = {
+                    shiftGroupId: grp?.id || grpId,
+                    shiftTitle: grp?.title || existing?.shiftTitle || '',
+                    startTime: '',
+                    endTime: '',
+                    hours: 0,
+                    status: 'leave',
+                    leaveLabel: label,
+                    note: note || label,
+                };
+            });
+            return { ...entry, days: nextDays };
+        });
+
+        onChange({
+            ...config,
+            enabled: true,
+            unavailabilities: nextUnavailabilities,
+            entries: nextEntries,
+        });
+
+        setLeaveDraftError(null);
+        setLeaveDraftNote('');
+        const daysNum = countUnavailabilityDays(leaveDraftStart, leaveDraftEnd);
+        setGenerationFeedback(
+            isAr
+                ? `تم تسجيل «${label}» للموظف ${staffName} (${daysNum} أيام: ${leaveDraftStart} ← ${leaveDraftEnd}).`
+                : `Recorded "${label}" for ${staffName} (${daysNum} days: ${leaveDraftStart} → ${leaveDraftEnd}).`
+        );
+    };
+
+    const handleRemoveUnavailability = (itemId: string) => {
+        const nextUnavailabilities = unavailabilities.filter(u => u.id !== itemId);
+        const nextCfg: ExtendedScheduleConfig = {
+            ...config,
+            unavailabilities: nextUnavailabilities,
+        };
+        if (totalAssignedStaff > 0 && effectiveStart && effectiveEnd && effectiveStart <= effectiveEnd) {
+            const regenerated = generateExtendedRotationSchedule(nextCfg, allUsers, effectiveStart, effectiveEnd);
+            onChange(regenerated);
+        } else {
+            onChange(nextCfg);
+        }
+    };
+
+    const getEmployeeLeaveDaysCount = (staff: { userId?: string; name: string }): number => {
+        let count = 0;
+        allDates.forEach(dStr => {
+            if (findUnavailabilityForDate(unavailabilities, staff, dStr)) count++;
+        });
+        return count;
     };
 
     // Build read-only General Schedule rows (deduplicated against Extended Schedule staff)
@@ -814,7 +967,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                 ensure(mainLoc);
             }
             Object.values(e.days || {}).forEach(a => {
-                if (a && a.status !== 'off' && a.location && a.location.trim()) {
+                if (a && a.status !== 'off' && a.status !== 'leave' && a.location && a.location.trim()) {
                     seenForEmp.add(normalizeUnitKey(a.location));
                     ensure(a.location);
                 }
@@ -863,7 +1016,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
             if (hasUnitFilter) {
                 const matchMain = activeUnitFilterKeys.has(normalizeUnitKey(mainLoc));
                 const matchAnyDay = Object.values(e.days || {}).some(
-                    a => a && a.status !== 'off' && activeUnitFilterKeys.has(normalizeUnitKey(a.location || mainLoc))
+                    a => a && a.status !== 'off' && a.status !== 'leave' && activeUnitFilterKeys.has(normalizeUnitKey(a.location || mainLoc))
                 );
                 if (!matchMain && !matchAnyDay) return false;
             }
@@ -888,37 +1041,206 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
         });
     }, [integratedGeneralRows, showGeneralInMatrix, searchTerm, activeUnitFilterKeys]);
 
-    // Calculate daily coverage for footer (Extended + General when enabled)
+    // Calculate daily coverage for footer (Extended + General when enabled, excluding leaves)
     const dailyStats = useMemo(() => {
         const stats: Record<
             string,
-            { working: number; genWorking: number; off: number; byGroup: Record<string, number> }
+            { working: number; genWorking: number; off: number; leave: number; byGroup: Record<string, number> }
         > = {};
         allDates.forEach(d => {
             const byGroup: Record<string, number> = {};
             config.groups.forEach(g => (byGroup[g.id] = 0));
             let working = 0;
             let off = 0;
+            let leave = 0;
             filteredEntries.forEach(e => {
                 const assign = e.days[d];
-                if (!assign) return;
-                if (assign.status === 'off') {
-                    off++;
-                } else {
-                    working++;
-                    byGroup[assign.shiftGroupId] = (byGroup[assign.shiftGroupId] || 0) + 1;
+                if (assign) {
+                    if (assign.status === 'leave') {
+                        leave++;
+                        return;
+                    }
+                    if (assign.status === 'off') off++;
+                    else {
+                        working++;
+                        byGroup[assign.shiftGroupId] = (byGroup[assign.shiftGroupId] || 0) + 1;
+                    }
+                    return;
                 }
+                const rangeLeave = findUnavailabilityForDate(unavailabilities, { userId: e.userId, name: e.name }, d);
+                if (rangeLeave) leave++;
             });
-            const genWorking = getSaudiWorkdaySlot(d) === -1 ? 0 : filteredGeneralRows.length;
-            stats[d] = { working, genWorking, off, byGroup };
+            let genWorking = 0;
+            if (getSaudiWorkdaySlot(d) !== -1) {
+                filteredGeneralRows.forEach(gr => {
+                    if (findUnavailabilityForDate(unavailabilities, { userId: gr.userId, name: gr.name }, d)) {
+                        leave++;
+                    } else {
+                        genWorking++;
+                    }
+                });
+            }
+            stats[d] = { working, genWorking, off, leave, byGroup };
         });
         return stats;
-    }, [allDates, filteredEntries, filteredGeneralRows, config.groups]);
+    }, [allDates, filteredEntries, filteredGeneralRows, config.groups, unavailabilities]);
 
     const getGroupColor = (groupId: string) => {
         const grp = config.groups.find(g => g.id === groupId);
         return GROUP_COLOR_MAP[grp?.colorClass || 'sky'] || GROUP_COLOR_MAP.sky;
     };
+
+    // Live hourly coverage & same-group OFF/SHORT collision diagnostics
+    const rotationHealth = useMemo(() => {
+        const satThuDates = allDates.filter(d => getSaudiWorkdaySlot(d) !== -1);
+        if (satThuDates.length === 0 || config.entries.length === 0) {
+            return {
+                hasData: false,
+                offShortCollisions: 0,
+                doubleOffCollisions: 0,
+                sampleIssue: '',
+                hours: [] as Array<{ h: number; minTotal: number; maxTotal: number; minExt: number; gen: number }>,
+            };
+        }
+
+        // 1) Detect same-group OFF+SHORT collisions and double-OFFs on all Sat–Thu dates
+        let offShortCollisions = 0;
+        let doubleOffCollisions = 0;
+        let sampleIssue = '';
+        const groupSizeMap = new Map<string, number>();
+        config.entries.forEach(e => {
+            groupSizeMap.set(e.initialGroupId, (groupSizeMap.get(e.initialGroupId) || 0) + 1);
+        });
+
+        for (const dStr of satThuDates) {
+            const perGrp = new Map<string, { off: number; short: number; total: number; title: string }>();
+            config.entries.forEach(e => {
+                const a = e.days[dStr];
+                if (!a) return;
+                const cur = perGrp.get(a.shiftGroupId) || {
+                    off: 0,
+                    short: 0,
+                    total: 0,
+                    title: a.shiftTitle || config.groups.find(g => g.id === a.shiftGroupId)?.title || '',
+                };
+                cur.total++;
+                if (a.status === 'off') cur.off++;
+                else if (a.status === 'work_8') cur.short++;
+                perGrp.set(a.shiftGroupId, cur);
+            });
+
+            perGrp.forEach((info, gId) => {
+                const total = info.total || groupSizeMap.get(gId) || 0;
+                if (info.off >= 2 && total <= 6) {
+                    doubleOffCollisions++;
+                    if (!sampleIssue) {
+                        sampleIssue = isAr
+                            ? `${dStr}: ${info.off} أوف في نفس اليوم بمجموعة «${info.title}»`
+                            : `${dStr}: ${info.off} OFF together in "${info.title}"`;
+                    }
+                }
+                if (info.off >= 1 && info.short >= 1 && total <= 5) {
+                    offShortCollisions++;
+                    if (!sampleIssue) {
+                        sampleIssue = isAr
+                            ? `${dStr}: أوف + يوم مخفّض (8س) معاً في «${info.title}»`
+                            : `${dStr}: OFF + 8h short day colliding in "${info.title}"`;
+                    }
+                }
+            });
+        }
+
+        // 2) Compute exact hourly headcount (0..23) across Sat–Thu for filtered staff (with overnight carry-over)
+        const genByHourByDate = new Map<string, number[]>();
+        satThuDates.forEach(dStr => genByHourByDate.set(dStr, Array(24).fill(0)));
+        const genByHour = Array(24).fill(0);
+        if (showGeneralInMatrix) {
+            filteredGeneralRows.forEach(gr => {
+                const coveredSet = new Set<number>();
+                gr.shifts.forEach(sh => {
+                    const sMin = toMinutes(sh.startTime);
+                    const eRaw = toMinutes(sh.endTime);
+                    if (sMin === eRaw) return;
+                    const durMin = eRaw > sMin ? eRaw - sMin : 1440 - sMin + eRaw;
+                    for (let m = sMin; m < sMin + durMin; m += 60) {
+                        coveredSet.add(Math.floor(m / 60) % 24);
+                    }
+                    const endOffset = (sMin + durMin - 1) % 1440;
+                    coveredSet.add(Math.floor(endOffset / 60) % 24);
+                });
+                coveredSet.forEach(h => { genByHour[h] += 1; });
+                satThuDates.forEach(dStr => {
+                    if (findUnavailabilityForDate(unavailabilities, { userId: gr.userId, name: gr.name }, dStr)) {
+                        return;
+                    }
+                    const arr = genByHourByDate.get(dStr)!;
+                    coveredSet.forEach(h => { arr[h] += 1; });
+                });
+            });
+        }
+
+        // Build per-date extended hourly matrix (including overnight carryover from previous calendar date)
+        const extByDate = new Map<string, number[]>();
+        satThuDates.forEach(dStr => extByDate.set(dStr, Array(24).fill(0)));
+
+        const addSpan = (dateKey: string, startMin: number, endMin: number) => {
+            const arr = extByDate.get(dateKey);
+            if (!arr || endMin <= startMin) return;
+            const hStart = Math.max(0, Math.floor(startMin / 60));
+            const hEnd = Math.min(24, Math.ceil(endMin / 60));
+            for (let h = hStart; h < hEnd; h++) arr[h] += 1;
+        };
+
+        filteredEntries.forEach(e => {
+            allDates.forEach((dStr, idx) => {
+                const a = e.days[dStr];
+                if (!a || a.status === 'off' || a.status === 'leave' || !a.startTime || !a.endTime) return;
+                const sMin = toMinutes(a.startTime);
+                const eRaw = toMinutes(a.endTime);
+                if (sMin === eRaw) return;
+                if (eRaw > sMin) {
+                    addSpan(dStr, sMin, Math.min(1440, eRaw));
+                } else {
+                    addSpan(dStr, sMin, 1440);
+                    const nextDate = allDates[idx + 1];
+                    if (nextDate && extByDate.has(nextDate)) {
+                        addSpan(nextDate, 0, eRaw);
+                    }
+                }
+            });
+        });
+
+        const hours = Array.from({ length: 24 }, (_, h) => {
+            let minExt = Infinity;
+            let minTotal = Infinity;
+            let maxTotal = 0;
+            satThuDates.forEach(dStr => {
+                const vExt = extByDate.get(dStr)?.[h] ?? 0;
+                const vGen = genByHourByDate.get(dStr)?.[h] ?? 0;
+                const vTot = vExt + vGen;
+                if (vExt < minExt) minExt = vExt;
+                if (vTot < minTotal) minTotal = vTot;
+                if (vTot > maxTotal) maxTotal = vTot;
+            });
+            const safeMinExt = minExt === Infinity ? 0 : minExt;
+            const safeMinTotal = minTotal === Infinity ? 0 : minTotal;
+            return {
+                h,
+                minExt: safeMinExt,
+                gen: genByHour[h],
+                minTotal: safeMinTotal,
+                maxTotal,
+            };
+        });
+
+        return {
+            hasData: true,
+            offShortCollisions,
+            doubleOffCollisions,
+            sampleIssue,
+            hours,
+        };
+    }, [allDates, config.entries, config.groups, filteredEntries, filteredGeneralRows, showGeneralInMatrix, isAr, unavailabilities]);
 
     const selectedEntry = selectedCell
         ? config.entries.find(e => e.userId === selectedCell.userId)
@@ -1204,7 +1526,29 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 </label>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (!leaveDraftStart) setLeaveDraftStart(effectiveStart || '');
+                                        if (!leaveDraftEnd) setLeaveDraftEnd(effectiveStart || '');
+                                        setLeaveDraftError(null);
+                                        setShowLeavePanel(v => !v);
+                                    }}
+                                    className={`border px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                        showLeavePanel || unavailabilities.length > 0
+                                            ? 'bg-orange-50 border-orange-300 text-orange-900 hover:bg-orange-100'
+                                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    <i className="fas fa-calendar-xmark text-orange-600"></i>
+                                    {isAr ? 'الإجازات / غير متاح' : 'Leave / Unavailable'}
+                                    {unavailabilities.length > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-orange-600 text-white text-[9.5px] font-black tabular-nums leading-none">
+                                            {unavailabilities.length}
+                                        </span>
+                                    )}
+                                </button>
                                 <button
                                     type="button"
                                     onClick={handleAddGroup}
@@ -1226,6 +1570,215 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 </button>
                             </div>
                         </div>
+
+                        {/* Employee Leave & Unavailability Manager */}
+                        {showLeavePanel && (
+                            <div className="bg-orange-50/70 border border-orange-200 rounded-2xl p-3.5 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 text-xs font-black text-orange-950">
+                                        <span className="w-6 h-6 rounded-lg bg-orange-600 text-white flex items-center justify-center text-[10px]">
+                                            <i className="fas fa-calendar-xmark"></i>
+                                        </span>
+                                        <div>
+                                            <div>{isAr ? 'تسجيل إجازات أو فترات عدم توفر الموظفين' : 'Employee Leave & Unavailability Ranges'}</div>
+                                            <div className="text-[10px] font-semibold text-orange-800/80">
+                                                {isAr
+                                                    ? 'اختر الموظف وحدد الفترة (من – إلى) لتظهر تلقائياً في الجدول والطباعة وتُستبعد من التغطية.'
+                                                    : 'Pick a staff member and date range to mark them unavailable in the table, print layout, and coverage math.'}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowLeavePanel(false)}
+                                        className="w-7 h-7 rounded-lg bg-white border border-orange-200 text-orange-700 hover:bg-orange-100 flex items-center justify-center cursor-pointer"
+                                    >
+                                        <i className="fas fa-times text-xs"></i>
+                                    </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end bg-white border border-orange-200/80 rounded-xl p-2.5">
+                                    <div className="md:col-span-3">
+                                        <label className="block text-[10px] font-black text-slate-600 mb-1">
+                                            {isAr ? 'الموظف' : 'Employee'}
+                                        </label>
+                                        <select
+                                            value={leaveDraftKey}
+                                            onChange={e => setLeaveDraftKey(e.target.value)}
+                                            className="w-full bg-slate-50 border border-slate-200 focus:border-orange-400 rounded-lg px-2.5 py-1.5 text-[11px] font-black text-slate-800 outline-none cursor-pointer"
+                                        >
+                                            <option value="">{isAr ? '— اختر موظفاً —' : '— Select staff —'}</option>
+                                            {config.groups.flatMap(g => g.staffIds).length > 0 && (
+                                                <optgroup label={isAr ? 'موظفو الجدول الممتد' : 'Extended Schedule Staff'}>
+                                                    {Array.from(new Set(config.groups.flatMap(g => g.staffIds))).map(uid => {
+                                                        const u = allUsers.find(x => x.id === uid);
+                                                        const entry = config.entries.find(e => e.userId === uid);
+                                                        const nm = u?.name || entry?.name || uid;
+                                                        return (
+                                                            <option key={`ext_${uid}`} value={uid}>
+                                                                {nm}
+                                                            </option>
+                                                        );
+                                                    })}
+                                                </optgroup>
+                                            )}
+                                            {integratedGeneralRows.length > 0 && (
+                                                <optgroup label={isAr ? 'موظفو الجدول العام' : 'General Duty Staff'}>
+                                                    {integratedGeneralRows.map(gr => (
+                                                        <option key={`gen_${gr.id}`} value={gr.userId || gr.id}>
+                                                            {gr.name} ({gr.location})
+                                                        </option>
+                                                    ))}
+                                                </optgroup>
+                                            )}
+                                        </select>
+                                    </div>
+                                    <div className="md:col-span-2">
+                                        <label className="block text-[10px] font-black text-slate-600 mb-1">
+                                            {isAr ? 'من تاريخ' : 'From'}
+                                        </label>
+                                        <input
+                                            type="date"
+                                            value={leaveDraftStart}
+                                            onChange={e => {
+                                                const v = e.target.value;
+                                                setLeaveDraftStart(v);
+                                                if (!leaveDraftEnd || (v && v > leaveDraftEnd)) setLeaveDraftEnd(v);
+                                                setLeaveDraftError(null);
+                                            }}
+                                            className="w-full bg-slate-50 border border-slate-200 focus:border-orange-400 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-800 outline-none"
+                                        />
+                                    </div>
+                                    <div className="md:col-span-2">
+                                        <label className="flex items-center justify-between text-[10px] font-black text-slate-600 mb-1">
+                                            <span>{isAr ? 'إلى تاريخ' : 'To'}</span>
+                                            {leaveDraftDaysCount > 0 && (
+                                                <span className="text-orange-700 tabular-nums">
+                                                    {leaveDraftDaysCount} {isAr ? (leaveDraftDaysCount === 1 ? 'يوم' : 'أيام') : (leaveDraftDaysCount === 1 ? 'day' : 'days')}
+                                                </span>
+                                            )}
+                                        </label>
+                                        <input
+                                            type="date"
+                                            value={leaveDraftEnd}
+                                            onChange={e => {
+                                                setLeaveDraftEnd(e.target.value);
+                                                setLeaveDraftError(null);
+                                            }}
+                                            className="w-full bg-slate-50 border border-slate-200 focus:border-orange-400 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-800 outline-none"
+                                        />
+                                    </div>
+                                    <div className="md:col-span-2">
+                                        <label className="block text-[10px] font-black text-slate-600 mb-1">
+                                            {isAr ? 'الحالة / المسمّى' : 'Status Label'}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={leaveDraftLabel}
+                                            onChange={e => setLeaveDraftLabel(e.target.value)}
+                                            placeholder={isAr ? 'إجازة / غير متاح' : 'Leave / Unavailable'}
+                                            className="w-full bg-slate-50 border border-slate-200 focus:border-orange-400 rounded-lg px-2.5 py-1.5 text-[11px] font-black text-orange-900 outline-none"
+                                        />
+                                    </div>
+                                    <div className="md:col-span-2">
+                                        <label className="block text-[10px] font-black text-slate-600 mb-1">
+                                            {isAr ? 'ملاحظة (اختياري)' : 'Note (optional)'}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={leaveDraftNote}
+                                            onChange={e => setLeaveDraftNote(e.target.value)}
+                                            placeholder={isAr ? 'تفاصيل إضافية...' : 'Details...'}
+                                            className="w-full bg-slate-50 border border-slate-200 focus:border-orange-400 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 outline-none"
+                                        />
+                                    </div>
+                                    <div className="md:col-span-1">
+                                        <button
+                                            type="button"
+                                            onClick={handleAddUnavailability}
+                                            className="w-full bg-orange-600 hover:bg-orange-700 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-black flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
+                                        >
+                                            <i className="fas fa-plus text-[10px]"></i>
+                                            {isAr ? 'إضافة' : 'Add'}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[10px] font-black text-orange-900/70">
+                                        {isAr ? 'اختيار سريع:' : 'Quick labels:'}
+                                    </span>
+                                    {leaveQuickLabels.map(lbl => (
+                                        <button
+                                            key={lbl}
+                                            type="button"
+                                            onClick={() => setLeaveDraftLabel(lbl)}
+                                            className={`px-2 py-0.5 rounded-md text-[10px] font-black border cursor-pointer transition-colors ${
+                                                leaveDraftLabel === lbl
+                                                    ? 'bg-orange-600 text-white border-orange-700'
+                                                    : 'bg-white text-orange-900 border-orange-200 hover:bg-orange-100'
+                                            }`}
+                                        >
+                                            {lbl}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {leaveDraftError && (
+                                    <div className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                                        <i className="fas fa-exclamation-circle"></i>
+                                        {leaveDraftError}
+                                    </div>
+                                )}
+
+                                {unavailabilities.length > 0 ? (
+                                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                                        {unavailabilities.map(item => {
+                                            const daysCount = countUnavailabilityDays(item.startDate, item.endDate);
+                                            return (
+                                                <div
+                                                    key={item.id}
+                                                    className="flex flex-wrap items-center justify-between gap-2 bg-white border border-orange-200 rounded-xl px-3 py-1.5 text-[11px]"
+                                                >
+                                                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                                        <span className="font-black text-slate-900">{item.staffName}</span>
+                                                        <span className="px-2 py-0.5 rounded-md bg-orange-100 border border-orange-300 text-orange-900 text-[9.5px] font-black">
+                                                            {formatBilingualLeaveLabel(item.label)}
+                                                        </span>
+                                                        <span className="font-mono text-[10px] font-bold text-slate-600 tabular-nums">
+                                                            {item.startDate} → {item.endDate}
+                                                        </span>
+                                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9.5px] font-black tabular-nums">
+                                                            {daysCount} {isAr ? (daysCount === 1 ? 'يوم' : 'أيام') : (daysCount === 1 ? 'day' : 'days')}
+                                                        </span>
+                                                        {item.note && item.note !== item.label && (
+                                                            <span className="text-[10px] text-slate-500 font-semibold truncate max-w-[180px]" title={item.note}>
+                                                                ({item.note})
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveUnavailability(item.id)}
+                                                        className="px-2 py-0.5 rounded-md text-rose-600 hover:bg-rose-50 text-[10px] font-black cursor-pointer inline-flex items-center gap-1"
+                                                        title={isAr ? 'حذف الإجازة وإرجاع دوام الموظف' : 'Remove leave and restore shifts'}
+                                                    >
+                                                        <i className="fas fa-trash-alt text-[9px]"></i>
+                                                        {isAr ? 'حذف' : 'Remove'}
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className="text-[10.5px] font-semibold text-orange-800/70 text-center py-2">
+                                        {isAr
+                                            ? 'لا توجد إجازات مسجّلة حالياً في هذا الجدول.'
+                                            : 'No leave or unavailability periods recorded yet.'}
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {(dateRangeError || generationFeedback) && (
                             <div
@@ -1297,7 +1850,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                     )}
 
                     {/* Groups Configuration Cards */}
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                         {config.groups.map(grp => {
                             const theme = GROUP_COLOR_MAP[grp.colorClass || 'sky'] || GROUP_COLOR_MAP.sky;
                             const duration = computeShiftDurationHours(grp.startTime, grp.endTime);
@@ -1309,7 +1862,8 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 if (!q) return true;
                                 return (u.name || '').toLowerCase().includes(q);
                             });
-
+                            const isFull = grp.targetCount > 0 && grp.staffIds.length >= grp.targetCount;
+                            const grpUnitMatch = canonicalUnitByKey.get(normalizeUnitKey(grp.defaultLocation));
                             const isDropTarget = dragOverGroupId === grp.id;
 
                             return (
@@ -1318,58 +1872,70 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                     onDragOver={e => handleGroupDragOver(e, grp.id)}
                                     onDragLeave={e => handleGroupDragLeave(e, grp.id)}
                                     onDrop={e => handleGroupDrop(e, grp.id)}
-                                    className={`bg-white border rounded-2xl overflow-hidden shadow-2xs transition-all ${theme.border} ${
-                                        isDropTarget ? 'ring-2 ring-indigo-500 bg-indigo-50/40 scale-[1.01] shadow-md' : ''
+                                    className={`bg-white border-2 rounded-2xl overflow-hidden shadow-xs flex flex-col transition-all ${theme.border} ${
+                                        isDropTarget ? 'ring-4 ring-indigo-300/70 bg-indigo-50/30 scale-[1.01] shadow-lg' : 'hover:shadow-sm'
                                     }`}
                                 >
+                                    {/* Group Card Header */}
                                     <div className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${theme.headerBg}`}>
-                                        <input
-                                            type="text"
-                                            value={grp.title}
-                                            onChange={e => handleUpdateGroup(grp.id, { title: e.target.value })}
-                                            className="bg-white/70 border border-black/10 rounded-lg px-2 py-1 text-xs font-black flex-1 outline-none"
-                                        />
-                                        <span className={`px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0 tabular-nums ${theme.badge}`}>
+                                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 shadow-2xs ${theme.badge}`}></span>
+                                            <input
+                                                type="text"
+                                                value={grp.title}
+                                                onChange={e => handleUpdateGroup(grp.id, { title: e.target.value })}
+                                                className="bg-white/85 focus:bg-white border border-black/10 focus:border-indigo-400 rounded-lg px-2.5 py-1 text-xs font-black flex-1 min-w-0 outline-none shadow-2xs transition-colors"
+                                            />
+                                        </div>
+                                        <span
+                                            className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-black shrink-0 tabular-nums shadow-2xs ${
+                                                isFull ? 'bg-emerald-600 text-white' : theme.badge
+                                            }`}
+                                            title={isAr ? 'العدد المعيّن / المطلوب' : 'Assigned / Target'}
+                                        >
                                             {grp.staffIds.length} / {grp.targetCount}
                                         </span>
                                         {config.groups.length > 1 && (
                                             <button
                                                 type="button"
                                                 onClick={() => handleRemoveGroup(grp.id)}
-                                                className="text-rose-500 hover:text-rose-700 p-1"
+                                                className="w-6 h-6 rounded-lg flex items-center justify-center text-rose-500 hover:text-white hover:bg-rose-500 transition-colors cursor-pointer shrink-0"
                                                 title={isAr ? 'حذف الفترة' : 'Remove Shift Group'}
                                             >
-                                                <i className="fas fa-times text-xs"></i>
+                                                <i className="fas fa-trash-can text-[10.5px]"></i>
                                             </button>
                                         )}
                                     </div>
 
-                                    <div className="p-3.5 space-y-3">
-                                        <div className="grid grid-cols-3 gap-2">
-                                            <div>
-                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                                    <div className="p-3.5 space-y-3 flex-1 flex flex-col">
+                                        {/* Shift Times & Target Count */}
+                                        <div className="bg-slate-50/90 border border-slate-200/80 rounded-xl p-2.5 grid grid-cols-12 gap-2 items-end">
+                                            <div className="col-span-4">
+                                                <label className="block text-[10px] font-black text-slate-500 mb-1">
+                                                    <i className="far fa-clock me-1 opacity-70"></i>
                                                     {isAr ? 'من' : 'From'}
                                                 </label>
                                                 <input
                                                     type="time"
                                                     value={grp.startTime}
                                                     onChange={e => handleUpdateGroup(grp.id, { startTime: e.target.value })}
-                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold tabular-nums"
+                                                    className="w-full bg-white border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1.5 text-xs font-mono font-black tabular-nums outline-none"
                                                 />
                                             </div>
-                                            <div>
-                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
+                                            <div className="col-span-4">
+                                                <label className="block text-[10px] font-black text-slate-500 mb-1">
+                                                    <i className="far fa-clock me-1 opacity-70"></i>
                                                     {isAr ? 'إلى' : 'To'}
                                                 </label>
                                                 <input
                                                     type="time"
                                                     value={grp.endTime}
                                                     onChange={e => handleUpdateGroup(grp.id, { endTime: e.target.value })}
-                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-bold tabular-nums"
+                                                    className="w-full bg-white border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1.5 text-xs font-mono font-black tabular-nums outline-none"
                                                 />
                                             </div>
-                                            <div>
-                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5 tabular-nums">
+                                            <div className="col-span-4">
+                                                <label className="block text-[10px] font-black text-slate-500 mb-1 tabular-nums truncate">
                                                     {isAr ? `العدد (${duration}س)` : `Target (${duration}h)`}
                                                 </label>
                                                 <input
@@ -1382,100 +1948,102 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                             targetCount: Math.max(0, parseInt(e.target.value, 10) || 0),
                                                         })
                                                     }
-                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-black text-center tabular-nums"
+                                                    className="w-full bg-white border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1.5 text-xs font-black text-center tabular-nums outline-none"
                                                 />
                                             </div>
                                         </div>
 
-                                        {/* Group Default Location, Group Note & Trim Preference */}
-                                        <div className="grid grid-cols-2 gap-2">
+                                        {/* Location & Trim Rules (Full-width clean location box) */}
+                                        <div className="bg-indigo-50/40 border border-indigo-200/70 rounded-xl p-2.5 space-y-2">
                                             <div>
-                                                <label className="flex items-center justify-between text-[10px] font-bold text-slate-400 mb-0.5">
-                                                    <span>{isAr ? 'مكان العمل (مربوط بالعام)' : 'Unit (Linked to General)'}</span>
-                                                    {(() => {
-                                                        const match = canonicalUnitByKey.get(normalizeUnitKey(grp.defaultLocation));
-                                                        if (!match || match.generalStaffCount === 0) return null;
-                                                        return (
-                                                            <span className="text-[9px] font-black text-indigo-600 tabular-nums">
-                                                                {isAr ? `${match.generalStaffCount} بالعام` : `${match.generalStaffCount} in Gen`}
-                                                            </span>
-                                                        );
-                                                    })()}
-                                                </label>
+                                                <div className="flex items-center justify-between gap-2 mb-1">
+                                                    <label className="text-[10.5px] font-black text-indigo-950 flex items-center gap-1.5">
+                                                        <i className="fas fa-location-dot text-indigo-600 text-[10px]"></i>
+                                                        <span>{isAr ? 'مكان العمل الافتراضي للفترة' : 'Default Shift Unit'}</span>
+                                                    </label>
+                                                    {grpUnitMatch && grpUnitMatch.generalStaffCount > 0 && (
+                                                        <span className="px-1.5 py-0.5 rounded-md bg-white border border-indigo-200 text-[9px] font-black text-indigo-700 tabular-nums">
+                                                            {isAr ? `${grpUnitMatch.generalStaffCount} بالعام` : `${grpUnitMatch.generalStaffCount} in Gen`}
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <select
                                                     value={grp.defaultLocation || ''}
                                                     onChange={e =>
                                                         handleUpdateGroup(grp.id, { defaultLocation: e.target.value })
                                                     }
-                                                    className="w-full bg-slate-50 border border-indigo-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-800 outline-none focus:border-indigo-400"
+                                                    className="w-full bg-white border border-indigo-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 rounded-lg px-2.5 py-1.5 text-[11.5px] font-black text-slate-800 outline-none transition-all cursor-pointer"
                                                 >
                                                     {renderUnitSelectOptions(
                                                         grp.defaultLocation || '',
-                                                        isAr ? '— اختر من أماكن الجدول العام —' : '— Pick General unit —'
+                                                        isAr ? '— اختر مكان العمل من الجدول العام —' : '— Select General unit —'
                                                     )}
                                                 </select>
                                             </div>
-                                            <div>
-                                                <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
-                                                    {isAr ? 'تقليص الساعتين' : '2h Trim Rule'}
-                                                </label>
-                                                <select
-                                                    value={grp.trimPreference || 'inherit'}
-                                                    onChange={e =>
-                                                        handleUpdateGroup(grp.id, {
-                                                            trimPreference: e.target.value as any,
-                                                        })
-                                                    }
-                                                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700"
-                                                >
-                                                    <option value="inherit">{isAr ? 'اتباع الإعداد العام' : 'Follow Global Rule'}</option>
-                                                    <option value="trim_end">{isAr ? 'من نهاية الشفت' : 'Trim End'}</option>
-                                                    <option value="trim_start">{isAr ? 'من بداية الشفت' : 'Trim Start'}</option>
-                                                </select>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                <div>
+                                                    <label className="block text-[9.5px] font-black text-slate-500 mb-0.5">
+                                                        {isAr ? 'تقليص الساعتين (8س)' : '2h Trim Rule (8h)'}
+                                                    </label>
+                                                    <select
+                                                        value={grp.trimPreference || 'inherit'}
+                                                        onChange={e =>
+                                                            handleUpdateGroup(grp.id, {
+                                                                trimPreference: e.target.value as any,
+                                                            })
+                                                        }
+                                                        className="w-full bg-white border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1.5 text-[10.5px] font-bold text-slate-700 outline-none cursor-pointer"
+                                                    >
+                                                        <option value="inherit">{isAr ? 'اتباع الإعداد العام' : 'Follow Global Rule'}</option>
+                                                        <option value="trim_end">{isAr ? 'من نهاية الشفت' : 'Trim End'}</option>
+                                                        <option value="trim_start">{isAr ? 'من بداية الشفت' : 'Trim Start'}</option>
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[9.5px] font-black text-slate-500 mb-0.5">
+                                                        {isAr ? 'ملاحظة عامة للفترة' : 'Group Note'}
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={grp.groupNote || ''}
+                                                        onChange={e => handleUpdateGroup(grp.id, { groupNote: e.target.value })}
+                                                        placeholder={isAr ? 'مثال: طوارئ / بورتابل' : 'e.g. ER / Portable'}
+                                                        className="w-full bg-white border border-slate-200 focus:border-indigo-400 rounded-lg px-2 py-1.5 text-[10.5px] font-semibold text-slate-700 outline-none"
+                                                    />
+                                                </div>
                                             </div>
                                         </div>
 
-                                        <div>
-                                            <label className="block text-[10px] font-bold text-slate-400 mb-0.5">
-                                                {isAr ? 'ملاحظة عامة للفترة (اختياري)' : 'Group Note (Optional)'}
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={grp.groupNote || ''}
-                                                onChange={e => handleUpdateGroup(grp.id, { groupNote: e.target.value })}
-                                                placeholder={isAr ? 'مثال: تغطية قسم الطوارئ / البورتابل' : 'e.g. ER & Portable coverage'}
-                                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-indigo-400"
-                                            />
-                                        </div>
-
-                                        {/* Assigned Staff List with Per-Employee Location & Note + Drag-and-Drop */}
-                                        <div className="space-y-1.5">
-                                            <div className="text-[10px] font-black text-slate-500 flex items-center justify-between">
-                                                <span>
+                                        {/* Assigned Staff List — Clean Individual Employee Cards */}
+                                        <div className="space-y-1.5 flex-1 flex flex-col">
+                                            <div className="text-[10.5px] font-black text-slate-600 flex items-center justify-between px-0.5">
+                                                <span className="flex items-center gap-1.5">
+                                                    <i className="fas fa-users text-slate-400 text-[10px]"></i>
                                                     {isAr
-                                                        ? 'موظفو الفترة (اسحب من القائمة الجانبية أو أضف):'
-                                                        : 'Group Staff (drag from sidebar or add):'}
+                                                        ? `موظفو الفترة (${grp.staffIds.length})`
+                                                        : `Assigned Staff (${grp.staffIds.length})`}
                                                 </span>
                                                 {dragOverGroupId === grp.id && (
-                                                    <span className="text-indigo-600 animate-pulse">
+                                                    <span className="text-indigo-600 animate-pulse text-[10px]">
                                                         {isAr ? 'أفلت هنا للإضافة' : 'Drop to add'}
                                                     </span>
                                                 )}
                                             </div>
                                             <div
-                                                className={`space-y-1.5 min-h-[56px] p-2 rounded-xl border-2 border-dashed transition-colors max-h-[260px] overflow-y-auto ${
+                                                className={`space-y-2 min-h-[76px] flex-1 p-2 rounded-xl border-2 border-dashed transition-colors max-h-[340px] overflow-y-auto ${
                                                     dragOverGroupId === grp.id
                                                         ? 'bg-indigo-50/70 border-indigo-400'
-                                                        : 'bg-slate-50 border-slate-200/80'
+                                                        : 'bg-slate-50/80 border-slate-200'
                                                 }`}
                                             >
                                                 {grp.staffIds.length === 0 && (
-                                                    <div className="text-[11px] text-slate-400 py-2 text-center flex items-center justify-center gap-1.5">
-                                                        <i className="fas fa-hand-point-right text-indigo-400"></i>
+                                                    <div className="text-[11px] font-bold text-slate-400 py-5 px-3 text-center flex flex-col items-center justify-center gap-1.5">
+                                                        <i className="fas fa-user-plus text-indigo-300 text-lg"></i>
                                                         <span>
                                                             {isAr
-                                                                ? 'اسحب الموظف من العمود الجانبي وأفلته هنا'
-                                                                : 'Drag staff from the sidebar and drop here'}
+                                                                ? 'اسحب الموظف هنا أو اختره من الأسفل'
+                                                                : 'Drag staff here or select below'}
                                                         </span>
                                                     </div>
                                                 )}
@@ -1483,6 +2051,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                     const u = allUsers.find(x => x.id === uid);
                                                     const label = u?.name || uid;
                                                     const meta = grp.staffMeta?.[uid] || {};
+                                                    const hasCustomLoc = Boolean(meta.location && meta.location.trim());
                                                     return (
                                                         <div
                                                             key={uid}
@@ -1496,54 +2065,95 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                                 e.dataTransfer.setData('text/plain', label);
                                                                 e.dataTransfer.effectAllowed = 'copyMove';
                                                             }}
-                                                            className="bg-white border border-slate-200 px-2 py-1.5 rounded-lg shadow-2xs space-y-1.5 cursor-grab active:cursor-grabbing hover:border-indigo-300"
+                                                            className={`relative rounded-xl border shadow-2xs p-2.5 space-y-2 cursor-grab active:cursor-grabbing transition-all group/card ${
+                                                                hasCustomLoc
+                                                                    ? 'bg-indigo-50/40 border-indigo-200 hover:border-indigo-400'
+                                                                    : 'bg-white border-slate-200 hover:border-indigo-300'
+                                                            }`}
                                                         >
-                                                            <div className="flex items-center justify-between gap-1.5">
+                                                            {/* Colored edge accent */}
+                                                            <div
+                                                                className={`absolute top-2 bottom-2 w-1 rounded-full ${theme.badge} ${
+                                                                    isAr ? 'right-1' : 'left-1'
+                                                                }`}
+                                                            ></div>
+
+                                                            <div className="ps-2 flex items-center justify-between gap-2">
                                                                 <div className="flex items-center gap-1.5 min-w-0">
-                                                                    <i className="fas fa-grip-vertical text-slate-300 text-[10px] shrink-0"></i>
+                                                                    <i className="fas fa-grip-vertical text-slate-300 group-hover/card:text-slate-400 text-[10px] shrink-0"></i>
+                                                                    <span className="text-[11.5px] font-black text-slate-900 truncate" title={label}>
+                                                                        {label}
+                                                                    </span>
+                                                                    {hasCustomLoc && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-black shrink-0">
+                                                                            {meta.location}
+                                                                        </span>
+                                                                    )}
+                                                                    {(() => {
+                                                                        const lvCnt = getEmployeeLeaveDaysCount({ userId: uid, name: label });
+                                                                        return lvCnt > 0 ? (
+                                                                            <span className="px-1.5 py-0.5 rounded bg-orange-100 border border-orange-300 text-orange-900 text-[8.5px] font-black shrink-0 tabular-nums">
+                                                                                {isAr ? `${lvCnt} إجازة` : `${lvCnt}d Leave`}
+                                                                            </span>
+                                                                        ) : null;
+                                                                    })()}
+                                                                </div>
+                                                                <div className="flex items-center gap-1 shrink-0">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenLeaveForEmployee(uid)}
+                                                                        className="w-6 h-6 rounded-md flex items-center justify-center text-orange-500 hover:bg-orange-100 hover:text-orange-700 cursor-pointer"
+                                                                        title={isAr ? 'تسجيل إجازة أو عدم توفر للموظف' : 'Mark leave or unavailable dates'}
+                                                                    >
+                                                                        <i className="fas fa-calendar-xmark text-[10px]"></i>
+                                                                    </button>
                                                                     {onOpenStaffHistory && (
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => onOpenStaffHistory(u || label)}
-                                                                            className="text-indigo-500 hover:text-indigo-700 shrink-0"
+                                                                            className="w-6 h-6 rounded-md flex items-center justify-center text-indigo-500 hover:bg-indigo-100 hover:text-indigo-700 cursor-pointer"
                                                                             title={isAr ? 'سجل الروتيشن' : 'Rotation History'}
                                                                         >
                                                                             <i className="fas fa-history text-[10px]"></i>
                                                                         </button>
                                                                     )}
-                                                                    <span className="text-[11px] font-black text-slate-800 truncate">
-                                                                        {label}
-                                                                    </span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleRemoveStaffFromGroup(grp.id, uid)}
+                                                                        className="w-6 h-6 rounded-md flex items-center justify-center text-rose-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                                                                        title={isAr ? 'إزالة الموظف' : 'Remove Staff'}
+                                                                    >
+                                                                        <i className="fas fa-times text-[10.5px]"></i>
+                                                                    </button>
                                                                 </div>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleRemoveStaffFromGroup(grp.id, uid)}
-                                                                    className="text-rose-400 hover:text-rose-600 shrink-0"
-                                                                    title={isAr ? 'إزالة الموظف' : 'Remove Staff'}
-                                                                >
-                                                                    <i className="fas fa-times text-[10px]"></i>
-                                                                </button>
                                                             </div>
-                                                            <div className="grid grid-cols-2 gap-1.5">
-                                                                <select
-                                                                    value={meta.location || ''}
-                                                                    onChange={e =>
-                                                                        handleUpdateStaffMeta(
-                                                                            grp.id,
-                                                                            uid,
-                                                                            'location',
-                                                                            e.target.value
-                                                                        )
-                                                                    }
-                                                                    className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1 text-[10px] font-bold text-indigo-800 outline-none focus:border-indigo-400"
-                                                                >
-                                                                    {renderUnitSelectOptions(
-                                                                        meta.location || '',
-                                                                        grp.defaultLocation
-                                                                            ? (isAr ? `افتراضي (${grp.defaultLocation})` : `Default (${grp.defaultLocation})`)
-                                                                            : (isAr ? '— مكان العمل —' : '— Unit —')
-                                                                    )}
-                                                                </select>
+
+                                                            {/* Full-width Location & Note fields */}
+                                                            <div className="ps-2 space-y-1.5">
+                                                                <div className="relative">
+                                                                    <i className={`fas fa-location-dot text-indigo-500 text-[9.5px] absolute top-1/2 -translate-y-1/2 pointer-events-none ${isAr ? 'right-2.5' : 'left-2.5'}`}></i>
+                                                                    <select
+                                                                        value={meta.location || ''}
+                                                                        onChange={e =>
+                                                                            handleUpdateStaffMeta(
+                                                                                grp.id,
+                                                                                uid,
+                                                                                'location',
+                                                                                e.target.value
+                                                                            )
+                                                                        }
+                                                                        className={`w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-lg py-1.5 text-[10.5px] font-bold text-indigo-900 outline-none cursor-pointer transition-colors ${
+                                                                            isAr ? 'pr-7 pl-2' : 'pl-7 pr-2'
+                                                                        }`}
+                                                                    >
+                                                                        {renderUnitSelectOptions(
+                                                                            meta.location || '',
+                                                                            grp.defaultLocation
+                                                                                ? (isAr ? `افتراضي: ${grp.defaultLocation}` : `Default: ${grp.defaultLocation}`)
+                                                                                : (isAr ? 'اختر مكان العمل...' : 'Select unit...')
+                                                                        )}
+                                                                    </select>
+                                                                </div>
                                                                 <input
                                                                     type="text"
                                                                     value={meta.note || ''}
@@ -1555,8 +2165,8 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                                             e.target.value
                                                                         )
                                                                     }
-                                                                    placeholder={isAr ? 'ملاحظة...' : 'Note...'}
-                                                                    className="bg-slate-50 border border-slate-200 rounded-md px-1.5 py-1 text-[10px] text-slate-700 outline-none focus:border-indigo-400"
+                                                                    placeholder={isAr ? 'ملاحظة خاصة بالموظف (اختياري)...' : 'Employee note (optional)...'}
+                                                                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-lg px-2.5 py-1 text-[10px] font-semibold text-slate-700 outline-none transition-colors"
                                                                 />
                                                             </div>
                                                         </div>
@@ -1565,33 +2175,40 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                             </div>
                                         </div>
 
-                                        {/* Quick Add Staff Selector */}
-                                        <div className="flex gap-1.5">
-                                            <input
-                                                type="text"
-                                                value={staffSearch[grp.id] || ''}
-                                                onChange={e =>
-                                                    setStaffSearch(prev => ({ ...prev, [grp.id]: e.target.value }))
-                                                }
-                                                placeholder={isAr ? 'بحث لإضافة موظف...' : 'Search staff...'}
-                                                className="w-28 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] outline-none"
-                                            />
-                                            <select
-                                                value=""
-                                                onChange={e => handleAddStaffToGroup(grp.id, e.target.value)}
-                                                className="flex-1 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-indigo-900 outline-none"
-                                            >
-                                                <option value="">
-                                                    {isAr
-                                                        ? `+ إضافة موظف لهذه الفترة (${availableUsers.length})`
-                                                        : `+ Add staff to group (${availableUsers.length})`}
-                                                </option>
-                                                {availableUsers.map(u => (
-                                                    <option key={u.id} value={u.id}>
-                                                        {u.name}
+                                        {/* Quick Add Staff Selector (Clean stacked layout) */}
+                                        <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                                            <div className="flex gap-1.5">
+                                                <div className="relative w-32 shrink-0">
+                                                    <i className={`fas fa-magnifying-glass text-slate-400 text-[10px] absolute top-1/2 -translate-y-1/2 pointer-events-none ${isAr ? 'right-2.5' : 'left-2.5'}`}></i>
+                                                    <input
+                                                        type="text"
+                                                        value={staffSearch[grp.id] || ''}
+                                                        onChange={e =>
+                                                            setStaffSearch(prev => ({ ...prev, [grp.id]: e.target.value }))
+                                                        }
+                                                        placeholder={isAr ? 'بحث...' : 'Search...'}
+                                                        className={`w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-lg py-1.5 text-[11px] font-semibold outline-none ${
+                                                            isAr ? 'pr-7 pl-2' : 'pl-7 pr-2'
+                                                        }`}
+                                                    />
+                                                </div>
+                                                <select
+                                                    value=""
+                                                    onChange={e => handleAddStaffToGroup(grp.id, e.target.value)}
+                                                    className="flex-1 min-w-0 bg-indigo-50 hover:bg-indigo-100/80 border border-indigo-200 focus:border-indigo-500 rounded-lg px-2.5 py-1.5 text-[11px] font-black text-indigo-900 outline-none cursor-pointer transition-colors"
+                                                >
+                                                    <option value="">
+                                                        {isAr
+                                                            ? `+ إضافة موظف (${availableUsers.length})`
+                                                            : `+ Add staff (${availableUsers.length})`}
                                                     </option>
-                                                ))}
-                                            </select>
+                                                    {availableUsers.map(u => (
+                                                        <option key={u.id} value={u.id}>
+                                                            {u.name}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -1652,13 +2269,21 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                         >
                             {isAr ? 'يوم أوف (OFF)' : 'Day OFF'}
                         </button>
+                        <button
+                            type="button"
+                            onClick={() => handleCellMutation(selectedCell.userId, selectedCell.dateStr, 'leave', undefined, undefined, undefined, undefined, isAr ? 'إجازة' : 'Leave')}
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-orange-600 text-white hover:bg-orange-700 inline-flex items-center gap-1"
+                        >
+                            <i className="fas fa-calendar-xmark text-[10px]"></i>
+                            {isAr ? 'إجازة / غير متاح' : 'Leave / Unavailable'}
+                        </button>
                         <select
                             value={selectedDayAssign?.shiftGroupId || selectedEntry.initialGroupId}
                             onChange={e =>
                                 handleCellMutation(
                                     selectedCell.userId,
                                     selectedCell.dateStr,
-                                    selectedDayAssign?.status === 'off' ? 'work_10' : (selectedDayAssign?.status || 'work_10'),
+                                    selectedDayAssign?.status === 'off' || selectedDayAssign?.status === 'leave' ? 'work_10' : (selectedDayAssign?.status || 'work_10'),
                                     selectedDayAssign?.trimMode,
                                     e.target.value
                                 )
@@ -1675,27 +2300,50 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-amber-200/80">
                         <div className="flex items-center gap-2">
                             <span className="text-[11px] font-black text-amber-900 shrink-0">
-                                {isAr ? 'مكان اليوم:' : 'Day Unit:'}
+                                {selectedDayAssign?.status === 'leave'
+                                    ? (isAr ? 'مسمّى الإجازة:' : 'Leave Label:')
+                                    : (isAr ? 'مكان اليوم:' : 'Day Unit:')}
                             </span>
-                            <select
-                                value={selectedDayAssign?.location || ''}
-                                onChange={e =>
-                                    handleCellMutation(
-                                        selectedCell.userId,
-                                        selectedCell.dateStr,
-                                        selectedDayAssign?.status === 'off' ? 'work_10' : (selectedDayAssign?.status || 'work_10'),
-                                        selectedDayAssign?.trimMode,
-                                        undefined,
-                                        e.target.value
-                                    )
-                                }
-                                className="flex-1 bg-white border border-amber-300 rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-800 outline-none"
-                            >
-                                {renderUnitSelectOptions(
-                                    selectedDayAssign?.location || '',
-                                    isAr ? '— نفس مكان الموظف/الفترة —' : '— Inherit staff/group unit —'
-                                )}
-                            </select>
+                            {selectedDayAssign?.status === 'leave' ? (
+                                <input
+                                    type="text"
+                                    value={selectedDayAssign.leaveLabel || ''}
+                                    onChange={e =>
+                                        handleCellMutation(
+                                            selectedCell.userId,
+                                            selectedCell.dateStr,
+                                            'leave',
+                                            undefined,
+                                            undefined,
+                                            undefined,
+                                            selectedDayAssign.note,
+                                            e.target.value
+                                        )
+                                    }
+                                    placeholder={isAr ? 'إجازة / غير متاح / مرضية...' : 'Leave / Unavailable...'}
+                                    className="flex-1 bg-white border border-orange-300 rounded-lg px-2.5 py-1 text-[11px] font-black text-orange-900 outline-none"
+                                />
+                            ) : (
+                                <select
+                                    value={selectedDayAssign?.location || ''}
+                                    onChange={e =>
+                                        handleCellMutation(
+                                            selectedCell.userId,
+                                            selectedCell.dateStr,
+                                            selectedDayAssign?.status === 'off' ? 'work_10' : (selectedDayAssign?.status || 'work_10'),
+                                            selectedDayAssign?.trimMode,
+                                            undefined,
+                                            e.target.value
+                                        )
+                                    }
+                                    className="flex-1 bg-white border border-amber-300 rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-800 outline-none"
+                                >
+                                    {renderUnitSelectOptions(
+                                        selectedDayAssign?.location || '',
+                                        isAr ? '— نفس مكان الموظف/الفترة —' : '— Inherit staff/group unit —'
+                                    )}
+                                </select>
+                            )}
                         </div>
                         <div className="flex items-center gap-2">
                             <span className="text-[11px] font-black text-amber-900 shrink-0">
@@ -1955,6 +2603,10 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 <span className="w-3 h-3 rounded bg-rose-100 border border-rose-300"></span>
                                 {isAr ? 'أوف دوّار (OFF)' : 'Rotating OFF'}
                             </span>
+                            <span className="inline-flex items-center gap-1.5 text-orange-900">
+                                <span className="w-3 h-3 rounded bg-orange-100 border border-orange-400"></span>
+                                {isAr ? 'إجازة / غير متاح' : 'Leave / Unavailable'}
+                            </span>
                             {hasFridayData ? (
                                 <span className="inline-flex items-center gap-1.5 text-amber-800">
                                     <span className="w-3 h-3 rounded bg-amber-100 border border-amber-500"></span>
@@ -1969,32 +2621,105 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                         </div>
                     </div>
 
+                    {/* Live Hourly Coverage & Rotation Balance Strip */}
+                    {rotationHealth.hasData && (
+                        <div className="print:hidden px-4 py-2.5 bg-white border-b border-slate-200 space-y-2">
+                            {(rotationHealth.offShortCollisions > 0 || rotationHealth.doubleOffCollisions > 0) && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px]">
+                                    <div className="flex items-center gap-2 font-bold min-w-0">
+                                        <i className="fas fa-triangle-exclamation text-amber-600 shrink-0"></i>
+                                        <span className="truncate">
+                                            {isAr
+                                                ? `تنبيه تداخل في الجدول الحالي (${rotationHealth.offShortCollisions + rotationHealth.doubleOffCollisions} يوم): ${rotationHealth.sampleIssue}`
+                                                : `Rotation overlap detected (${rotationHealth.offShortCollisions + rotationHealth.doubleOffCollisions} days): ${rotationHealth.sampleIssue}`}
+                                        </span>
+                                    </div>
+                                    {isEditing && totalAssignedStaff > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRegenerate()}
+                                            className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-black cursor-pointer shrink-0 inline-flex items-center gap-1.5"
+                                        >
+                                            <i className="fas fa-wand-magic-sparkles"></i>
+                                            {isAr ? 'إعادة ترتيب بدون تعارض' : 'Rebalance Without Conflicts'}
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+
+                            <div className="space-y-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-slate-600">
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <i className="fas fa-chart-simple text-indigo-600"></i>
+                                        {isAr
+                                            ? `أقل عدد فعلي متواجد في كل ساعة (السبت–الخميس)${showGeneralInMatrix && filteredGeneralRows.length > 0 ? ' — ممتد + عام' : ' — ممتد فقط'}:`
+                                            : `Worst-case staff count per hour (Sat–Thu)${showGeneralInMatrix && filteredGeneralRows.length > 0 ? ' — Ext + Gen' : ' — Ext only'}:`}
+                                    </span>
+                                    <div className="flex items-center gap-2.5 text-[9.5px]">
+                                        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-slate-200"></span>0</span>
+                                        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500"></span>1</span>
+                                        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-amber-400"></span>2</span>
+                                        <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>3+</span>
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-12 sm:grid-cols-[repeat(24,minmax(0,1fr))] gap-[2px]">
+                                    {rotationHealth.hours.map(pt => {
+                                        const cls =
+                                            pt.minTotal === 0
+                                                ? 'bg-slate-100 text-slate-400'
+                                                : pt.minTotal === 1
+                                                ? 'bg-rose-500 text-white'
+                                                : pt.minTotal === 2
+                                                ? 'bg-amber-400 text-slate-950'
+                                                : 'bg-emerald-500 text-white';
+                                        const hLbl = `${String(pt.h).padStart(2, '0')}:00`;
+                                        return (
+                                            <div
+                                                key={pt.h}
+                                                className={`rounded-[4px] py-1 text-center leading-none tabular-nums ${cls}`}
+                                                title={
+                                                    isAr
+                                                        ? `الساعة ${hLbl} — أقل تغطية: ${pt.minTotal} (أقصى: ${pt.maxTotal})${pt.gen > 0 ? ` | ممتد: ${pt.minExt} + عام: ${pt.gen}` : ''}`
+                                                        : `${hLbl} — Min: ${pt.minTotal} (Max: ${pt.maxTotal})${pt.gen > 0 ? ` | Ext: ${pt.minExt} + Gen: ${pt.gen}` : ''}`
+                                                }
+                                            >
+                                                <div className="text-[9.5px] font-black">{pt.minTotal}</div>
+                                                <div className="text-[7px] opacity-80 mt-0.5">{pt.h}</div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     <div className="overflow-x-auto">
-                        <table className="w-full text-[10px] border-collapse">
+                        <table className="w-full text-[10.5px] border-collapse">
                             <thead>
                                 <tr className="bg-slate-900 text-white">
-                                    <th className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-slate-900 px-3 py-2 text-start font-black min-w-[148px] border-s border-slate-700`}>
+                                    <th className={`sticky ${isAr ? 'right-0' : 'left-0'} z-20 bg-slate-900 px-3 py-2.5 text-start font-black min-w-[164px] border-b-2 border-slate-700 border-s border-slate-700`}>
                                         {isAr ? 'الموظف' : 'Employee'}
                                     </th>
-                                    <th className="px-2 py-2 text-center font-black min-w-[115px] border-s border-slate-700">
+                                    <th className="px-2.5 py-2.5 text-center font-black min-w-[128px] border-b-2 border-slate-700 border-s border-slate-700">
                                         {isAr ? 'مكان العمل / ملاحظة' : 'Unit / Note'}
                                     </th>
-                                    <th className="px-2 py-2 text-center font-black min-w-[74px] border-s border-slate-700">
+                                    <th className="px-2 py-2.5 text-center font-black min-w-[84px] border-b-2 border-slate-700 border-s border-slate-700">
                                         {isAr ? 'الإجمالي' : 'Totals'}
                                     </th>
                                     {allDates.map(dStr => {
                                         const dt = new Date(`${dStr}T12:00:00`);
                                         const dow = dt.getDay();
                                         const isFri = dow === 5;
+                                        const isWeekStart = dow === 6;
                                         return (
                                             <th
                                                 key={dStr}
-                                                className={`px-1 py-1.5 text-center border-s border-slate-700 min-w-[66px] ${
-                                                    isFri ? 'bg-slate-700 text-amber-300' : ''
-                                                }`}
+                                                className={`px-1 py-2 text-center border-b-2 border-slate-700 min-w-[78px] ${
+                                                    isWeekStart ? 'border-s-2 border-s-slate-400' : 'border-s border-s-slate-700'
+                                                } ${isFri ? 'bg-slate-800 text-amber-300' : ''}`}
                                             >
-                                                <div className="font-black leading-tight">{dayLabels[dow]}</div>
-                                                <div className="font-mono text-[9px] opacity-80 tabular-nums">
+                                                <div className="font-black text-[10px] leading-tight">{dayLabels[dow]}</div>
+                                                <div className="font-mono text-[9.5px] opacity-85 tabular-nums mt-0.5">
                                                     {dStr.slice(8, 10)}/{dStr.slice(5, 7)}
                                                 </div>
                                             </th>
@@ -2003,16 +2728,20 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200">
-                                {filteredEntries.map(entry => {
+                                {filteredEntries.map((entry, rowIdx) => {
                                     let totalHours = 0;
                                     let offCount = 0;
+                                    let leaveCount = 0;
                                     let shortCount = 0;
                                     let workDays = 0;
                                     let friCount = 0;
 
-                                    Object.values(entry.days).forEach(day => {
-                                        if (day.status === 'off') offCount++;
-                                        else {
+                                    Object.entries(entry.days).forEach(([, day]) => {
+                                        if (day.status === 'leave') {
+                                            leaveCount++;
+                                        } else if (day.status === 'off') {
+                                            offCount++;
+                                        } else {
                                             workDays++;
                                             totalHours += day.hours || 0;
                                             if (day.status === 'work_8') shortCount++;
@@ -2038,74 +2767,104 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                     const displayLocation =
                                         entry.defaultLocation || initGrp?.defaultLocation || '';
                                     const displayNote = entry.note || initGrp?.groupNote || '';
+                                    const isAlt = rowIdx % 2 === 1;
 
                                     return (
-                                        <tr key={entry.userId} className="hover:bg-slate-50/70">
-                                            <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-white px-2.5 py-1.5 border-s border-slate-200 font-black text-slate-800`}>
-                                                <div className="flex items-center justify-between gap-1">
-                                                    <span className="truncate max-w-[115px]" title={entry.name}>
-                                                        {entry.name}
-                                                    </span>
+                                        <tr key={entry.userId} className={`transition-colors hover:bg-indigo-50/35 ${isAlt ? 'bg-slate-50/40' : 'bg-white'}`}>
+                                            <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 px-3 py-2 border-s border-slate-200 font-black text-slate-900 ${isAlt ? 'bg-slate-50' : 'bg-white'}`}>
+                                                <div className="flex items-center gap-2 min-w-0">
                                                     {initGrp && (
-                                                        <span className={`w-2 h-2 rounded-full shrink-0 ${initTheme.badge}`}></span>
+                                                        <span className={`w-1.5 h-6 rounded-full shrink-0 ${initTheme.badge}`}></span>
                                                     )}
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="truncate max-w-[138px] text-[11px] leading-tight" title={entry.name}>
+                                                            {entry.name}
+                                                        </div>
+                                                        {initGrp && (
+                                                            <div className="text-[8.5px] font-bold text-slate-400 truncate max-w-[138px] mt-0.5">
+                                                                {localizeExtendedText(initGrp.title, isAr)}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </td>
-                                            <td className="px-2 py-1 text-center border-s border-slate-200 bg-slate-50/40">
+                                            <td className="px-2 py-1.5 text-center border-s border-slate-200">
                                                 {displayLocation ? (
-                                                    <span className="inline-block px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-200 font-black text-[10px] leading-tight whitespace-nowrap">
+                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 font-black text-[10px] leading-tight whitespace-nowrap shadow-2xs">
+                                                        <i className="fas fa-location-dot text-indigo-500 text-[8.5px]"></i>
                                                         {displayLocation}
                                                     </span>
                                                 ) : (
-                                                    <div className="text-[9px] text-slate-300">—</div>
+                                                    <div className="text-[9.5px] text-slate-300">—</div>
                                                 )}
                                                 {displayNote && (
                                                     <div
-                                                        className="text-[8.5px] font-semibold text-slate-500 truncate max-w-[110px] mx-auto mt-0.5"
+                                                        className="text-[8.5px] font-semibold text-slate-500 truncate max-w-[118px] mx-auto mt-0.5"
                                                         title={localizeExtendedText(displayNote, isAr)}
                                                     >
                                                         {localizeExtendedText(displayNote, isAr)}
                                                     </div>
                                                 )}
                                             </td>
-                                            <td className="px-1.5 py-1 text-center border-s border-slate-200 bg-slate-50/70 font-bold text-slate-700 whitespace-nowrap tabular-nums">
-                                                <div className="font-black text-indigo-700">
+                                            <td className="px-2 py-1.5 text-center border-s border-slate-200 bg-slate-50/80 font-bold text-slate-700 whitespace-nowrap tabular-nums">
+                                                <div className="font-black text-[11px] text-indigo-800 leading-tight">
                                                     {totalHours}{isAr ? 'س' : 'h'}
                                                 </div>
-                                                <div className="text-[9px] text-slate-500">
-                                                    {workDays}{isAr ? 'د' : 'd'} / {offCount}{isAr ? 'أوف' : 'OFF'}
-                                                    {friCount > 0 ? ` / ${friCount}${isAr ? 'ج' : 'F'}` : ''}
-                                                    {shortCount > 0 && friCount === 0 ? ` / ${shortCount}×8${isAr ? 'س' : 'h'}` : ''}
+                                                <div className="flex flex-wrap items-center justify-center gap-1 mt-0.5 text-[8.5px] font-black">
+                                                    <span className="px-1 rounded bg-emerald-100 text-emerald-800">{workDays}{isAr ? 'ع' : 'd'}</span>
+                                                    <span className="px-1 rounded bg-rose-100 text-rose-700">{offCount}{isAr ? 'أ' : 'o'}</span>
+                                                    {leaveCount > 0 && (
+                                                        <span className="px-1 rounded bg-orange-100 border border-orange-300 text-orange-900">{leaveCount}{isAr ? 'إج' : 'L'}</span>
+                                                    )}
+                                                    {friCount > 0 && (
+                                                        <span className="px-1 rounded bg-amber-100 text-amber-800">{friCount}{isAr ? 'ج' : 'F'}</span>
+                                                    )}
                                                 </div>
                                             </td>
                                             {allDates.map(dStr => {
-                                                const isFri = getSaudiWorkdaySlot(dStr) === -1;
+                                                const dow = new Date(`${dStr}T12:00:00`).getDay();
+                                                const isFri = dow === 5;
+                                                const weekSep = dow === 6 ? 'border-s-2 border-s-slate-400' : 'border-s border-s-slate-200';
                                                 if (isFri) {
+                                                    const friLeave = findUnavailabilityForDate(unavailabilities, { userId: entry.userId, name: entry.name }, dStr);
+                                                    if (friLeave) {
+                                                        return (
+                                                            <td
+                                                                key={dStr}
+                                                                title={`${formatBilingualLeaveLabel(friLeave.label)}${friLeave.note ? ` — ${friLeave.note}` : ''}`}
+                                                                className={`text-center ${weekSep} bg-orange-100/85 text-orange-950 font-black px-1 py-1`}
+                                                            >
+                                                                <span className="inline-block px-1 py-0.5 rounded-md bg-orange-200/80 border border-orange-300 text-[7.5px] font-black leading-tight whitespace-normal max-w-[78px]">
+                                                                    {formatBilingualLeaveLabel(friLeave.label)}
+                                                                </span>
+                                                            </td>
+                                                        );
+                                                    }
                                                     const fShifts = hasFridayData ? getEntryFridayShifts(entry, dStr) : [];
                                                     if (fShifts.length > 0) {
                                                         return (
                                                             <td
                                                                 key={dStr}
-                                                                className="bg-amber-100 text-amber-950 text-center border-s border-amber-400 px-0.5 py-1"
+                                                                className={`bg-amber-100/90 text-amber-950 text-center ${weekSep} px-1 py-1.5`}
                                                                 title={fShifts
                                                                     .map(sh => `${isAr ? 'الجمعة' : 'Friday'}${sh.shiftLabel ? ` (${sh.shiftLabel})` : ''}: ${sh.startTime} - ${sh.endTime}${sh.note ? ` — ${sh.note}` : ''}`)
                                                                     .join('\n')}
                                                             >
                                                                 {fShifts.map((sh, sIdx) => (
-                                                                    <div key={sIdx} className="font-mono text-[8.5px] font-black leading-tight tracking-tighter tabular-nums">
+                                                                    <div key={sIdx} className="font-mono text-[9px] font-black leading-tight tracking-tight tabular-nums">
                                                                         {formatCompactShift(sh.startTime, sh.endTime)}
                                                                     </div>
                                                                 ))}
-                                                                <div className="text-[7.5px] font-black text-amber-800 leading-none mt-0.5">
+                                                                <span className="mt-0.5 inline-block px-1.5 py-[1px] rounded bg-amber-500 text-white text-[7.5px] font-black leading-none">
                                                                     {isAr ? 'جمعة' : 'Fri'}
-                                                                </div>
+                                                                </span>
                                                             </td>
                                                         );
                                                     }
                                                     return (
                                                         <td
                                                             key={dStr}
-                                                            className="bg-slate-100/90 text-slate-400 text-center border-s border-slate-200 text-[9px] font-bold"
+                                                            className={`bg-slate-100/90 text-slate-400 text-center ${weekSep} text-[9px] font-bold`}
                                                             title={hasFridayData ? (isAr ? 'لا توجد نوباتجية جمعة' : 'No Friday shift') : (isAr ? 'الجمعة لها جدول منفصل' : 'Friday has a separate roster')}
                                                         >
                                                             {isAr ? 'جمعة' : 'Fri'}
@@ -2114,20 +2873,47 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                 }
 
                                                 const assign = entry.days[dStr];
+                                                const matchedUnavail = !assign
+                                                    ? findUnavailabilityForDate(unavailabilities, { userId: entry.userId, name: entry.name }, dStr)
+                                                    : undefined;
+                                                const isSel =
+                                                    selectedCell?.userId === entry.userId &&
+                                                    selectedCell?.dateStr === dStr;
+
+                                                if (assign?.status === 'leave' || matchedUnavail) {
+                                                    const rawLbl = assign?.leaveLabel || matchedUnavail?.label;
+                                                    const lbl = formatBilingualLeaveLabel(rawLbl);
+                                                    const tip = assign?.note || matchedUnavail?.note || lbl;
+                                                    return (
+                                                        <td
+                                                            key={dStr}
+                                                            onClick={() =>
+                                                                isEditing &&
+                                                                setSelectedCell({ userId: entry.userId, dateStr: dStr })
+                                                            }
+                                                            title={`${lbl}${tip && tip !== rawLbl && tip !== lbl ? ` — ${tip}` : ''}`}
+                                                            className={`text-center ${weekSep} bg-orange-100/90 text-orange-950 font-black px-1 py-1 ${
+                                                                isEditing ? 'cursor-pointer hover:bg-orange-200/80' : ''
+                                                            } ${isSel ? 'ring-2 ring-inset ring-amber-500' : ''}`}
+                                                        >
+                                                            <span className="inline-flex items-center justify-center px-1 py-0.5 rounded-md bg-white/85 border border-orange-300 text-[7.5px] font-black leading-tight text-orange-900 whitespace-normal max-w-[78px]">
+                                                                {lbl}
+                                                            </span>
+                                                        </td>
+                                                    );
+                                                }
+
                                                 if (!assign) {
                                                     return (
                                                         <td
                                                             key={dStr}
-                                                            className="text-center border-s border-slate-200 text-slate-300"
+                                                            className={`text-center ${weekSep} text-slate-300`}
                                                         >
                                                             —
                                                         </td>
                                                     );
                                                 }
 
-                                                const isSel =
-                                                    selectedCell?.userId === entry.userId &&
-                                                    selectedCell?.dateStr === dStr;
                                                 const theme = getGroupColor(assign.shiftGroupId);
 
                                                 if (assign.status === 'off') {
@@ -2139,18 +2925,20 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                                 setSelectedCell({ userId: entry.userId, dateStr: dStr })
                                                             }
                                                             title={localizeExtendedText(assign.note, isAr) || 'OFF'}
-                                                            className={`text-center border-s border-slate-200 bg-rose-50 text-rose-700 font-black ${
+                                                            className={`text-center ${weekSep} bg-rose-50/90 text-rose-700 font-black ${
                                                                 isEditing ? 'cursor-pointer hover:bg-rose-100' : ''
                                                             } ${isSel ? 'ring-2 ring-inset ring-amber-500' : ''}`}
                                                         >
-                                                            OFF
+                                                            <span className="inline-block px-2 py-0.5 rounded-md bg-rose-100/90 border border-rose-200 text-[9.5px] font-black tracking-wide">
+                                                                OFF
+                                                            </span>
                                                         </td>
                                                     );
                                                 }
 
                                                 const cellColor =
                                                     assign.hours >= 12
-                                                        ? 'bg-violet-100 text-violet-950 border-violet-400'
+                                                        ? 'bg-violet-100/90 text-violet-950'
                                                         : assign.status === 'work_8'
                                                         ? theme.cell8
                                                         : theme.cell10;
@@ -2165,22 +2953,34 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                             setSelectedCell({ userId: entry.userId, dateStr: dStr })
                                                         }
                                                         title={`${localizeExtendedText(assign.shiftTitle, isAr)}${cellLoc ? ` (${cellLoc})` : ''}: ${assign.startTime} - ${assign.endTime} (${assign.hours}h)${assign.note ? ` — ${localizeExtendedText(assign.note, isAr)}` : ''}`}
-                                                        className={`text-center border-s border-slate-200 px-0.5 py-1 ${cellColor} ${
+                                                        className={`text-center ${weekSep} px-1 py-1.5 ${cellColor} ${
                                                             isEditing ? 'cursor-pointer hover:brightness-95' : ''
                                                         } ${isSel ? 'ring-2 ring-inset ring-amber-500' : ''}`}
                                                     >
-                                                        <div className="font-mono text-[9px] font-black leading-tight tracking-tighter tabular-nums">
+                                                        <div className="font-mono text-[9.5px] font-black leading-tight tracking-tight tabular-nums whitespace-nowrap">
                                                             {formatCompactShift(assign.startTime, assign.endTime)}
-                                                            <span className="opacity-75 ms-0.5 text-[7.5px]">({assign.hours}{hrUnit})</span>
                                                         </div>
-                                                        {cellLoc && (
-                                                            <div
-                                                                className="mt-0.5 inline-block px-1 py-[1px] rounded bg-white/75 border border-black/10 text-[7.8px] font-black leading-none text-slate-900 max-w-[64px] truncate"
-                                                                title={cellLoc}
+                                                        <div className="mt-0.5 flex flex-wrap items-center justify-center gap-0.5">
+                                                            <span
+                                                                className={`px-1 py-[0.5px] rounded text-[7.5px] font-black leading-tight ${
+                                                                    assign.hours >= 12
+                                                                        ? 'bg-violet-600 text-white'
+                                                                        : assign.status === 'work_8'
+                                                                        ? 'bg-cyan-700 text-white'
+                                                                        : 'bg-black/10 text-slate-800'
+                                                                }`}
                                                             >
-                                                                {cellLoc}
-                                                            </div>
-                                                        )}
+                                                                {assign.hours}{hrUnit}
+                                                            </span>
+                                                            {cellLoc && (
+                                                                <span
+                                                                    className="px-1 py-[0.5px] rounded bg-white/85 border border-black/10 text-[7.8px] font-black leading-tight text-slate-900 max-w-[68px] truncate"
+                                                                    title={cellLoc}
+                                                                >
+                                                                    {cellLoc}
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     </td>
                                                 );
                                             })}
@@ -2191,23 +2991,35 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                 {/* Integrated Read-Only General Schedule Staff Section */}
                                 {filteredGeneralRows.length > 0 && (
                                     <>
-                                        <tr className="bg-teal-50 border-t-2 border-teal-400">
+                                        <tr className="bg-teal-50/95 border-t-2 border-teal-500">
                                             <td
                                                 colSpan={3 + allDates.length}
-                                                className="px-3 py-1.5 text-[11px] font-black text-teal-900"
+                                                className="px-3.5 py-2 text-[11px] font-black text-teal-900"
                                             >
-                                                <i className="fas fa-link me-1.5 text-teal-600"></i>
-                                                {isAr
-                                                    ? `موظفو الجدول العام — مدمجون للعرض لتوضيح تغطية اليوم كاملة (${filteredGeneralRows.length} موظف)`
-                                                    : `General Duty Staff — Combined Read-Only Full Day View (${filteredGeneralRows.length} staff)`}
+                                                <div className="flex items-center gap-2">
+                                                    <span className="w-5 h-5 rounded-md bg-teal-600 text-white flex items-center justify-center text-[9px] shrink-0">
+                                                        <i className="fas fa-link"></i>
+                                                    </span>
+                                                    <span>
+                                                        {isAr
+                                                            ? `موظفو الجدول العام — مدمجون للعرض لتوضيح تغطية اليوم كاملة`
+                                                            : `General Duty Staff — Combined Read-Only Full Day View`}
+                                                    </span>
+                                                    <span className="px-1.5 py-0.5 rounded-full bg-teal-100 border border-teal-300 text-teal-800 text-[9.5px] font-black tabular-nums">
+                                                        {filteredGeneralRows.length} {isAr ? 'موظف' : 'staff'}
+                                                    </span>
+                                                </div>
                                             </td>
                                         </tr>
                                         {filteredGeneralRows.map(gr => {
                                             let totalHours = 0;
                                             let workDays = 0;
+                                            let leaveCount = 0;
                                             let friCount = 0;
                                             allDates.forEach(dStr => {
+                                                const grLeave = findUnavailabilityForDate(unavailabilities, { userId: gr.userId, name: gr.name }, dStr);
                                                 if (getSaudiWorkdaySlot(dStr) === -1) {
+                                                    if (grLeave) return;
                                                     if (hasFridayData) {
                                                         const fs = getEntryFridayShifts({ userId: gr.userId, name: gr.name }, dStr);
                                                         if (fs.length > 0) {
@@ -2219,47 +3031,82 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                     }
                                                     return;
                                                 }
+                                                if (grLeave) {
+                                                    leaveCount++;
+                                                    return;
+                                                }
                                                 workDays++;
                                                 totalHours += gr.dailyHours || 0;
                                             });
                                             totalHours = Math.round(totalHours * 10) / 10;
 
                                             return (
-                                                <tr key={gr.id} className="bg-teal-50/25 hover:bg-teal-50/60">
-                                                    <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-teal-50/95 px-2.5 py-1.5 border-s border-slate-200 font-black text-teal-950`}>
-                                                        <div className="flex items-center justify-between gap-1">
-                                                            <span className="truncate max-w-[105px]" title={gr.name}>
-                                                                {gr.name}
-                                                            </span>
-                                                            <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[8px] font-black shrink-0">
+                                                <tr key={gr.id} className="bg-teal-50/20 hover:bg-teal-50/55 transition-colors">
+                                                    <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-teal-50/95 px-2.5 py-2 border-s border-slate-200 font-black text-teal-950 shadow-[1px_0_0_0_rgba(203,213,225,0.7)]`}>
+                                                        <div className="flex items-center justify-between gap-1.5">
+                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                <span className="w-1 h-6 rounded-full bg-teal-500 shrink-0" />
+                                                                <span className="truncate max-w-[105px] text-[11px]" title={gr.name}>
+                                                                    {gr.name}
+                                                                </span>
+                                                            </div>
+                                                            <span className="px-1.5 py-0.5 rounded-md bg-teal-600 text-white text-[8px] font-black shrink-0">
                                                                 {isAr ? 'عام' : 'GEN'}
                                                             </span>
                                                         </div>
                                                     </td>
-                                                    <td className="px-2 py-1 text-center border-s border-slate-200 bg-teal-50/40">
-                                                        <span className="inline-block px-2 py-0.5 rounded-md bg-teal-100 text-teal-900 border border-teal-300 font-black text-[10px] leading-tight whitespace-nowrap">
-                                                            {gr.location}
+                                                    <td className="px-2 py-1.5 text-center border-s border-slate-200 bg-teal-50/35">
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-100/90 text-teal-900 border border-teal-300 font-black text-[9.5px] leading-tight whitespace-nowrap max-w-[116px]" title={gr.location}>
+                                                            <i className="fas fa-map-marker-alt text-[8px] text-teal-600 shrink-0"></i>
+                                                            <span className="truncate">{gr.location}</span>
                                                         </span>
                                                         {gr.note && (
                                                             <div
-                                                                className="text-[8px] font-semibold text-slate-500 truncate max-w-[110px] mx-auto mt-0.5"
+                                                                className="text-[8px] font-semibold text-slate-500 truncate max-w-[112px] mx-auto mt-0.5"
                                                                 title={gr.note}
                                                             >
                                                                 {gr.note}
                                                             </div>
                                                         )}
                                                     </td>
-                                                    <td className="px-1.5 py-1 text-center border-s border-slate-200 bg-teal-50/50 font-bold text-teal-900 whitespace-nowrap tabular-nums">
-                                                        <div className="font-black text-teal-700">
+                                                    <td className="px-1.5 py-1.5 text-center border-s border-slate-200 bg-teal-50/45 font-bold text-teal-900 whitespace-nowrap tabular-nums">
+                                                        <div className="text-[11px] font-black text-teal-700 leading-tight">
                                                             {totalHours}{isAr ? 'س' : 'h'}
                                                         </div>
-                                                        <div className="text-[9px] text-slate-500">
-                                                            {workDays}{isAr ? 'د' : 'd'}
-                                                            {friCount > 0 ? ` / ${friCount}${isAr ? 'ج' : 'F'}` : ''}
+                                                        <div className="mt-0.5 flex flex-wrap items-center justify-center gap-0.5 text-[8.5px] font-black">
+                                                            <span className="px-1 py-[0.5px] rounded bg-teal-100 text-teal-800">
+                                                                {workDays}{isAr ? 'ع' : 'd'}
+                                                            </span>
+                                                            {leaveCount > 0 && (
+                                                                <span className="px-1 py-[0.5px] rounded bg-orange-100 border border-orange-300 text-orange-900">
+                                                                    {leaveCount}{isAr ? 'إج' : 'L'}
+                                                                </span>
+                                                            )}
+                                                            {friCount > 0 && (
+                                                                <span className="px-1 py-[0.5px] rounded bg-amber-100 text-amber-800">
+                                                                    {friCount}{isAr ? 'ج' : 'F'}
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     </td>
                                                     {allDates.map(dStr => {
-                                                        const isFri = getSaudiWorkdaySlot(dStr) === -1;
+                                                        const dow = new Date(`${dStr}T12:00:00`).getDay();
+                                                        const isFri = dow === 5;
+                                                        const weekSep = dow === 6 ? 'border-s-2 border-s-slate-400' : 'border-s border-slate-200';
+                                                        const grLeave = findUnavailabilityForDate(unavailabilities, { userId: gr.userId, name: gr.name }, dStr);
+                                                        if (grLeave) {
+                                                            return (
+                                                                <td
+                                                                    key={dStr}
+                                                                    title={`${formatBilingualLeaveLabel(grLeave.label)}${grLeave.note ? ` — ${grLeave.note}` : ''}`}
+                                                                    className={`text-center ${weekSep} bg-orange-100/90 text-orange-950 font-black px-1 py-1`}
+                                                                >
+                                                                    <span className="inline-block px-1 py-0.5 rounded-md bg-white/85 border border-orange-300 text-[7.5px] font-black leading-tight text-orange-900 whitespace-normal max-w-[78px]">
+                                                                        {formatBilingualLeaveLabel(grLeave.label)}
+                                                                    </span>
+                                                                </td>
+                                                            );
+                                                        }
                                                         if (isFri) {
                                                             const fShifts = hasFridayData
                                                                 ? getEntryFridayShifts({ userId: gr.userId, name: gr.name }, dStr)
@@ -2268,14 +3115,14 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                                 return (
                                                                     <td
                                                                         key={dStr}
-                                                                        className="bg-amber-100 text-amber-950 text-center border-s border-amber-400 px-0.5 py-1"
+                                                                        className={`bg-amber-100/90 text-amber-950 text-center ${weekSep} px-1 py-1.5`}
                                                                     >
                                                                         {fShifts.map((sh, sIdx) => (
-                                                                            <div key={sIdx} className="font-mono text-[8.5px] font-black leading-tight tracking-tighter tabular-nums">
+                                                                            <div key={sIdx} className="font-mono text-[9px] font-black leading-tight tracking-tight tabular-nums whitespace-nowrap">
                                                                                 {formatCompactShift(sh.startTime, sh.endTime)}
                                                                             </div>
                                                                         ))}
-                                                                        <div className="text-[7.5px] font-black text-amber-800 leading-none mt-0.5">
+                                                                        <div className="inline-block px-1 py-[0.5px] rounded bg-amber-500/20 text-[7.5px] font-black text-amber-900 leading-none mt-0.5">
                                                                             {isAr ? 'جمعة' : 'Fri'}
                                                                         </div>
                                                                     </td>
@@ -2284,7 +3131,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                             return (
                                                                 <td
                                                                     key={dStr}
-                                                                    className="bg-slate-100/90 text-slate-400 text-center border-s border-slate-200 text-[9px] font-bold"
+                                                                    className={`bg-slate-100/90 text-slate-400 text-center ${weekSep} text-[9px] font-bold`}
                                                                 >
                                                                     {isAr ? 'جمعة' : 'Fri'}
                                                                 </td>
@@ -2293,16 +3140,16 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                         return (
                                                             <td
                                                                 key={dStr}
-                                                                className="text-center border-s border-slate-200 px-0.5 py-1 bg-teal-50/70 text-teal-950"
+                                                                className={`text-center ${weekSep} px-1 py-1.5 bg-teal-50/75 text-teal-950`}
                                                                 title={`${isAr ? 'الجدول العام' : 'General Duty'} — ${gr.location}: ${gr.shifts.map(sh => `${sh.startTime}-${sh.endTime}`).join(' / ')}`}
                                                             >
                                                                 {gr.shifts.map((sh, sIdx) => (
-                                                                    <div key={sIdx} className="font-mono text-[8.8px] font-black leading-tight tracking-tighter tabular-nums">
+                                                                    <div key={sIdx} className="font-mono text-[9.2px] font-black leading-tight tracking-tight tabular-nums whitespace-nowrap">
                                                                         {formatCompactShift(sh.startTime, sh.endTime)}
                                                                     </div>
                                                                 ))}
                                                                 <div
-                                                                    className="mt-0.5 inline-block px-1 py-[1px] rounded bg-white/85 border border-teal-200 text-[7.5px] font-black leading-none text-teal-900 max-w-[64px] truncate"
+                                                                    className="mt-0.5 inline-block px-1 py-[0.5px] rounded bg-white/90 border border-teal-200 text-[7.8px] font-black leading-tight text-teal-900 max-w-[68px] truncate"
                                                                     title={gr.location}
                                                                 >
                                                                     {gr.location}
@@ -2318,18 +3165,24 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                             </tbody>
                             {/* Daily Coverage Summary Footer */}
                             <tfoot>
-                                <tr className="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-700">
-                                    <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-slate-100 px-3 py-2 border-s border-slate-300`}>
-                                        {isAr ? 'التغطية اليومية' : 'Daily Coverage'}
+                                <tr className="bg-slate-100/95 border-t-2 border-slate-400 font-black text-slate-800">
+                                    <td className={`sticky ${isAr ? 'right-0' : 'left-0'} z-10 bg-slate-100 px-3 py-2.5 border-s border-slate-300 shadow-[1px_0_0_0_rgba(148,163,184,0.7)]`}>
+                                        <div className="flex items-center gap-1.5 text-[11px]">
+                                            <i className="fas fa-users text-slate-500 text-[10px]"></i>
+                                            <span>{isAr ? 'التغطية اليومية' : 'Daily Coverage'}</span>
+                                        </div>
                                     </td>
-                                    <td className="px-2 py-2 text-center border-s border-slate-300 text-[9px] text-slate-500">
-                                        —
+                                    <td className="px-2 py-2 text-center border-s border-slate-300 text-[9px] text-slate-500 tabular-nums">
+                                        {filteredEntries.length + filteredGeneralRows.length} {isAr ? 'موظف' : 'staff'}
                                     </td>
-                                    <td className="px-2 py-2 text-center border-s border-slate-300 text-[9px] text-slate-500">
-                                        {isAr ? 'حضور / أوف' : 'On / OFF'}
+                                    <td className="px-1.5 py-2 text-center border-s border-slate-300 text-[8.5px] text-slate-500 leading-tight">
+                                        <div className="text-emerald-700 font-black">{isAr ? 'حضور' : 'On'}</div>
+                                        <div className="text-rose-600 font-bold">{isAr ? 'أوف' : 'OFF'}</div>
                                     </td>
                                     {allDates.map(dStr => {
-                                        const isFri = getSaudiWorkdaySlot(dStr) === -1;
+                                        const dow = new Date(`${dStr}T12:00:00`).getDay();
+                                        const isFri = dow === 5;
+                                        const weekSep = dow === 6 ? 'border-s-2 border-s-slate-400' : 'border-s border-slate-300';
                                         if (isFri) {
                                             if (hasFridayData) {
                                                 const friAll = fridayShiftsByDate.get(dStr) || [];
@@ -2339,13 +3192,13 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                     return (
                                                         <td
                                                             key={dStr}
-                                                            className="bg-amber-50 text-center border-s border-amber-300 py-1 px-0.5 tabular-nums"
+                                                            className={`bg-amber-50 text-center ${weekSep} py-1.5 px-1 tabular-nums`}
                                                             title={isAr ? `من الممتد: ${matchedCount} | إجمالي جدول الجمعة: ${totalUnique}` : `Extended on Friday: ${matchedCount} | Total Friday roster: ${totalUnique}`}
                                                         >
-                                                            <div className="text-[10px] text-amber-800 leading-tight font-black">
+                                                            <div className="inline-block px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[10px] text-amber-900 leading-none font-black">
                                                                 {matchedCount}
                                                             </div>
-                                                            <div className="text-[7.5px] text-amber-700 leading-none">
+                                                            <div className="text-[7.5px] text-amber-700 leading-none mt-0.5 font-bold">
                                                                 /{totalUnique} {isAr ? 'ج' : 'F'}
                                                             </div>
                                                         </td>
@@ -2355,7 +3208,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                             return (
                                                 <td
                                                     key={dStr}
-                                                    className="bg-slate-200 text-center border-s border-slate-300 text-[9px] text-slate-500"
+                                                    className={`bg-slate-200/80 text-center ${weekSep} text-[9px] text-slate-400`}
                                                 >
                                                     —
                                                 </td>
@@ -2366,7 +3219,7 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                         return (
                                             <td
                                                 key={dStr}
-                                                className="text-center border-s border-slate-300 py-1 px-0.5 tabular-nums"
+                                                className={`text-center ${weekSep} py-1.5 px-1 tabular-nums`}
                                                 title={
                                                     [
                                                         ...config.groups.map(g => `${localizeExtendedText(g.title, isAr)}: ${st?.byGroup[g.id] || 0}`),
@@ -2376,17 +3229,22 @@ const ExtendedRotationScheduleView: React.FC<ExtendedRotationScheduleViewProps> 
                                                         .join(' | ')
                                                 }
                                             >
-                                                <div className="text-[10.5px] text-emerald-700 leading-tight font-black">
+                                                <div className="inline-block min-w-[22px] px-1 py-0.5 rounded bg-emerald-100 border border-emerald-200 text-[10px] text-emerald-800 leading-none font-black">
                                                     {totalOn}
                                                 </div>
                                                 {st?.genWorking > 0 && (
-                                                    <div className="text-[7.5px] text-teal-700 leading-none font-bold">
+                                                    <div className="text-[7.5px] text-teal-700 leading-none mt-0.5 font-bold">
                                                         {st.working}{isAr ? 'م' : 'E'}+{st.genWorking}{isAr ? 'ع' : 'G'}
                                                     </div>
                                                 )}
-                                                <div className="text-[8px] text-rose-600 leading-none">
+                                                <div className="text-[8px] text-rose-600 leading-none mt-0.5 font-bold">
                                                     -{st?.off ?? 0} {isAr ? 'أوف' : 'OFF'}
                                                 </div>
+                                                {(st?.leave ?? 0) > 0 && (
+                                                    <div className="text-[7.5px] text-orange-700 leading-none mt-0.5 font-black">
+                                                        -{st.leave} {isAr ? 'إج' : 'L'}
+                                                    </div>
+                                                )}
                                             </td>
                                         );
                                     })}

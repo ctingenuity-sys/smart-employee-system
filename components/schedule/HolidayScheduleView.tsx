@@ -1,12 +1,16 @@
 
 import React, { useState, useMemo, useCallback } from 'react';
-import { HolidayScheduleRow, VisualStaff, User, ScheduleColumn } from '../../types';
+import { HolidayScheduleRow, VisualStaff, User, ScheduleColumn, ExtendedStaffUnavailability } from '../../types';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { getSoftStaffColor } from './scheduleColorUtils';
 import { GenderBadge, resolveUserGender } from './GenderIndicator';
+import { StaffLeaveInlineBadge } from './StaffUnavailabilityBar';
+import { parseFlexibleISODate } from '../../utils/extendedScheduleGenerator';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 interface StaffMember {
     name: string;
+    userId?: string;
     color: string;
     time?: string;
     note?: string;
@@ -23,6 +27,7 @@ const mapVisualToStaff = (list: VisualStaff[]): StaffMember[] => {
         .filter(s => s.name && s.name.trim() !== '')
         .map(s => ({
             name: s.name.trim(),
+            userId: s.userId,
             color: getStaffColor(s.name.trim()),
             time: s.time,
             note: s.note,
@@ -47,6 +52,7 @@ interface HolidayScheduleViewProps {
   // NEW PROPS FOR TITLE
   scheduleNote: string;
   setScheduleNote: (note: string) => void;
+  unavailabilities?: ExtendedStaffUnavailability[];
 }
 
 const HolidayScheduleView: React.FC<HolidayScheduleViewProps> = ({ 
@@ -62,8 +68,11 @@ const HolidayScheduleView: React.FC<HolidayScheduleViewProps> = ({
     onUpdateColumn,
     onRemoveColumn,
     scheduleNote,
-    setScheduleNote
+    setScheduleNote,
+    unavailabilities = []
 }) => {
+    const { language, dir } = useLanguage();
+    const isAr = language === 'ar' || dir === 'rtl';
     const [editDragItem, setEditDragItem] = useState<{ rowIndex: number, column: string, index: number } | null>(null);
     const [headerColor, setHeaderColor] = useState<any>("rose");
 
@@ -187,7 +196,7 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                             value={col.title}
                             onChange={(e) => onUpdateColumn(index, { ...col, title: e.target.value })}
                             className="bg-white/20 text-white text-center w-full rounded px-1 py-0.5 outline-none placeholder-white/50 text-[10px] font-bold"
-                            placeholder="Title"
+                            placeholder={isAr ? 'العنوان' : 'Title'}
                         />
                         <input 
                             value={col.time || ''}
@@ -219,6 +228,7 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
 
     const renderStaffList = (staffList: StaffMember[], rowIndex: number, columnId: string) => {
         const safeList = staffList || [];
+        const rowDateIso = parseFlexibleISODate(data[rowIndex]?.date);
         if (isEditing) {
             const rawList = (data[rowIndex][columnId] as VisualStaff[]) || [];
             return (
@@ -237,7 +247,7 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                                     value={s.name}
                                     onChange={(e) => handleStaffFieldChange(rowIndex, columnId, i, 'name', e.target.value)}
                                     className="w-full text-xs font-bold p-1 bg-gray-50 focus:bg-white border-b border-transparent focus:border-blue-300 outline-none text-gray-900"
-                                    placeholder="Name"
+                                    placeholder={isAr ? 'الاسم' : 'Name'}
                                 />
                                 {(() => {
                                     const g = s.gender || resolveUserGender(s.name, allUsers);
@@ -250,6 +260,14 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                                     <i className="fas fa-times text-xs"></i>
                                 </button>
                             </div>
+                            <StaffLeaveInlineBadge
+                                unavailabilities={unavailabilities}
+                                userId={s.userId}
+                                name={s.name}
+                                dateStr={rowDateIso}
+                                publishMonth={publishMonth}
+                                compact
+                            />
                             
                             <div className="flex flex-col gap-1 pl-5">
                                 <div className="flex gap-1">
@@ -257,13 +275,13 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                                         value={s.time || ''}
                                         onChange={(e) => handleStaffFieldChange(rowIndex, columnId, i, 'time', e.target.value)}
                                         className="w-1/2 text-[10px] p-1 bg-slate-50 border border-slate-200 rounded outline-none focus:border-blue-300"
-                                        placeholder="Time"
+                                        placeholder={isAr ? 'الوقت' : 'Time'}
                                     />
                                     <input
                                         value={s.note || ''}
                                         onChange={(e) => handleStaffFieldChange(rowIndex, columnId, i, 'note', e.target.value)}
                                         className="w-1/2 text-[10px] p-1 bg-yellow-50 border border-yellow-200 rounded outline-none focus:border-yellow-400 text-yellow-800"
-                                        placeholder="Note"
+                                        placeholder={isAr ? 'ملاحظة' : 'Note'}
                                     />
                                 </div>
                                 <select
@@ -271,12 +289,12 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                                     onChange={(e) => handleStaffFieldChange(rowIndex, columnId, i, 'shiftType', e.target.value)}
                                     className="w-full text-[10px] p-1 bg-white border border-slate-200 rounded outline-none focus:border-blue-300"
                                 >
-                                    <option value="morning">Morning</option>
-                                    <option value="evening">Evening</option>
-                                    <option value="night">Night</option>
-                                    <option value="broken">Broken</option>
-                                    <option value="high_broken">High Broken</option>
-                                    <option value="long_duty">Long Duty</option>
+                                    <option value="morning">{isAr ? 'صباحي' : 'Morning'}</option>
+                                    <option value="evening">{isAr ? 'مسائي' : 'Evening'}</option>
+                                    <option value="night">{isAr ? 'ليلي' : 'Night'}</option>
+                                    <option value="broken">{isAr ? 'مقسم' : 'Broken'}</option>
+                                    <option value="high_broken">{isAr ? 'مقسم طويل' : 'High Broken'}</option>
+                                    <option value="long_duty">{isAr ? 'دوام طويل' : 'Long Duty'}</option>
                                 </select>
                             </div>
                         </div>
@@ -285,7 +303,7 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                         onClick={() => handleAddNewStaff(rowIndex, columnId)}
                         className="w-full mt-2 py-1.5 text-blue-600 hover:bg-blue-50 border border-dashed border-blue-200 rounded-md text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
                     >
-                        <i className="fas fa-plus text-xs mr-1"></i> Add
+                        <i className="fas fa-plus text-xs mr-1"></i> {isAr ? 'إضافة موظف' : 'Add'}
                     </button>
                 </div>
             );
@@ -326,6 +344,16 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                                 {s.note}
                             </span>
                         )}
+                        <div className="mt-0.5">
+                            <StaffLeaveInlineBadge
+                                unavailabilities={unavailabilities}
+                                userId={s.userId}
+                                name={s.name}
+                                dateStr={rowDateIso}
+                                publishMonth={publishMonth}
+                                compact
+                            />
+                        </div>
                     </div>
                 ))}
             </div>
@@ -337,12 +365,14 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
         
         {/* Title Input (Local to Holiday View) */}
         <div className="print:hidden mb-2">
-            <label className="text-[10px] uppercase font-bold text-rose-400 mb-1 block">Schedule Title (Displayed on Print)</label>
+            <label className="text-[10px] uppercase font-bold text-rose-400 mb-1 block">
+                {isAr ? 'عنوان الجدول (يظهر في الطباعة)' : 'Schedule Title (Displayed on Print)'}
+            </label>
             <input 
                 value={scheduleNote}
                 onChange={e => setScheduleNote(e.target.value)}
                 className="bg-white text-rose-900 px-4 py-3 rounded-xl border border-rose-100 text-lg font-black w-full outline-none focus:ring-2 focus:ring-rose-200 shadow-sm placeholder-rose-200"
-                placeholder="e.g. EID AL-FITR 1446"
+                placeholder={isAr ? 'مثال: EID AL-FITR 1446' : 'e.g. EID AL-FITR 1446'}
             />
         </div>
 
@@ -359,7 +389,9 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                 {isEditing ? (
                     <div className="flex flex-col gap-3">
                         <div className="flex justify-between items-center">
-                            <label className="text-[10px] uppercase font-bold opacity-80">Print Theme Configuration</label>
+                            <label className="text-[10px] uppercase font-bold opacity-80">
+                                {isAr ? 'إعداد لون الطباعة' : 'Print Theme Configuration'}
+                            </label>
                             <div className="flex gap-1 bg-white/10 p-1 rounded-full">
                                 {['rose', 'purple', 'indigo', 'teal', 'slate'].map(c => (
                                     <button 
@@ -380,8 +412,8 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                     </div>
                 ) : (
                     <div>
-                        <h2 className="text-xl font-bold uppercase tracking-wide">{scheduleNote || "HOLIDAY SCHEDULE"}</h2>
-                        <p className="text-white/80 text-sm font-medium">Holiday Coverage</p>
+                        <h2 className="text-xl font-bold uppercase tracking-wide">{scheduleNote || (isAr ? 'جدول الإجازات الرسمية' : 'HOLIDAY SCHEDULE')}</h2>
+                        <p className="text-white/80 text-sm font-medium">{isAr ? 'تغطية أيام الإجازات والأعياد' : 'Holiday Coverage'}</p>
                     </div>
                 )}
             </div>
@@ -412,7 +444,7 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                                 value={row.occasion} 
                                 onChange={(e) => onUpdateRow(idx, {...data[idx], occasion: e.target.value})}
                                 className="w-full border border-white/30 rounded-lg p-2 text-base font-bold text-center outline-none focus:ring-2 focus:ring-white/50 shadow-sm bg-black/20 text-white placeholder-white/70 print:bg-transparent print:text-black print:placeholder-transparent"
-                                placeholder="Occasion Name"
+                                placeholder={isAr ? 'اسم المناسبة' : 'Occasion Name'}
                             />
                             {/* EXPLICIT DATE INPUT FOR HOLIDAYS */}
                             <input 
@@ -470,7 +502,7 @@ const renderHeader = (col: ScheduleColumn, index: number) => {
                 onClick={onAddRow}
                 className="w-full py-4 bg-slate-50 border-t border-slate-200 text-slate-500 font-medium hover:bg-slate-100 flex items-center justify-center gap-2 transition-colors print:hidden"
              >
-                 <i className="fas fa-plus mr-2"></i> Add New Holiday Row
+                 <i className="fas fa-plus mr-2"></i> {isAr ? 'إضافة صف مناسبة جديد' : 'Add New Holiday Row'}
              </button>
         )}
       </div>

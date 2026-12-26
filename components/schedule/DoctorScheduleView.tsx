@@ -1,9 +1,11 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { DoctorScheduleRow, VisualStaff, User, ScheduleColumn } from '../../types';
+import { DoctorScheduleRow, VisualStaff, User, ScheduleColumn, ExtendedStaffUnavailability } from '../../types';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { getSoftStaffColor } from './scheduleColorUtils';
 import { GenderBadge, resolveUserGender } from './GenderIndicator';
 import { useDepartment } from '../../contexts/DepartmentContext';
+import { StaffLeaveInlineBadge } from './StaffUnavailabilityBar';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 interface StaffMember {
     name: string;
@@ -61,6 +63,7 @@ interface DoctorScheduleViewProps {
     setScheduleNote?: (note: string) => void;
     globalStartDate?: string;
     globalEndDate?: string;
+    unavailabilities?: ExtendedStaffUnavailability[];
 }
 
 const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({ 
@@ -80,8 +83,11 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
     scheduleNote,
     setScheduleNote,
     globalStartDate,
-    globalEndDate
+    globalEndDate,
+    unavailabilities = []
 }) => {
+    const { language, dir } = useLanguage();
+    const isAr = language === 'ar' || dir === 'rtl';
     const [editDragItem, setEditDragItem] = useState<{ rowIndex: number, column: string, index: number } | null>(null);
     const [customTitle, setCustomTitle] = useState('');
     const [selectedDoctorFilter, setSelectedDoctorFilter] = useState<string | null>(null);
@@ -336,6 +342,8 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
     // Render Doctor List in a Cell
     const renderStaffList = (staffList: VisualStaff[] | undefined, rowIndex: number, columnId: string, col: ScheduleColumn) => {
         const rawList = staffList || [];
+        const rowRangeStart = data[rowIndex]?.startDate || globalStartDate || undefined;
+        const rowRangeEnd = data[rowIndex]?.endDate || globalEndDate || undefined;
         
         if (isEditing) {
             return (
@@ -378,7 +386,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                                     handleStaffChange(rowIndex, columnId, i, 'name', hasPP ? `${val} (PP)` : val);
                                                 }}
                                                 className="w-full text-xs font-bold px-2 py-1 bg-white border border-slate-300 rounded focus:border-indigo-500 focus:ring-1 focus:ring-indigo-300 outline-none font-oswald text-slate-900 shadow-2xs"
-                                                placeholder="Doctor Name"
+                                                placeholder={isAr ? 'اسم الطبيب' : 'Doctor Name'}
                                                 list={`doc-list-${rowIndex}-${columnId}-${i}`}
                                             />
                                             <datalist id={`doc-list-${rowIndex}-${columnId}-${i}`}>
@@ -427,6 +435,15 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                             PP
                                         </button>
                                     </div>
+                                    <StaffLeaveInlineBadge
+                                        unavailabilities={unavailabilities}
+                                        userId={s.userId}
+                                        name={cleanName}
+                                        rangeStart={rowRangeStart}
+                                        rangeEnd={rowRangeEnd}
+                                        publishMonth={publishMonth}
+                                        compact
+                                    />
 
                                     {/* Extra Time & Note Controls */}
                                     <div className="grid grid-cols-2 gap-1 text-[10px]">
@@ -434,19 +451,19 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                             value={s.time || ''}
                                             onChange={(e) => handleStaffChange(rowIndex, columnId, i, 'time', e.target.value)}
                                             className="bg-white/90 border border-slate-200 rounded px-1.5 py-0.5 text-slate-700 placeholder-slate-400 outline-none focus:border-indigo-400"
-                                            placeholder="Time (override)"
+                                            placeholder={isAr ? 'الوقت (تخصيص)' : 'Time (override)'}
                                         />
                                         <input
                                             value={s.note || ''}
                                             onChange={(e) => handleStaffChange(rowIndex, columnId, i, 'note', e.target.value)}
                                             className="bg-amber-50/90 border border-amber-200 rounded px-1.5 py-0.5 text-amber-900 placeholder-amber-400 outline-none focus:border-amber-400 font-medium"
-                                            placeholder="Special Note"
+                                            placeholder={isAr ? 'ملاحظة خاصة' : 'Special Note'}
                                         />
                                     </div>
 
                                     {/* Quick Reorder Controls */}
                                     <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 text-[10px] text-slate-400">
-                                        <span className="text-[9px] font-bold text-slate-400 uppercase">Reorder</span>
+                                        <span className="text-[9px] font-bold text-slate-400 uppercase">{isAr ? 'ترتيب' : 'Reorder'}</span>
                                         <div className="flex items-center gap-1">
                                             <button 
                                                 type="button" 
@@ -500,7 +517,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                             className="w-full text-xs font-bold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 py-1.5 rounded-xl border border-dashed border-indigo-200 transition-colors flex items-center justify-center gap-1"
                         >
                             <i className="fas fa-plus text-[10px]"></i>
-                            <span>Add Doctor</span>
+                            <span>{isAr ? 'إضافة طبيب' : 'Add Doctor'}</span>
                         </button>
                     </div>
 
@@ -545,6 +562,17 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                                 PORTABLE & PROCEDURE
                                             </div>
                                         )}
+                                        <div className="mt-0.5">
+                                            <StaffLeaveInlineBadge
+                                                unavailabilities={unavailabilities}
+                                                userId={s.userId}
+                                                name={cleanName}
+                                                rangeStart={rowRangeStart}
+                                                rangeEnd={rowRangeEnd}
+                                                publishMonth={publishMonth}
+                                                compact
+                                            />
+                                        </div>
                                     </div>
                                 );
                             })
@@ -645,6 +673,17 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                     PORTABLE & PROCEDURE
                                 </div>
                             )}
+                            <div className="mt-0.5">
+                                <StaffLeaveInlineBadge
+                                    unavailabilities={unavailabilities}
+                                    userId={s.userId}
+                                    name={cleanName}
+                                    rangeStart={rowRangeStart}
+                                    rangeEnd={rowRangeEnd}
+                                    publishMonth={publishMonth}
+                                    compact
+                                />
+                            </div>
                         </div>
                     );
                 })}
@@ -670,13 +709,15 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                     </div>
                     <div>
                         <h2 className="text-lg md:text-xl font-black uppercase tracking-wide flex items-center gap-2">
-                            <span>Doctors Weekly Schedule</span>
+                            <span>{isAr ? 'الجدول الأسبوعي للأطباء' : 'Doctors Weekly Schedule'}</span>
                             <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-blue-500/30 text-blue-300 border border-blue-400/40">
-                                Radiologists Roster
+                                {isAr ? 'مناوبات أطباء الأشعة' : 'Radiologists Roster'}
                             </span>
                         </h2>
                         <p className="text-slate-300 text-xs font-medium">
-                            Weekly rotational duty assignments with drag-and-drop, doctor statistics, and print views
+                            {isAr
+                                ? 'توزيع المناوبات الأسبوعية مع السحب والإفلات، إحصائيات الأطباء، وعرض الطباعة'
+                                : 'Weekly rotational duty assignments with drag-and-drop, doctor statistics, and print views'}
                         </p>
                     </div>
                 </div>
@@ -687,7 +728,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                         <div className="flex items-center gap-2 w-full md:w-72">
                             <input 
                                 className="bg-slate-800 text-white px-3 py-2 rounded-xl border border-slate-700 text-xs font-bold w-full focus:border-blue-400 focus:ring-1 focus:ring-blue-400 outline-none transition-all placeholder-slate-400"
-                                placeholder="Custom Schedule Title (Overrides Month)"
+                                placeholder={isAr ? 'عنوان مخصص للجدول (يستبدل الشهر)' : 'Custom Schedule Title (Overrides Month)'}
                                 value={customTitle || scheduleNote || ''}
                                 onChange={(e) => {
                                     setCustomTitle(e.target.value);
@@ -709,7 +750,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                             className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0 shadow-sm"
                         >
                             <i className="fas fa-plus"></i>
-                            <span>Add Column</span>
+                            <span>{isAr ? 'إضافة عمود' : 'Add Column'}</span>
                         </button>
                     )}
                 </div>
@@ -719,35 +760,35 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
             <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-xs flex flex-wrap items-center justify-between gap-3 print:hidden">
                 <div className="flex items-center gap-2 text-xs font-black text-slate-700">
                     <i className="fas fa-chart-pie text-blue-600"></i>
-                    <span>Shift Summary:</span>
+                    <span>{isAr ? 'ملخص الشفتات:' : 'Shift Summary:'}</span>
                 </div>
 
                 <div className="flex items-center flex-wrap gap-2 text-xs font-bold">
                     <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-50 text-amber-900 border border-amber-200">
                         <i className="fas fa-sun text-amber-500"></i>
-                        <span>Morning: {shiftCounts.morning}</span>
+                        <span>{isAr ? 'صباحي' : 'Morning'}: {shiftCounts.morning}</span>
                     </span>
                     <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-orange-50 text-orange-900 border border-orange-200">
                         <i className="fas fa-cloud-sun text-orange-500"></i>
-                        <span>Evening: {shiftCounts.evening}</span>
+                        <span>{isAr ? 'مسائي' : 'Evening'}: {shiftCounts.evening}</span>
                     </span>
                     <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-900 border border-indigo-200">
                         <i className="fas fa-moon text-indigo-600"></i>
-                        <span>Night: {shiftCounts.night}</span>
+                        <span>{isAr ? 'ليلي' : 'Night'}: {shiftCounts.night}</span>
                     </span>
                     <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50 text-blue-900 border border-blue-200">
                         <i className="fas fa-unlink text-blue-600"></i>
-                        <span>Broken: {shiftCounts.broken}</span>
+                        <span>{isAr ? 'مقسم' : 'Broken'}: {shiftCounts.broken}</span>
                     </span>
                     {shiftCounts.straight > 0 && (
                         <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-50 text-purple-900 border border-purple-200">
                             <i className="fas fa-clock text-purple-600"></i>
-                            <span>Straight: {shiftCounts.straight}</span>
+                            <span>{isAr ? 'دوام طويل' : 'Straight'}: {shiftCounts.straight}</span>
                         </span>
                     )}
                     <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 border border-slate-200">
                         <i className="fas fa-check-double text-slate-500"></i>
-                        <span>Total Assignments: {shiftCounts.total}</span>
+                        <span>{isAr ? 'إجمالي التوزيعات' : 'Total Assignments'}: {shiftCounts.total}</span>
                     </span>
                 </div>
             </div>
@@ -758,7 +799,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                     <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2 text-xs font-black text-slate-700">
                             <i className="fas fa-stethoscope text-indigo-600"></i>
-                            <span>Doctor Monthly Assignments:</span>
+                            <span>{isAr ? 'توزيع منوبات الأطباء خلال الشهر:' : 'Doctor Monthly Assignments:'}</span>
                         </div>
                         {selectedDoctorFilter && (
                             <button
@@ -766,7 +807,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                 onClick={() => setSelectedDoctorFilter(null)}
                                 className="text-[11px] font-bold text-red-600 hover:underline"
                             >
-                                Clear Highlight
+                                {isAr ? 'مسح التظليل' : 'Clear Highlight'}
                             </button>
                         )}
                     </div>
@@ -827,7 +868,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                                         value={col.title} 
                                                         onChange={(e) => onUpdateColumn(idx, { ...col, title: e.target.value })}
                                                         className="w-full bg-white/20 border-b border-white/40 px-1 text-center font-oswald font-bold text-sm md:text-base uppercase tracking-wide text-white outline-none rounded print:hidden"
-                                                        placeholder="Duty Title"
+                                                        placeholder={isAr ? 'عنوان المناوبة' : 'Duty Title'}
                                                     />
                                                     <div className="hidden print:block font-oswald font-bold text-[11px] uppercase tracking-wide leading-tight text-white">
                                                         {col.title}
@@ -849,7 +890,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                                                 value={col.time || ''} 
                                                                 onChange={(e) => onUpdateColumn(idx, { ...col, time: e.target.value })}
                                                                 className="w-full bg-white/10 border-b border-dashed border-white/30 px-1 text-center outline-none rounded print:hidden"
-                                                                placeholder="Time e.g. 09:00 - 13:00"
+                                                                placeholder={isAr ? 'الوقت مثال: 09:00 - 13:00' : 'Time e.g. 09:00 - 13:00'}
                                                             />
                                                             {col.time && <span className="hidden print:inline-block" dir="ltr">{col.time}</span>}
                                                         </>
@@ -868,7 +909,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                                                                 value={col.subTitle || ''} 
                                                                 onChange={(e) => onUpdateColumn(idx, { ...col, subTitle: e.target.value })}
                                                                 className="w-full bg-white/10 border border-white/30 px-1 h-8 resize-none text-center outline-none rounded text-[9px] print:hidden"
-                                                                placeholder="Subtitle e.g. CT + MRI"
+                                                                placeholder={isAr ? 'وصف فرعي مثال: CT + MRI' : 'Subtitle e.g. CT + MRI'}
                                                             />
                                                             {col.subTitle && <span className="hidden print:inline-block">{col.subTitle}</span>}
                                                         </>
@@ -1055,7 +1096,7 @@ const DoctorScheduleView: React.FC<DoctorScheduleViewProps> = ({
                     className="w-full py-3.5 bg-white border-2 border-dashed border-slate-300 text-slate-700 font-black rounded-2xl hover:bg-slate-50 hover:border-blue-400 hover:text-blue-600 transition-all flex items-center justify-center gap-2 shadow-xs print:hidden"
                 >
                     <i className="fas fa-plus-circle text-base"></i>
-                    <span>+ Add Weekly Row</span>
+                    <span>{isAr ? '+ إضافة أسبوع جديد' : '+ Add Weekly Row'}</span>
                 </button>
             )}
 

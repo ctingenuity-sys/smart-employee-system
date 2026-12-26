@@ -1,10 +1,11 @@
 
 import React, { useState, useEffect } from 'react';
-import { DateException, ModalityColumn, CommonDuty, SavedTemplate, DoctorScheduleRow, ScheduleColumn } from '../../types';
+import { DateException, ModalityColumn, CommonDuty, SavedTemplate, DoctorScheduleRow, ScheduleColumn, ExtendedStaffUnavailability } from '../../types';
 import GeneralScheduleView from './GeneralScheduleView';
 import DoctorScheduleView from './DoctorScheduleView';
 import { PrintHeader } from '../PrintLayout';
 import Modal from '../Modal';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 interface ExceptionScheduleViewProps {
     exceptions: DateException[];
@@ -13,6 +14,7 @@ interface ExceptionScheduleViewProps {
     allUsers: any[];
     locations: any[];
     savedTemplates: SavedTemplate[]; // Passed for import feature
+    unavailabilities?: ExtendedStaffUnavailability[];
 }
 
 // Default columns for doctors if none exist
@@ -28,8 +30,11 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
     isEditing,
     allUsers,
     locations,
-    savedTemplates
+    savedTemplates,
+    unavailabilities = []
 }) => {
+    const { language, dir } = useLanguage();
+    const isAr = language === 'ar' || dir === 'rtl';
     const [activeExceptionId, setActiveExceptionId] = useState<string | null>(null);
     const [activeSubTab, setActiveSubTab] = useState<'staff' | 'doctor'>('staff');
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -139,7 +144,7 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                         onClick={handleAddException}
                         className="px-4 py-2 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 hover:border-amber-300 hover:text-amber-500 hover:bg-amber-50 transition-all flex items-center gap-2 whitespace-nowrap"
                     >
-                        <i className="fas fa-plus"></i> Add Exception Day
+                        <i className="fas fa-plus"></i> {isAr ? 'إضافة يوم استثنائي' : 'Add Exception Day'}
                     </button>
                 )}
             </div>
@@ -151,16 +156,16 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                     <div className="bg-amber-50 p-4 rounded-xl border border-amber-100 mb-4 flex flex-col md:flex-row justify-between items-center gap-4 print:hidden">
                         <div className="flex gap-4 items-end flex-1 w-full">
                             <div className="flex-1 min-w-[200px]">
-                                <label className="text-xs font-bold text-amber-800 uppercase mb-1 block">Occasion Name</label>
+                                <label className="text-xs font-bold text-amber-800 uppercase mb-1 block">{isAr ? 'اسم المناسبة' : 'Occasion Name'}</label>
                                 <input 
                                     className="w-full bg-white border border-amber-200 rounded-lg p-2 text-sm font-bold outline-none focus:ring-2 focus:ring-amber-300"
                                     value={activeException.note}
                                     onChange={e => updateActiveException({...activeException, note: e.target.value})}
-                                    placeholder="e.g. National Day"
+                                    placeholder={isAr ? 'مثال: اليوم الوطني' : 'e.g. National Day'}
                                 />
                             </div>
                             <div>
-                                <label className="text-xs font-bold text-amber-800 uppercase mb-1 block">Date</label>
+                                <label className="text-xs font-bold text-amber-800 uppercase mb-1 block">{isAr ? 'التاريخ' : 'Date'}</label>
                                 <input 
                                     type="date"
                                     className="bg-white border border-amber-200 rounded-lg p-2 text-sm font-bold outline-none focus:ring-2 focus:ring-amber-300"
@@ -177,13 +182,13 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                                     onClick={() => setActiveSubTab('staff')}
                                     className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${activeSubTab === 'staff' ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}
                                 >
-                                    Staff
+                                    {isAr ? 'الفنيون والموظفون' : 'Staff'}
                                 </button>
                                 <button 
                                     onClick={() => setActiveSubTab('doctor')}
                                     className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${activeSubTab === 'doctor' ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}
                                 >
-                                    Doctors
+                                    {isAr ? 'الأطباء' : 'Doctors'}
                                 </button>
                             </div>
                             {isEditing && (
@@ -191,7 +196,7 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                                     onClick={() => setIsImportModalOpen(true)}
                                     className="px-3 py-2 bg-indigo-50 text-indigo-600 rounded-lg border border-indigo-100 font-bold text-xs hover:bg-indigo-100 flex items-center gap-1"
                                 >
-                                    <i className="fas fa-file-import"></i> Import
+                                    <i className="fas fa-file-import"></i> {isAr ? 'استيراد' : 'Import'}
                                 </button>
                             )}
                         </div>
@@ -204,12 +209,13 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                             commonDuties={activeException.commonDuties || []}
                             isEditing={isEditing}
                             publishMonth="" 
-                            globalStartDate=""
-                            globalEndDate=""
+                            globalStartDate={activeException.date || ""}
+                            globalEndDate={activeException.date || ""}
                             setGlobalStartDate={()=>{}}
                             setGlobalEndDate={()=>{}}
                             scheduleNote={activeException.note} 
                             setScheduleNote={()=>{}}
+                            unavailabilities={unavailabilities}
                             onUpdateColumn={(idx, newCol) => {
                                 const newCols = [...activeException.columns];
                                 newCols[idx] = newCol;
@@ -280,21 +286,36 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                                 updateActiveException({...activeException, doctorColumns: newCols});
                             }}
                             searchTerm=""
+                            globalStartDate={activeException.date || ""}
+                            globalEndDate={activeException.date || ""}
+                            unavailabilities={unavailabilities}
                         />
                     )}
                 </div>
             ) : (
                 <div className="text-center py-20 text-slate-400 bg-slate-50 rounded-3xl border-2 border-dashed border-slate-200">
                     <i className="fas fa-calendar-star text-4xl mb-4 text-amber-300"></i>
-                    <p>No exception days created yet.</p>
-                    <button onClick={handleAddException} className="text-amber-600 font-bold hover:underline mt-2">Create First Exception</button>
+                    <p>{isAr ? 'لا توجد أيام استثنائية بعد.' : 'No exception days created yet.'}</p>
+                    <button onClick={handleAddException} className="text-amber-600 font-bold hover:underline mt-2">
+                        {isAr ? 'إنشاء أول يوم استثنائي' : 'Create First Exception'}
+                    </button>
                 </div>
             )}
 
             {/* Import Modal */}
-            <Modal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} title="Import Pattern to Exception">
+            <Modal
+                isOpen={isImportModalOpen}
+                onClose={() => setIsImportModalOpen(false)}
+                title={isAr ? 'استيراد نمط إلى اليوم الاستثنائي' : 'Import Pattern to Exception'}
+            >
                 <div className="space-y-2 max-h-[60vh] overflow-y-auto">
-                    <p className="text-xs text-slate-500 mb-2">Select a template to overwrite the current {activeSubTab === 'staff' ? 'Staff' : 'Doctor'} schedule for this exception day. <span className="font-bold text-amber-600">Includes Common Duties.</span></p>
+                    <p className="text-xs text-slate-500 mb-2">
+                        {isAr ? (
+                            <>اختر قالباً لاستبدال جدول {activeSubTab === 'staff' ? 'الموظفين' : 'الأطباء'} الحالي لهذا اليوم. <span className="font-bold text-amber-600">يشمل المهام المشتركة.</span></>
+                        ) : (
+                            <>Select a template to overwrite the current {activeSubTab === 'staff' ? 'Staff' : 'Doctor'} schedule for this exception day. <span className="font-bold text-amber-600">Includes Common Duties.</span></>
+                        )}
+                    </p>
                     {savedTemplates.map(tpl => (
                         <button
                             key={tpl.id}
@@ -303,12 +324,12 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                         >
                             <div>
                                 <h4 className="font-bold text-slate-800 text-sm group-hover:text-indigo-700">{tpl.name}</h4>
-                                <p className="text-[10px] text-slate-400">Created: {new Date(tpl.createdAt?.seconds * 1000).toLocaleDateString()}</p>
+                                <p className="text-[10px] text-slate-400">{isAr ? 'تاريخ الإنشاء:' : 'Created:'} {new Date(tpl.createdAt?.seconds * 1000).toLocaleDateString()}</p>
                             </div>
                             <i className="fas fa-download text-slate-300 group-hover:text-indigo-500"></i>
                         </button>
                     ))}
-                    {savedTemplates.length === 0 && <p className="text-center text-slate-400 text-xs">No saved templates found.</p>}
+                    {savedTemplates.length === 0 && <p className="text-center text-slate-400 text-xs">{isAr ? 'لا توجد قوالب محفوظة.' : 'No saved templates found.'}</p>}
                 </div>
             </Modal>
 

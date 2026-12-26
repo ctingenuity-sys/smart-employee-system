@@ -1,14 +1,18 @@
 
 import React, { useState, useMemo, useCallback } from 'react';
-import { DoctorFridayRow, VisualStaff, User, ScheduleColumn } from '../../types';
+import { DoctorFridayRow, VisualStaff, User, ScheduleColumn, ExtendedStaffUnavailability } from '../../types';
 import { PrintHeader, PrintFooter } from '../PrintLayout';
 import { SoftColorInfo, getSoftStaffColor } from './scheduleColorUtils';
 import { useDepartment } from '../../contexts/DepartmentContext';
+import { StaffLeaveInlineBadge } from './StaffUnavailabilityBar';
+import { parseFlexibleISODate } from '../../utils/extendedScheduleGenerator';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 export type DoctorColorInfo = SoftColorInfo;
 
 interface StaffMember {
   name: string;
+  userId?: string;
   time?: string;
   color: string;
   isPP?: boolean;
@@ -21,6 +25,7 @@ const mapVisualToStaff = (list: VisualStaff[] | undefined, uniqueList?: string[]
     if (!list || !Array.isArray(list)) return [];
     return list.map(s => ({
         name: s.name,
+        userId: s.userId,
         time: s.time,
         note: s.note,
         color: getSoftStaffColor(s.name, uniqueList).className,
@@ -41,6 +46,7 @@ interface DoctorFridayScheduleViewProps {
   columns: ScheduleColumn[];
   onUpdateColumn: (index: number, newCol: ScheduleColumn) => void;
   onRemoveColumn: (colId: string) => void;
+  unavailabilities?: ExtendedStaffUnavailability[];
 }
 
 const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({ 
@@ -54,8 +60,11 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
     publishMonth,
     columns,
     onUpdateColumn,
-    onRemoveColumn
+    onRemoveColumn,
+    unavailabilities = []
 }) => {
+    const { language, dir } = useLanguage();
+    const isAr = language === 'ar' || dir === 'rtl';
     const [editDragItem, setEditDragItem] = useState<{ rowIndex: number, column: string, index: number } | null>(null);
     const [customTitle, setCustomTitle] = useState('');
     const [selectedDoctorName, setSelectedDoctorName] = useState<string | null>(null);
@@ -251,6 +260,7 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
 
     const renderStaffList = (staffList: StaffMember[], rowIndex: number, columnId: string) => {
         const safeStaffList = staffList || [];
+        const rowDateIso = parseFlexibleISODate(data[rowIndex]?.date);
         
         if (isEditing) {
             const rawList = (data[rowIndex] && data[rowIndex][columnId]) ? (data[rowIndex][columnId] as VisualStaff[]) : [];
@@ -310,6 +320,14 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
                                             </span>
                                         )}
                                     </div>
+                                    <StaffLeaveInlineBadge
+                                        unavailabilities={unavailabilities}
+                                        userId={s.userId}
+                                        name={cleanName}
+                                        dateStr={rowDateIso}
+                                        publishMonth={publishMonth}
+                                        compact
+                                    />
                                     <div className="relative flex items-center">
                                         <span className="absolute left-2 text-[10px] text-slate-400 pointer-events-none">
                                             <i className="far fa-clock"></i>
@@ -400,6 +418,16 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
                                             PORTABLE & PROCEDURE
                                         </div>
                                     )}
+                                    <div className="mt-0.5">
+                                        <StaffLeaveInlineBadge
+                                            unavailabilities={unavailabilities}
+                                            userId={s.userId}
+                                            name={displayName}
+                                            dateStr={rowDateIso}
+                                            publishMonth={publishMonth}
+                                            compact
+                                        />
+                                    </div>
                                 </div>
                             );
                         })}
@@ -463,6 +491,16 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
                                     PORTABLE & PROCEDURE
                                 </div>
                             )}
+                            <div className="mt-0.5">
+                                <StaffLeaveInlineBadge
+                                    unavailabilities={unavailabilities}
+                                    userId={s.userId}
+                                    name={displayName}
+                                    dateStr={rowDateIso}
+                                    publishMonth={publishMonth}
+                                    compact
+                                />
+                            </div>
                         </div>
                     );
                 })}
@@ -490,7 +528,7 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
                                 value={col.time || ''} 
                                 onChange={(e) => onUpdateColumn(index, {...col, time: e.target.value})}
                                 className="w-full bg-white border border-slate-300 px-1 h-12 resize-none text-center"
-                                placeholder="Time"
+                                placeholder={isAr ? 'الوقت' : 'Time'}
                             />
                         ) : col.time}
                     </div>
@@ -516,15 +554,15 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
 
         <div className="bg-slate-800 text-white p-4 rounded-xl shadow-md flex flex-col md:flex-row justify-between items-center gap-4 print:hidden">
             <div>
-                <h2 className="text-xl font-bold uppercase tracking-wide">Doctors Friday Schedule</h2>
-                <p className="text-slate-300 text-sm font-medium opacity-90">Manage Friday shifts for doctors</p>
+                <h2 className="text-xl font-bold uppercase tracking-wide">{isAr ? 'جدول جمعة الأطباء' : 'Doctors Friday Schedule'}</h2>
+                <p className="text-slate-300 text-sm font-medium opacity-90">{isAr ? 'إدارة مناوبات يوم الجمعة للأطباء' : 'Manage Friday shifts for doctors'}</p>
             </div>
             
             {isEditing && (
                 <div className="flex flex-col min-w-[200px]">
                     <input 
                         className="bg-slate-700 text-white px-3 py-1.5 rounded border border-slate-600 text-sm font-bold w-full focus:bg-slate-600 transition-colors"
-                        placeholder="Custom Print Title (Overrides Month)"
+                        placeholder={isAr ? 'عنوان مخصص للطباعة (يستبدل الشهر)' : 'Custom Print Title (Overrides Month)'}
                         value={customTitle}
                         onChange={(e) => setCustomTitle(e.target.value)}
                     />
@@ -707,7 +745,7 @@ const DoctorFridayScheduleView: React.FC<DoctorFridayScheduleViewProps> = ({
       
       {isEditing && (
             <button onClick={onAddRow} className="w-full py-3 bg-slate-50 border border-slate-300 text-slate-600 font-bold hover:bg-slate-100 transition-colors print:hidden">
-                + Add Friday Row
+                {isAr ? '+ إضافة صف جمعة' : '+ Add Friday Row'}
             </button>
       )}
       

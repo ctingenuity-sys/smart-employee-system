@@ -335,16 +335,23 @@ const RotationOptimizerModal: React.FC<RotationOptimizerModalProps> = ({
                                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200"
                                 />
                                 <datalist id="optimizer-unit-list">
-                                    {[
-                                        isAr ? 'الأشعة العادية (X-Ray)' : 'Plain X-Ray',
-                                        'CT Scan',
-                                        'MRI',
-                                        'Ultrasound',
-                                        'ER Radiology',
-                                        'Portable',
-                                        ...unitSuggestions,
-                                    ].map(u => (
-                                        <option key={`sug_${u}`} value={u} />
+                                    {Array.from(
+                                        new Map(
+                                            [
+                                                isAr ? 'الأشعة العادية (X-Ray)' : 'Plain X-Ray',
+                                                'CT Scan',
+                                                'MRI',
+                                                'Ultrasound',
+                                                'ER Radiology',
+                                                'Portable',
+                                                ...unitSuggestions,
+                                            ]
+                                                .map(u => u.trim())
+                                                .filter(Boolean)
+                                                .map(u => [u.toLowerCase(), u])
+                                        ).values()
+                                    ).map(u => (
+                                        <option key={`sug_${u.toLowerCase()}`} value={u} />
                                     ))}
                                 </datalist>
                             </div>

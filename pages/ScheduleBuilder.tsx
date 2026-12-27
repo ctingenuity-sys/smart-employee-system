@@ -244,6 +244,20 @@ const ScheduleBuilder: React.FC = () => {
     const { selectedDepartmentId } = useDepartment();
     const navigate = useNavigate();
     const [visualSubTab, setVisualSubTab] = useState<'general' | 'extended' | 'analytics' | 'friday' | 'holiday' | 'ramadan' | 'doctor' | 'doctor_friday' | 'exceptions'>(() => readSavedWorkspace(selectedDepartmentId)?.visualSubTab || 'general');
+    const [analyticsFocus, setAnalyticsFocus] = useState<{
+        period: 'general' | 'ramadan' | 'exceptions';
+        scope: 'day' | 'week' | 'month';
+        date?: string;
+        trigger: number;
+    }>({ period: 'general', scope: 'day', trigger: 0 });
+    const openAnalyticsWithFocus = (
+        period: 'general' | 'ramadan' | 'exceptions',
+        scope: 'day' | 'week' | 'month' = 'month',
+        date?: string
+    ) => {
+        setAnalyticsFocus({ period, scope, date, trigger: Date.now() });
+        setVisualSubTab('analytics');
+    };
     const [isEditingVisual, setIsEditingVisual] = useState<boolean>(() => readSavedWorkspace(selectedDepartmentId)?.isEditingVisual ?? true);
     const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() => readSavedWorkspace(selectedDepartmentId)?.isSidebarOpen ?? true);
     const [activeTemplateId, setActiveTemplateId] = useState<string | undefined>(() => readSavedWorkspace(selectedDepartmentId)?.activeTemplateId);
@@ -2809,6 +2823,12 @@ const ScheduleBuilder: React.FC = () => {
                                 canUndoRebalance={Boolean(rebalanceUndoSnapshot)}
                                 onUndoRebalance={handleUndoRebalance}
                                 lastRebalanceSummary={lastRebalanceSummary}
+                                initialAnalysisPeriod={analyticsFocus.period}
+                                initialScope={analyticsFocus.scope}
+                                initialFocusDate={analyticsFocus.date}
+                                focusTrigger={analyticsFocus.trigger}
+                                onOpenRamadanTab={() => setVisualSubTab('ramadan')}
+                                onOpenExceptionsTab={() => setVisualSubTab('exceptions')}
                             />
                         )}
                         
@@ -2837,6 +2857,7 @@ const ScheduleBuilder: React.FC = () => {
                                 locations={allLocations}
                                 savedTemplates={savedTemplates}
                                 unavailabilities={sharedUnavailabilities}
+                                onOpenAnalytics={() => openAnalyticsWithFocus('ramadan', 'month')}
                             />
                         )}
 
@@ -2878,6 +2899,7 @@ const ScheduleBuilder: React.FC = () => {
                                 locations={allLocations}
                                 savedTemplates={savedTemplates}
                                 unavailabilities={sharedUnavailabilities}
+                                onOpenAnalytics={(focusDate) => openAnalyticsWithFocus('exceptions', focusDate ? 'day' : 'month', focusDate)}
                             />
                         )}
                         {visualSubTab === 'doctor' && (

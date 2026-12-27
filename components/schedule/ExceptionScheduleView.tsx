@@ -15,6 +15,7 @@ interface ExceptionScheduleViewProps {
     locations: any[];
     savedTemplates: SavedTemplate[]; // Passed for import feature
     unavailabilities?: ExtendedStaffUnavailability[];
+    onOpenAnalytics?: (focusDate?: string) => void;
 }
 
 // Default columns for doctors if none exist
@@ -31,7 +32,8 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
     allUsers,
     locations,
     savedTemplates,
-    unavailabilities = []
+    unavailabilities = [],
+    onOpenAnalytics
 }) => {
     const { language, dir } = useLanguage();
     const isAr = language === 'ar' || dir === 'rtl';
@@ -191,6 +193,17 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                                     {isAr ? 'الأطباء' : 'Doctors'}
                                 </button>
                             </div>
+                            {onOpenAnalytics && (
+                                <button
+                                    type="button"
+                                    onClick={() => onOpenAnalytics(activeException.date)}
+                                    className="px-3 py-2 bg-emerald-600 text-white rounded-lg font-black text-xs hover:bg-emerald-700 flex items-center gap-1.5 whitespace-nowrap shadow-xs cursor-pointer"
+                                    title={isAr ? 'تحليل تغطية وعجز الأيام الاستثنائية' : 'Analyze exception days coverage'}
+                                >
+                                    <i className="fas fa-chart-area"></i>
+                                    <span>{isAr ? 'تحليل التغطية' : 'Analytics'}</span>
+                                </button>
+                            )}
                             {isEditing && (
                                 <button 
                                     onClick={() => setIsImportModalOpen(true)}
@@ -201,6 +214,28 @@ const ExceptionScheduleView: React.FC<ExceptionScheduleViewProps> = ({
                             )}
                         </div>
                     </div>
+                    {isEditing && (
+                        <div className="mb-4 px-4 py-2.5 bg-white border border-amber-200/80 rounded-xl flex flex-wrap items-center justify-between gap-2 print:hidden">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(activeException.includeExtended)}
+                                    onChange={e => updateActiveException({ ...activeException, includeExtended: e.target.checked })}
+                                    className="w-4 h-4 rounded text-amber-600 focus:ring-amber-400"
+                                />
+                                <span>
+                                    {isAr
+                                        ? 'تضمين موظفي الورديات الممتدة (10h) في هذا اليوم الاستثنائي أثناء التحليل'
+                                        : 'Include Extended Shifts (10h) staff on this exception day in analytics'}
+                                </span>
+                            </label>
+                            <span className="text-[10px] font-bold text-slate-400">
+                                {activeException.includeExtended
+                                    ? (isAr ? 'مُفعّل' : 'Included')
+                                    : (isAr ? 'مُستبعد (موظفو الاستثناء فقط)' : 'Excluded (override only)')}
+                            </span>
+                        </div>
+                    )}
 
                     {/* View Switcher */}
                     {activeSubTab === 'staff' ? (

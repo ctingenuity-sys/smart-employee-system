@@ -34,6 +34,7 @@ interface RamadanScheduleViewProps {
     locations: any[];
     savedTemplates: SavedTemplate[];
     unavailabilities?: ExtendedStaffUnavailability[];
+    onOpenAnalytics?: () => void;
 }
 
 const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
@@ -45,7 +46,8 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
     ramadanEndDate, setRamadanEndDate,
     scheduleNote, setScheduleNote,
     isEditing, allUsers, locations, savedTemplates,
-    unavailabilities = []
+    unavailabilities = [],
+    onOpenAnalytics
 }) => {
     const { language, dir } = useLanguage();
     const isAr = language === 'ar' || dir === 'rtl';
@@ -139,6 +141,17 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                                 </button>
                             </div>
                             
+                            {onOpenAnalytics && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenAnalytics}
+                                    className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-black text-xs hover:bg-emerald-500 transition-colors shadow-lg border border-emerald-400 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                                    title={isAr ? 'تحليل التغطية والعجز لشهر رمضان' : 'Analyze Ramadan coverage & gaps'}
+                                >
+                                    <i className="fas fa-chart-area"></i>
+                                    <span>{isAr ? 'تحليل الشهر' : 'Month Analytics'}</span>
+                                </button>
+                            )}
                             {isEditing && (
                                 <button 
                                     onClick={() => setIsImportModalOpen(true)}
@@ -197,20 +210,49 @@ const RamadanScheduleView: React.FC<RamadanScheduleViewProps> = ({
                         unavailabilities={unavailabilities}
                     />
                 ) : (
-                    <FridayScheduleView
-                        data={ramadanFridayData}
-                        isEditing={isEditing}
-                        allUsers={allUsers}
-                        publishMonth="RAMADAN FRIDAYS"
-                        onUpdateRow={(i, d) => { const n = [...ramadanFridayData]; n[i] = d; setRamadanFridayData(n); }}
-                        onAddRow={() => setRamadanFridayData([...ramadanFridayData, { id: Date.now().toString(), date: '' }])}
-                        onRemoveRow={(i) => setRamadanFridayData(ramadanFridayData.filter((_, idx) => idx !== i))}
-                        columns={ramadanFridayColumns}
-                        onUpdateColumn={(i, c) => { const n = [...ramadanFridayColumns]; n[i] = c; setRamadanFridayColumns(n); }}
-                        onRemoveColumn={(id) => setRamadanFridayColumns(ramadanFridayColumns.filter(c => c.id !== id))}
-                        searchTerm=""
-                        unavailabilities={unavailabilities}
-                    />
+                    <>
+                        {isEditing && (
+                            <div className="mb-3 mt-3 p-3 bg-slate-50 rounded-xl border border-dashed border-slate-300 flex items-center justify-between gap-2 print:hidden">
+                                <span className="text-xs font-bold text-slate-600 flex items-center gap-2">
+                                    <i className="fas fa-columns text-amber-500"></i>
+                                    {isAr
+                                        ? `إدارة أعمدة جمع رمضان (${ramadanFridayColumns.length})`
+                                        : `Ramadan Friday Columns (${ramadanFridayColumns.length})`}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setRamadanFridayColumns([
+                                            ...ramadanFridayColumns,
+                                            {
+                                                id: `col_${Date.now()}`,
+                                                title: isAr ? 'قسم جديد' : 'NEW SECTION',
+                                                time: '',
+                                            },
+                                        ])
+                                    }
+                                    className="bg-white border border-amber-300 text-amber-800 hover:bg-amber-50 hover:border-amber-400 px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-2 transition-all cursor-pointer"
+                                >
+                                    <i className="fas fa-plus-circle text-amber-600"></i>
+                                    {isAr ? 'إضافة عمود' : 'Add Column'}
+                                </button>
+                            </div>
+                        )}
+                        <FridayScheduleView
+                            data={ramadanFridayData}
+                            isEditing={isEditing}
+                            allUsers={allUsers}
+                            publishMonth="RAMADAN FRIDAYS"
+                            onUpdateRow={(i, d) => { const n = [...ramadanFridayData]; n[i] = d; setRamadanFridayData(n); }}
+                            onAddRow={() => setRamadanFridayData([...ramadanFridayData, { id: Date.now().toString(), date: '' }])}
+                            onRemoveRow={(i) => setRamadanFridayData(ramadanFridayData.filter((_, idx) => idx !== i))}
+                            columns={ramadanFridayColumns}
+                            onUpdateColumn={(i, c) => { const n = [...ramadanFridayColumns]; n[i] = c; setRamadanFridayColumns(n); }}
+                            onRemoveColumn={(id) => setRamadanFridayColumns(ramadanFridayColumns.filter(c => c.id !== id))}
+                            searchTerm=""
+                            unavailabilities={unavailabilities}
+                        />
+                    </>
                 )}
             </div>
 

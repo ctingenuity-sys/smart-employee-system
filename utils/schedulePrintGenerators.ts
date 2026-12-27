@@ -1332,12 +1332,13 @@ export interface CoveragePrintOptions {
     startDate: string;
     endDate: string;
     categoryFilter: CategoryFilterKey;
-    sourceFilter: 'all' | 'general_only' | 'extended_only';
+    sourceFilter: 'all' | 'general_only' | 'extended_only' | 'ramadan_only';
     selectedDay?: DailyCoverageReport | null;
     selectedWeek?: { label: string; days: DailyCoverageReport[] } | null;
     allReports: DailyCoverageReport[];
-    monthTableFilter: 'all' | 'shortage';
+    monthTableFilter: 'all' | 'shortage' | 'ramadan' | 'exception' | 'holiday' | 'friday';
     includeMonthHeatmap: boolean;
+    periodLabel?: string;
     categorySnapshots?: {
         key: StaffCategoryKey;
         name: string;
@@ -1548,6 +1549,7 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
         allReports,
         monthTableFilter,
         includeMonthHeatmap,
+        periodLabel,
         categorySnapshots = [],
     } = options;
 
@@ -1563,6 +1565,10 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
             ? isAr
                 ? 'الورديات الممتدة فقط'
                 : 'Extended Shifts Only'
+            : sourceFilter === 'ramadan_only'
+            ? isAr
+                ? 'جدول رمضان فقط'
+                : 'Ramadan Schedule Only'
             : isAr
             ? 'كل الجداول معاً'
             : 'All Schedules Combined';
@@ -1919,7 +1925,24 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
         const rowsToShow =
             monthTableFilter === 'shortage'
                 ? allReports.filter(r => r.shortageHoursCount > 0)
+                : monthTableFilter === 'ramadan'
+                ? allReports.filter(r => r.dayMode === 'ramadan' || r.dayMode === 'ramadan_friday')
+                : monthTableFilter === 'exception'
+                ? allReports.filter(r => r.dayMode === 'exception')
+                : monthTableFilter === 'holiday'
+                ? allReports.filter(r => r.dayMode === 'holiday')
+                : monthTableFilter === 'friday'
+                ? allReports.filter(r => r.dayMode === 'friday' || r.dayMode === 'ramadan_friday')
                 : allReports;
+
+        const filterSubtitleMap: Record<typeof monthTableFilter, string> = {
+            all: isAr ? 'جميع أيام الجدول من البداية للنهاية' : 'All Scheduled Days',
+            shortage: isAr ? 'أيام العجز فقط' : 'Shortage Days Only',
+            ramadan: isAr ? 'أيام رمضان فقط' : 'Ramadan Days Only',
+            exception: isAr ? 'الأيام الاستثنائية فقط' : 'Exception Days Only',
+            holiday: isAr ? 'أيام الأعياد والعطلات فقط' : 'Holiday Days Only',
+            friday: isAr ? 'أيام الجمعة فقط' : 'Friday Days Only',
+        };
 
         const catTableHtml =
             categorySnapshots.length > 0
@@ -1985,10 +2008,12 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
         const page1 = `
           <div class="print-page">
             ${buildHospitalPrintHeaderHtml({
-                title: isAr ? 'تقرير تحليل التغطية والعجز — الشهر كامل' : 'Full Month Coverage & Deficit Report',
+                title: periodLabel
+                    ? (isAr ? `تقرير تحليل التغطية والعجز — ${periodLabel}` : `Coverage & Deficit Report — ${periodLabel}`)
+                    : (isAr ? 'تقرير تحليل التغطية والعجز — الشهر كامل' : 'Full Month Coverage & Deficit Report'),
                 subtitle: `${catLabel} · ${srcLabel}`,
                 dateRangeText: `${startDate} → ${endDate} (${allReports.length} ${isAr ? 'يوم' : 'days'})`,
-                badgeText: monthDisplay || (isAr ? 'الشهر كامل' : 'Full Month'),
+                badgeText: periodLabel || monthDisplay || (isAr ? 'الشهر كامل' : 'Full Month'),
                 accentColor,
                 isAr,
                 compact: true,
@@ -2093,8 +2118,10 @@ export function buildCoveragePrintHtml(options: CoveragePrintOptions): string {
         const page2 = `
           <div class="print-page">
             ${buildHospitalPrintHeaderHtml({
-                title: isAr ? 'تفصيل التغطية وأوقات العجز اليومية — الشهر كامل' : 'Day-by-Day Coverage & Gap Report — Full Month',
-                subtitle: `${catLabel} · ${monthTableFilter === 'shortage' ? (isAr ? 'أيام العجز فقط' : 'Shortage Days Only') : (isAr ? 'جميع أيام الجدول من البداية للنهاية' : 'All Scheduled Days')}`,
+                title: periodLabel
+                    ? (isAr ? `تفصيل التغطية وأوقات العجز اليومية — ${periodLabel}` : `Day-by-Day Coverage & Gap Report — ${periodLabel}`)
+                    : (isAr ? 'تفصيل التغطية وأوقات العجز اليومية — الشهر كامل' : 'Day-by-Day Coverage & Gap Report — Full Month'),
+                subtitle: `${catLabel} · ${filterSubtitleMap[monthTableFilter]}`,
                 dateRangeText: `${startDate} → ${endDate}`,
                 badgeText: `${rowsToShow.length} ${isAr ? 'يوم' : 'days'}`,
                 accentColor,

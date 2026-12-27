@@ -39,6 +39,7 @@ import {
     CrossCoverageConfig,
     DailyCoverageReport,
     DEFAULT_CATEGORY_TARGETS,
+    extractHolidayDatesFromRows,
     formatHour12Compact,
     getModalityMeta,
     HourlyCoveragePoint,
@@ -89,10 +90,18 @@ interface CoverageAnalyticsViewProps {
     canUndoRebalance?: boolean;
     onUndoRebalance?: () => void;
     lastRebalanceSummary?: { count: number; resolvedHours: number } | null;
+    initialAnalysisPeriod?: AnalysisPeriod;
+    initialFocusDate?: string;
+    initialScope?: ScopeMode;
+    focusTrigger?: number;
+    onOpenRamadanTab?: () => void;
+    onOpenExceptionsTab?: () => void;
 }
 
 type ScopeMode = 'day' | 'week' | 'month';
-type SourceFilter = 'all' | 'general_only' | 'extended_only';
+type AnalysisPeriod = 'general' | 'ramadan' | 'exceptions';
+type SourceFilter = 'all' | 'general_only' | 'extended_only' | 'ramadan_only';
+type MonthTableFilter = 'all' | 'shortage' | 'ramadan' | 'exception' | 'holiday' | 'friday';
 
 const STORAGE_CATEGORY_TARGETS_KEY = 'schedule_coverage_category_targets_v2';
 const STORAGE_MODALITY_RULES_KEY = 'schedule_coverage_modality_rules_v1';
@@ -146,14 +155,21 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     canUndoRebalance,
     onUndoRebalance,
     lastRebalanceSummary,
+    initialAnalysisPeriod,
+    initialFocusDate,
+    initialScope,
+    focusTrigger,
+    onOpenRamadanTab,
+    onOpenExceptionsTab,
 }) => {
     const { language, dir } = useLanguage();
     const isAr = language === 'ar' || dir === 'rtl';
 
-    const [scope, setScope] = useState<ScopeMode>('day');
+    const [analysisPeriod, setAnalysisPeriod] = useState<AnalysisPeriod>(initialAnalysisPeriod || 'general');
+    const [scope, setScope] = useState<ScopeMode>(initialScope || 'day');
     const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
     const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
-    const [monthTableFilter, setMonthTableFilter] = useState<'all' | 'shortage'>('all');
+    const [monthTableFilter, setMonthTableFilter] = useState<MonthTableFilter>('all');
     const [showRebalanceModal, setShowRebalanceModal] = useState(false);
     const [rebalanceFocusModality, setRebalanceFocusModality] = useState<ModalityKey | null>(null);
     const [showAbsenceRiskModal, setShowAbsenceRiskModal] = useState(false);
@@ -164,7 +180,7 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     const [printDate, setPrintDate] = useState<string>('');
     const [printWeekIdx, setPrintWeekIdx] = useState<number>(0);
     const [printCategory, setPrintCategory] = useState<CategoryFilterKey>('all');
-    const [printMonthFilter, setPrintMonthFilter] = useState<'all' | 'shortage'>('all');
+    const [printMonthFilter, setPrintMonthFilter] = useState<MonthTableFilter>('all');
     const [printIncludeHeatmap, setPrintIncludeHeatmap] = useState(true);
 
     const [categoryTargets, setCategoryTargets] = useState<CategoryTargetsMap>(() => {
@@ -253,12 +269,73 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
         }));
     };
 
-    const effectiveBounds = useMemo(() => {
+    const generalBounds = useMemo(() => {
         const fb = getMonthRangeFallback(publishMonth);
         const start = globalStartDate || extendedSchedule.startDate || fb.start;
         const end = globalEndDate || extendedSchedule.endDate || fb.end;
         return start <= end ? { start, end } : fb;
     }, [publishMonth, globalStartDate, globalEndDate, extendedSchedule.startDate, extendedSchedule.endDate]);
+
+    const hasExplicitRamadanRange = Boolean(
+        ramadanStartDate && ramadanEndDate && ramadanStartDate <= ramadanEndDate
+    );
+
+    const hasRamadanContent = useMemo(
+        () =>
+            ramadanData.some(c => c.staff.length > 0) ||
+            ramadanCommonDuties.some(d => d.staff.length > 0) ||
+            ramadanFridayData.length > 0,
+        [ramadanData, ramadanCommonDuties, ramadanFridayData]
+    );
+
+    const ramadanBounds = useMemo(() => {
+        if (hasExplicitRamadanRange) {
+            return { start: ramadanStartDate, end: ramadanEndDate };
+        }
+        return generalBounds;
+    }, [hasExplicitRamadanRange, ramadanStartDate, ramadanEndDate, generalBounds]);
+
+    const ramadanDaysEstimate = useMemo(() => {
+        if (!hasExplicitRamadanRange) return 0;
+        const s = new Date(`${ramadanStartDate}T12:00:00`).getTime();
+        const e = new Date(`${ramadanEndDate}T12:00:00`).getTime();
+        if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 0;
+        return Math.round((e - s) / 86400000) + 1;
+    }, [hasExplicitRamadanRange, ramadanStartDate, ramadanEndDate]);
+
+    const exceptionAndHolidayDates = useMemo(() => {
+        const defaultYear =
+            parseInt((globalStartDate || ramadanStartDate || publishMonth || '').slice(0, 4), 10) ||
+            new Date().getFullYear();
+        const dateSet = new Set<string>();
+        (exceptions || []).forEach(ex => {
+            if (ex.date && /^\d{4}-\d{2}-\d{2}$/.test(ex.date.trim())) {
+                dateSet.add(ex.date.trim());
+            }
+        });
+        extractHolidayDatesFromRows(holidayData || [], defaultYear).forEach(d => dateSet.add(d));
+        return Array.from(dateSet).sort();
+    }, [exceptions, holidayData, globalStartDate, ramadanStartDate, publishMonth]);
+
+    const effectiveBounds = useMemo(() => {
+        if (analysisPeriod === 'ramadan') return ramadanBounds;
+        if (analysisPeriod === 'exceptions') {
+            if (exceptionAndHolidayDates.length > 0) {
+                return {
+                    start: exceptionAndHolidayDates[0],
+                    end: exceptionAndHolidayDates[exceptionAndHolidayDates.length - 1],
+                };
+            }
+            return generalBounds;
+        }
+        return generalBounds;
+    }, [analysisPeriod, ramadanBounds, exceptionAndHolidayDates, generalBounds]);
+
+    const activePeriodLabel = useMemo(() => {
+        if (analysisPeriod === 'ramadan') return isAr ? 'شهر رمضان' : 'Ramadan';
+        if (analysisPeriod === 'exceptions') return isAr ? 'الاستثناءات والأعياد' : 'Exceptions & Holidays';
+        return undefined;
+    }, [analysisPeriod, isAr]);
 
     const datasetBase = useMemo(
         () => ({
@@ -283,8 +360,10 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
             doctorFridayData,
             doctorFridayColumns,
             allUsers,
-            sourceFilter,
+            sourceFilter: analysisPeriod === 'ramadan' ? ('ramadan_only' as SourceFilter) : sourceFilter,
             categoryTargets,
+            forceRamadan: analysisPeriod === 'ramadan' ? true : undefined,
+            targetDates: analysisPeriod === 'exceptions' ? exceptionAndHolidayDates : undefined,
         }),
         [
             effectiveBounds,
@@ -309,16 +388,19 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
             allUsers,
             sourceFilter,
             categoryTargets,
+            analysisPeriod,
+            exceptionAndHolidayDates,
         ]
     );
 
     // Full schedule analysis across all roles (used for role summary cards + 'all' mode)
     const allRolesReports = useMemo<DailyCoverageReport[]>(() => {
+        if (analysisPeriod === 'exceptions' && exceptionAndHolidayDates.length === 0) return [];
         return analyzeScheduleCoverage({
             ...datasetBase,
             categoryFilter: 'all',
         });
-    }, [datasetBase]);
+    }, [datasetBase, analysisPeriod, exceptionAndHolidayDates.length]);
 
     // Active filtered reports for the currently selected category
     const reports = useMemo<DailyCoverageReport[]>(() => {
@@ -384,6 +466,20 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     const [selectedDate, setSelectedDate] = useState<string>('');
     const [selectedHour, setSelectedHour] = useState<number>(9);
     const [selectedWeekIndex, setSelectedWeekIndex] = useState<number>(0);
+
+    useEffect(() => {
+        if (!focusTrigger) return;
+        if (initialAnalysisPeriod) {
+            setAnalysisPeriod(initialAnalysisPeriod);
+            setMonthTableFilter('all');
+        }
+        if (initialScope) {
+            setScope(initialScope);
+        }
+        if (initialFocusDate) {
+            setSelectedDate(initialFocusDate);
+        }
+    }, [focusTrigger, initialAnalysisPeriod, initialScope, initialFocusDate]);
 
     useEffect(() => {
         if (reports.length === 0) return;
@@ -544,12 +640,13 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
             startDate: effectiveBounds.start,
             endDate: effectiveBounds.end,
             categoryFilter: printCategory,
-            sourceFilter,
+            sourceFilter: analysisPeriod === 'ramadan' ? 'ramadan_only' : sourceFilter,
             selectedDay: chosenDay,
             selectedWeek: chosenWeek,
             allReports: targetReports,
             monthTableFilter: printMonthFilter,
             includeMonthHeatmap: printIncludeHeatmap,
+            periodLabel: activePeriodLabel,
             categorySnapshots: categorySnapshots.map(s => ({
                 key: s.meta.key,
                 name: isAr ? s.meta.ar : s.meta.en,
@@ -694,11 +791,41 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
         }));
     }, [activeWeek, isAr]);
 
+    const dayModeBadgeClass = (mode: DailyCoverageReport['dayMode']): string => {
+        if (mode === 'ramadan') return 'bg-indigo-100 text-indigo-800 border border-indigo-200';
+        if (mode === 'ramadan_friday') return 'bg-purple-100 text-purple-800 border border-purple-200';
+        if (mode === 'exception') return 'bg-amber-100 text-amber-900 border border-amber-300';
+        if (mode === 'holiday') return 'bg-rose-100 text-rose-800 border border-rose-200';
+        if (mode === 'friday') return 'bg-teal-100 text-teal-800 border border-teal-200';
+        return 'bg-slate-100 text-slate-600';
+    };
+
+    const dayModeCounts = useMemo(() => {
+        let normal = 0;
+        let friday = 0;
+        let ramadan = 0;
+        let exception = 0;
+        let holiday = 0;
+        reports.forEach(r => {
+            if (r.dayMode === 'ramadan') ramadan += 1;
+            else if (r.dayMode === 'ramadan_friday') {
+                ramadan += 1;
+                friday += 1;
+            } else if (r.dayMode === 'friday') friday += 1;
+            else if (r.dayMode === 'exception') exception += 1;
+            else if (r.dayMode === 'holiday') holiday += 1;
+            else normal += 1;
+        });
+        return { normal, friday, ramadan, exception, holiday };
+    }, [reports]);
+
     const monthChartData = useMemo(() => {
         return reports.map(r => ({
             date: r.date,
             shortDate: r.date.slice(8),
             dayName: isAr ? DAY_NAMES_AR[r.dayOfWeek] : DAY_NAMES_EN[r.dayOfWeek],
+            dayMode: r.dayMode,
+            modeLabel: dayModeLabel(r),
             minStaff: r.minStaffCount,
             avgStaff: r.avgStaffCount,
             maxStaff: r.maxStaffCount,
@@ -721,26 +848,141 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
     }, [categorySnapshots, isAr]);
 
     const visibleMonthRows = useMemo(() => {
-        if (monthTableFilter === 'shortage') {
-            return reports.filter(r => r.shortageHoursCount > 0);
-        }
+        if (monthTableFilter === 'shortage') return reports.filter(r => r.shortageHoursCount > 0);
+        if (monthTableFilter === 'ramadan') return reports.filter(r => r.dayMode === 'ramadan' || r.dayMode === 'ramadan_friday');
+        if (monthTableFilter === 'exception') return reports.filter(r => r.dayMode === 'exception');
+        if (monthTableFilter === 'holiday') return reports.filter(r => r.dayMode === 'holiday');
+        if (monthTableFilter === 'friday') return reports.filter(r => r.dayMode === 'friday' || r.dayMode === 'ramadan_friday');
         return reports;
     }, [reports, monthTableFilter]);
 
+    const handleSwitchAnalysisPeriod = (next: AnalysisPeriod) => {
+        setAnalysisPeriod(next);
+        setMonthTableFilter('all');
+        if (next === 'ramadan' || next === 'exceptions') {
+            setScope('month');
+        }
+    };
+
+    const renderAnalysisPeriodBar = () => (
+        <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200 print:hidden">
+            <span className="text-[11px] font-black text-slate-500 px-2 flex items-center gap-1.5">
+                <i className="fas fa-calendar-alt text-indigo-500"></i>
+                {isAr ? 'نطاق التحليل:' : 'Analysis Period:'}
+            </span>
+            <button
+                type="button"
+                onClick={() => handleSwitchAnalysisPeriod('general')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                    analysisPeriod === 'general'
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+            >
+                <i className="fas fa-calendar-week text-[11px]"></i>
+                <span>{isAr ? 'الشهر العام' : 'General Month'}</span>
+            </button>
+            <button
+                type="button"
+                onClick={() => handleSwitchAnalysisPeriod('ramadan')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                    analysisPeriod === 'ramadan'
+                        ? 'bg-indigo-700 text-white shadow-xs'
+                        : 'bg-white text-indigo-900 border border-indigo-200 hover:bg-indigo-50'
+                }`}
+            >
+                <i className={`fas fa-moon text-[11px] ${analysisPeriod === 'ramadan' ? 'text-amber-300' : 'text-amber-500'}`}></i>
+                <span>{isAr ? 'شهر رمضان' : 'Ramadan'}</span>
+                {hasExplicitRamadanRange ? (
+                    <span className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${analysisPeriod === 'ramadan' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'}`}>
+                        {ramadanDaysEstimate}{isAr ? 'ي' : 'd'}
+                    </span>
+                ) : hasRamadanContent ? (
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] ${analysisPeriod === 'ramadan' ? 'bg-amber-400/30 text-amber-100' : 'bg-amber-100 text-amber-800'}`}>
+                        {isAr ? 'جاهز' : 'Ready'}
+                    </span>
+                ) : null}
+            </button>
+            <button
+                type="button"
+                onClick={() => handleSwitchAnalysisPeriod('exceptions')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                    analysisPeriod === 'exceptions'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'bg-white text-amber-900 border border-amber-200 hover:bg-amber-50'
+                }`}
+            >
+                <i className="fas fa-exclamation-circle text-[11px]"></i>
+                <span>{isAr ? 'الاستثناءات والأعياد' : 'Exceptions & Holidays'}</span>
+                <span className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${analysisPeriod === 'exceptions' ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'}`}>
+                    {exceptionAndHolidayDates.length}
+                </span>
+            </button>
+            {analysisPeriod === 'ramadan' && !hasExplicitRamadanRange && (
+                <div className="flex items-center gap-2 ms-auto text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                    <i className="fas fa-info-circle"></i>
+                    <span>
+                        {isAr
+                            ? 'لم يُحدد تاريخ بداية/نهاية رمضان بعد — يتم المحاكاة على نطاق الشهر الحالي.'
+                            : 'Ramadan dates not set — simulating on current month range.'}
+                    </span>
+                    {onOpenRamadanTab && (
+                        <button
+                            type="button"
+                            onClick={onOpenRamadanTab}
+                            className="underline font-black text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                        >
+                            {isAr ? 'تحديد التواريخ' : 'Set dates'}
+                        </button>
+                    )}
+                </div>
+            )}
+            {analysisPeriod === 'exceptions' && onOpenExceptionsTab && (
+                <button
+                    type="button"
+                    onClick={onOpenExceptionsTab}
+                    className="ms-auto text-[11px] font-black text-amber-800 hover:underline cursor-pointer flex items-center gap-1"
+                >
+                    <i className="fas fa-pen-to-square"></i>
+                    <span>{isAr ? 'إدارة الاستثناءات' : 'Manage Exceptions'}</span>
+                </button>
+            )}
+        </div>
+    );
+
     if (reports.length === 0) {
         return (
-            <div className="py-16 text-center space-y-3" dir={dir}>
-                <div className="w-12 h-12 mx-auto rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center">
-                    <i className="fas fa-chart-area text-xl"></i>
+            <div className="space-y-4" dir={dir}>
+                {renderAnalysisPeriodBar()}
+                <div className="py-16 text-center space-y-3 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                    <div className="w-12 h-12 mx-auto rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center">
+                        <i className={`fas ${analysisPeriod === 'exceptions' ? 'fa-exclamation-circle text-amber-500' : 'fa-chart-area'} text-xl`}></i>
+                    </div>
+                    <h3 className="text-base font-black text-slate-800">
+                        {analysisPeriod === 'exceptions'
+                            ? (isAr ? 'لا توجد أيام استثنائية أو أعياد محددة بتواريخ بعد' : 'No exception or holiday dates configured yet')
+                            : (isAr ? 'لا يوجد نطاق زمني محدد للتحليل' : 'No date range configured for analysis')}
+                    </h3>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">
+                        {analysisPeriod === 'exceptions'
+                            ? (isAr
+                                ? 'أضف يوماً استثنائياً في تبويب «استثناءات الأيام» أو حدد تاريخاً لصفوف «ورديات العيد» لعرض تحليل التغطية والعجز الخاص بها هنا.'
+                                : 'Add an exception day in Day Exceptions or assign dates in Holiday Shifts to analyze coverage and gaps here.')
+                            : (isAr
+                                ? 'يرجى تحديد تاريخ البداية والنهاية في الجدول العام أو جدول الورديات الممتدة لعرض تحليل التغطية اليومي والشهري.'
+                                : 'Set a start and end date in General Duty or Extended Shifts to render daily, weekly, and monthly coverage analytics.')}
+                    </p>
+                    {analysisPeriod === 'exceptions' && onOpenExceptionsTab && (
+                        <button
+                            type="button"
+                            onClick={onOpenExceptionsTab}
+                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer"
+                        >
+                            <i className="fas fa-plus"></i>
+                            {isAr ? 'الانتقال إلى استثناءات الأيام' : 'Go to Day Exceptions'}
+                        </button>
+                    )}
                 </div>
-                <h3 className="text-base font-black text-slate-800">
-                    {isAr ? 'لا يوجد نطاق زمني محدد للتحليل' : 'No date range configured for analysis'}
-                </h3>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    {isAr
-                        ? 'يرجى تحديد تاريخ البداية والنهاية في الجدول العام أو جدول الورديات الممتدة لعرض تحليل التغطية اليومي والشهري.'
-                        : 'Set a start and end date in General Duty or Extended Shifts to render daily, weekly, and monthly coverage analytics.'}
-                </p>
             </div>
         );
     }
@@ -796,13 +1038,22 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     </div>
 
                     <select
-                        value={sourceFilter}
-                        onChange={e => setSourceFilter(e.target.value as SourceFilter)}
+                        value={analysisPeriod === 'ramadan' ? 'ramadan_only' : sourceFilter}
+                        onChange={e => {
+                            const val = e.target.value as SourceFilter;
+                            setSourceFilter(val);
+                            if (val === 'ramadan_only' && analysisPeriod !== 'ramadan') {
+                                setAnalysisPeriod('ramadan');
+                            } else if (val !== 'ramadan_only' && analysisPeriod === 'ramadan') {
+                                setAnalysisPeriod('general');
+                            }
+                        }}
                         className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-200"
                     >
-                        <option value="all">{isAr ? 'كل الجداول معاً' : 'All Schedules Combined'}</option>
+                        <option value="all">{isAr ? 'كل الجداول معاً (بما فيها رمضان والاستثناءات)' : 'All Schedules (incl. Ramadan & Exceptions)'}</option>
                         <option value="general_only">{isAr ? 'الجدول العام فقط' : 'General Duty Only'}</option>
                         <option value="extended_only">{isAr ? 'الورديات الممتدة (+ جدول الجمع)' : 'Extended Shifts (+ Friday)'}</option>
+                        <option value="ramadan_only">{isAr ? 'جدول رمضان فقط' : 'Ramadan Schedule Only'}</option>
                     </select>
 
                     <button
@@ -830,7 +1081,7 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                         <span>{isAr ? 'قواعد التغطية بين الأقسام' : 'Cross-Coverage Rules'}</span>
                     </button>
 
-                    {onApplyRebalance && (
+                    {onApplyRebalance && analysisPeriod === 'general' && (
                         <button
                             type="button"
                             onClick={() => {
@@ -856,6 +1107,9 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     </button>
                 </div>
             </div>
+
+            {/* Period Switcher: General Month / Ramadan / Exceptions & Holidays */}
+            {renderAnalysisPeriodBar()}
 
             {canUndoRebalance && onUndoRebalance && (
                 <div className="print:hidden bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1290,9 +1544,10 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                                 <i className={`fas fa-chevron-${isAr ? 'left' : 'right'}`}></i>
                             </button>
 
-                            <span className="text-xs font-bold text-slate-600 ms-1">
+                            <span className={`px-2 py-0.5 rounded-md text-[11px] font-black ${dayModeBadgeClass(activeDayReport.dayMode)}`}>
                                 {dayModeLabel(activeDayReport)}
-                                <span className="mx-1.5 text-slate-300">|</span>
+                            </span>
+                            <span className="text-xs font-bold text-slate-600 ms-1">
                                 <span className="tabular-nums">
                                     {activeDayReport.uniqueActiveCount} {isAr ? 'مداوم' : 'active'}
                                 </span>
@@ -2273,8 +2528,9 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                                             const d = payload[0].payload;
                                             return (
                                                 <div className="bg-slate-900/95 text-white rounded-xl p-3 shadow-xl text-xs space-y-1 border border-slate-700" dir={dir}>
-                                                    <div className="font-black border-b border-slate-700 pb-1 tabular-nums">
-                                                        {d.date} · {d.dayName}
+                                                    <div className="font-black border-b border-slate-700 pb-1 tabular-nums flex items-center justify-between gap-2">
+                                                        <span>{d.date} · {d.dayName}</span>
+                                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/15 text-amber-200">{d.modeLabel}</span>
                                                     </div>
                                                     <div className="tabular-nums">
                                                         {isAr ? 'أدنى ساعة:' : 'Min/hr:'} <strong>{d.minStaff}</strong> ·{' '}
@@ -2454,30 +2710,107 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                     {/* Month Shortage & Daily Breakdown Table */}
                     <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
                         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
-                            <h3 className="text-sm font-black text-slate-900">
-                                {isAr ? 'تقرير الشهر اليومي وساعات النقص' : 'Monthly Day-by-Day Gap Report'}
-                            </h3>
-                            <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
+                            <div>
+                                <h3 className="text-sm font-black text-slate-900">
+                                    {analysisPeriod === 'ramadan'
+                                        ? (isAr ? 'تقرير شهر رمضان اليومي وساعات النقص' : 'Ramadan Day-by-Day Gap Report')
+                                        : analysisPeriod === 'exceptions'
+                                        ? (isAr ? 'تقرير أيام الاستثناءات والأعياد وساعات النقص' : 'Exceptions & Holidays Day-by-Day Report')
+                                        : (isAr ? 'تقرير الشهر اليومي وساعات النقص' : 'Monthly Day-by-Day Gap Report')}
+                                </h3>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-bold">
+                                    {dayModeCounts.normal > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700">
+                                            {isAr ? `عادي: ${dayModeCounts.normal}` : `Regular: ${dayModeCounts.normal}`}
+                                        </span>
+                                    )}
+                                    {dayModeCounts.ramadan > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                                            {isAr ? `رمضان: ${dayModeCounts.ramadan}` : `Ramadan: ${dayModeCounts.ramadan}`}
+                                        </span>
+                                    )}
+                                    {dayModeCounts.exception > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                                            {isAr ? `استثناء: ${dayModeCounts.exception}` : `Exception: ${dayModeCounts.exception}`}
+                                        </span>
+                                    )}
+                                    {dayModeCounts.holiday > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
+                                            {isAr ? `أعياد: ${dayModeCounts.holiday}` : `Holiday: ${dayModeCounts.holiday}`}
+                                        </span>
+                                    )}
+                                    {dayModeCounts.friday > 0 && (
+                                        <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800">
+                                            {isAr ? `جمعة: ${dayModeCounts.friday}` : `Friday: ${dayModeCounts.friday}`}
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
                                 <button
                                     type="button"
                                     onClick={() => setMonthTableFilter('all')}
-                                    className={`px-3 py-1 rounded text-xs font-bold cursor-pointer ${
-                                        monthTableFilter === 'all' ? 'bg-slate-900 text-white' : 'text-slate-600'
+                                    className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                        monthTableFilter === 'all' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
                                     }`}
                                 >
-                                    {isAr ? `كل الأيام (${reports.length})` : `All Days (${reports.length})`}
+                                    {isAr ? `الكل (${reports.length})` : `All (${reports.length})`}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setMonthTableFilter('shortage')}
-                                    className={`px-3 py-1 rounded text-xs font-bold cursor-pointer ${
-                                        monthTableFilter === 'shortage' ? 'bg-rose-700 text-white' : 'text-rose-700'
+                                    className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                        monthTableFilter === 'shortage' ? 'bg-rose-700 text-white' : 'text-rose-700 hover:bg-rose-50'
                                     }`}
                                 >
                                     {isAr
-                                        ? `أيام النقص فقط (${monthStats.shortageDaysCount})`
-                                        : `Shortage Days (${monthStats.shortageDaysCount})`}
+                                        ? `النقص (${monthStats.shortageDaysCount})`
+                                        : `Shortage (${monthStats.shortageDaysCount})`}
                                 </button>
+                                {dayModeCounts.ramadan > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMonthTableFilter('ramadan')}
+                                        className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                            monthTableFilter === 'ramadan' ? 'bg-indigo-700 text-white' : 'text-indigo-700 hover:bg-indigo-50'
+                                        }`}
+                                    >
+                                        {isAr ? `رمضان (${dayModeCounts.ramadan})` : `Ramadan (${dayModeCounts.ramadan})`}
+                                    </button>
+                                )}
+                                {dayModeCounts.exception > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMonthTableFilter('exception')}
+                                        className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                            monthTableFilter === 'exception' ? 'bg-amber-600 text-white' : 'text-amber-800 hover:bg-amber-50'
+                                        }`}
+                                    >
+                                        {isAr ? `الاستثناءات (${dayModeCounts.exception})` : `Exceptions (${dayModeCounts.exception})`}
+                                    </button>
+                                )}
+                                {dayModeCounts.holiday > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMonthTableFilter('holiday')}
+                                        className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                            monthTableFilter === 'holiday' ? 'bg-rose-600 text-white' : 'text-rose-700 hover:bg-rose-50'
+                                        }`}
+                                    >
+                                        {isAr ? `الأعياد (${dayModeCounts.holiday})` : `Holidays (${dayModeCounts.holiday})`}
+                                    </button>
+                                )}
+                                {dayModeCounts.friday > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMonthTableFilter('friday')}
+                                        className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${
+                                            monthTableFilter === 'friday' ? 'bg-teal-700 text-white' : 'text-teal-700 hover:bg-teal-50'
+                                        }`}
+                                    >
+                                        {isAr ? `الجمعة (${dayModeCounts.friday})` : `Friday (${dayModeCounts.friday})`}
+                                    </button>
+                                )}
                             </div>
                         </div>
 
@@ -2523,8 +2856,10 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                                                         {isAr ? DAY_NAMES_AR[rep.dayOfWeek] : DAY_NAMES_EN[rep.dayOfWeek]}
                                                     </span>
                                                 </td>
-                                                <td className="px-3 py-2.5 text-slate-600 font-semibold">
-                                                    {dayModeLabel(rep)}
+                                                <td className="px-3 py-2.5">
+                                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold whitespace-nowrap ${dayModeBadgeClass(rep.dayMode)}`}>
+                                                        {dayModeLabel(rep)}
+                                                    </span>
                                                 </td>
                                                 <td className="px-3 py-2.5 text-center font-mono tabular-nums font-bold text-slate-800">
                                                     {rep.uniqueActiveCount}
@@ -2747,28 +3082,20 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                                                 : 'Include full-month 24-hour heatmap'}
                                         </span>
                                     </label>
-                                    <div className="flex items-center gap-4 text-xs font-bold text-slate-700 pt-0.5">
+                                    <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-700 pt-0.5">
                                         <span className="text-slate-500">{isAr ? 'جدول الأيام:' : 'Daily table:'}</span>
-                                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                                            <input
-                                                type="radio"
-                                                name="printMonthFilter"
-                                                checked={printMonthFilter === 'all'}
-                                                onChange={() => setPrintMonthFilter('all')}
-                                                className="text-indigo-600"
-                                            />
-                                            <span>{isAr ? 'كل أيام الشهر' : 'All days'}</span>
-                                        </label>
-                                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                                            <input
-                                                type="radio"
-                                                name="printMonthFilter"
-                                                checked={printMonthFilter === 'shortage'}
-                                                onChange={() => setPrintMonthFilter('shortage')}
-                                                className="text-indigo-600"
-                                            />
-                                            <span>{isAr ? 'أيام العجز فقط' : 'Shortage days only'}</span>
-                                        </label>
+                                        <select
+                                            value={printMonthFilter}
+                                            onChange={e => setPrintMonthFilter(e.target.value as MonthTableFilter)}
+                                            className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-200"
+                                        >
+                                            <option value="all">{isAr ? 'كل الأيام' : 'All days'}</option>
+                                            <option value="shortage">{isAr ? 'أيام العجز فقط' : 'Shortage days only'}</option>
+                                            <option value="ramadan">{isAr ? 'أيام رمضان فقط' : 'Ramadan days only'}</option>
+                                            <option value="exception">{isAr ? 'الأيام الاستثنائية فقط' : 'Exception days only'}</option>
+                                            <option value="holiday">{isAr ? 'الأعياد والعطلات فقط' : 'Holiday days only'}</option>
+                                            <option value="friday">{isAr ? 'أيام الجمعة فقط' : 'Friday days only'}</option>
+                                        </select>
                                     </div>
                                 </div>
                             )}
@@ -2863,7 +3190,7 @@ const CoverageAnalyticsView: React.FC<CoverageAnalyticsViewProps> = ({
                         modalityRules,
                         crossCoverageConfig,
                     } as RebalanceDatasetInput}
-                    baseReports={sourceFilter === 'all' ? reports : undefined}
+                    baseReports={sourceFilter === 'all' && analysisPeriod === 'general' ? reports : undefined}
                     initialFocusModalityKey={rebalanceFocusModality}
                     onOpenCrossCoverageRules={() => setShowCrossCoverageModal(true)}
                     onApplyActions={onApplyRebalance}

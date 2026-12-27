@@ -734,8 +734,10 @@ export interface CoverageDatasetInput {
     doctorFridayColumns: ScheduleColumn[];
     allUsers: User[];
     categoryFilter: CategoryFilterKey;
-    sourceFilter?: 'all' | 'general_only' | 'extended_only';
+    sourceFilter?: 'all' | 'general_only' | 'extended_only' | 'ramadan_only';
     categoryTargets: CategoryTargetsMap;
+    forceRamadan?: boolean;
+    targetDates?: string[];
 }
 
 const normalizeDigits = (str: string): string =>
@@ -965,9 +967,25 @@ const extractDateCandidatesFromText = (
     return { primary, swapped };
 };
 
-const extractDateFromText = (input: string, defaultYear?: number): string | undefined => {
+export const extractDateFromText = (input: string, defaultYear?: number): string | undefined => {
     const res = extractDateCandidatesFromText(input, defaultYear);
     return res.primary[0];
+};
+
+export const extractHolidayDatesFromRows = (
+    holidayData: HolidayScheduleRow[],
+    defaultYear: number
+): string[] => {
+    const found = new Set<string>();
+    (holidayData || []).forEach(row => {
+        const d = row.date
+            ? extractDateFromText(row.date, defaultYear) || (/^\d{4}-\d{2}-\d{2}$/.test(row.date.trim()) ? row.date.trim() : undefined)
+            : extractDateFromText(row.occasion || '', defaultYear);
+        if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+            found.add(d);
+        }
+    });
+    return Array.from(found).sort();
 };
 
 const matchRowsForTargetDate = <T extends { date?: string }>(
@@ -1177,7 +1195,7 @@ const getRawShiftsForDate = (
     const offStaff: OffStaffEntry[] = [];
 
     const sourceFilter = input.sourceFilter || 'all';
-    const allowGeneralFamily = sourceFilter === 'all' || sourceFilter === 'general_only';
+    const allowGeneralFamily = sourceFilter === 'all' || sourceFilter === 'general_only' || sourceFilter === 'ramadan_only';
     const allowExtended = sourceFilter === 'all' || sourceFilter === 'extended_only';
     // Friday has a single unified roster separate from both General & Extended,
     // so ALWAYS pull Friday staff on Fridays to prevent false full-day deficits.
@@ -1362,17 +1380,19 @@ const getRawShiftsForDate = (
         };
     }
 
-    // 3. Check Ramadan range
+    // 3. Check Ramadan range (or explicit forceRamadan / ramadan_only analysis mode)
     const hasRamadanContent =
         input.ramadanData.some(c => c.staff.length > 0) ||
         input.ramadanCommonDuties.some(d => d.staff.length > 0) ||
         input.ramadanFridayData.length > 0;
     const isRamadanDay = Boolean(
-        hasRamadanContent &&
-        input.ramadanStartDate &&
-        input.ramadanEndDate &&
-        dateStr >= input.ramadanStartDate &&
-        dateStr <= input.ramadanEndDate
+        input.forceRamadan ||
+        sourceFilter === 'ramadan_only' ||
+        (hasRamadanContent &&
+            input.ramadanStartDate &&
+            input.ramadanEndDate &&
+            dateStr >= input.ramadanStartDate &&
+            dateStr <= input.ramadanEndDate)
     );
 
     if (isRamadanDay && isFriday) {
@@ -1505,11 +1525,13 @@ export const computeTargetForHour = (
 };
 
 export const analyzeScheduleCoverage = (input: CoverageDatasetInput): DailyCoverageReport[] => {
-    const dates = enumerateDateRange(input.startDate, input.endDate);
+    const dates =
+        input.targetDates && input.targetDates.length > 0
+            ? Array.from(new Set(input.targetDates.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))).sort()
+            : enumerateDateRange(input.startDate, input.endDate);
     if (dates.length === 0) return [];
 
     const userIndex = buildUserIndex(input.allUsers);
-    const prevDate = addDaysIso(dates[0], -1);
     const fridayDatesInRange = dates.filter(d => new Date(`${d}T12:00:00`).getDay() === 5);
     const cache = new Map<string, ReturnType<typeof getRawShiftsForDate>>();
 
@@ -1520,8 +1542,10 @@ export const analyzeScheduleCoverage = (input: CoverageDatasetInput): DailyCover
         return cache.get(d)!;
     };
 
-    getCached(prevDate);
-    dates.forEach(d => getCached(d));
+    dates.forEach(d => {
+        getCached(addDaysIso(d, -1));
+        getCached(d);
+    });
 
     // Discover which categories appear anywhere in the dataset so 'all' target sums only relevant roles
     const activeCategoriesInSchedule = new Set<StaffCategoryKey>();

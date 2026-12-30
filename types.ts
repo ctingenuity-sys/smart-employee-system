@@ -695,7 +695,8 @@ export interface MaterialUsage {
   staffName: string;
   staffEmail: string;
   staffRole: string;
-  date: any; // Firestore Timestamp
+  date: any; // Firestore Timestamp (procedure/report date)
+  createdAt?: any; // Firestore Timestamp (actual recording time for movement ordering)
   isCorrection?: boolean;
   fromCustody?: boolean;
   batchId?: string;
@@ -713,7 +714,8 @@ export interface MaterialDistribution {
   staffName: string;
   staffEmail: string; // The email of the person who received it
   distributedBy: string; // The person who distributed it
-  date: any; // Firestore Timestamp
+  date: any; // Firestore Timestamp (procedure/report date)
+  createdAt?: any; // Firestore Timestamp (actual recording time for movement ordering)
   departmentId: string;
   isTransfer?: boolean;
   transferPartner?: string;

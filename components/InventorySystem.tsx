@@ -158,6 +158,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
     const [custodyPatientFile, setCustodyPatientFile] = useState('');
     const [custodyUsageDate, setCustodyUsageDate] = useState(new Date().toISOString().split('T')[0]);
     const [custodySubTab, setCustodySubTab] = useState<'use' | 'transfer'>('use');
+    const [expandedCustodyMatId, setExpandedCustodyMatId] = useState<string | null>(null);
     const [transferMaterial, setTransferMaterial] = useState('');
     const [transferBatchId, setTransferBatchId] = useState('');
     const [transferAmount, setTransferAmount] = useState('');
@@ -928,12 +929,187 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
         return { batches: sorted, batchTotal, unassignedQty, hasBatches: sorted.length > 0 };
     };
 
+    const isSyntheticBatchKey = (key?: string): boolean =>
+        Boolean(key && (key.startsWith('meta:') || key.startsWith('label:')));
+
+    const findMatchingMaterialBatchIndex = (
+        batches: MaterialBatch[],
+        meta: {
+            batchId?: string;
+            batchLabel?: string;
+            tradeName?: string;
+            manufacturer?: string;
+            lotNumber?: string;
+            expireDate?: string;
+        }
+    ): number => {
+        if (!Array.isArray(batches) || batches.length === 0) return -1;
+        const rawId = (meta.batchId || '').trim();
+        if (rawId && !isSyntheticBatchKey(rawId) && rawId !== '__UNASSIGNED__') {
+            const byId = batches.findIndex(b => b.id === rawId);
+            if (byId !== -1) return byId;
+        }
+        const tLow = (meta.tradeName || '').trim().toLowerCase();
+        const mLow = (meta.manufacturer || '').trim().toLowerCase();
+        const lLow = (meta.lotNumber || '').trim().toLowerCase();
+        const exp = (meta.expireDate || '').trim();
+        if (tLow || mLow || lLow || exp) {
+            const byMeta = batches.findIndex(b =>
+                (b.tradeName || '').trim().toLowerCase() === tLow &&
+                (b.manufacturer || '').trim().toLowerCase() === mLow &&
+                (b.lotNumber || '').trim().toLowerCase() === lLow &&
+                (b.expireDate || '').trim() === exp
+            );
+            if (byMeta !== -1) return byMeta;
+        }
+        const lblLow = (meta.batchLabel || '').trim().toLowerCase();
+        if (lblLow) {
+            const byLabel = batches.findIndex(b => formatBatchLabel(b).trim().toLowerCase() === lblLow);
+            if (byLabel !== -1) return byLabel;
+        }
+        return -1;
+    };
+
+    const resolveBatchBucketKey = (
+        meta: {
+            batchId?: string;
+            batchLabel?: string;
+            tradeName?: string;
+            manufacturer?: string;
+            lotNumber?: string;
+            expireDate?: string;
+        },
+        mat?: Material | null
+    ): { key: string; matchedBatch?: MaterialBatch } => {
+        const matBatches = mat && Array.isArray(mat.batches) ? mat.batches : [];
+        const matchIdx = findMatchingMaterialBatchIndex(matBatches, meta);
+        if (matchIdx !== -1) {
+            return { key: matBatches[matchIdx].id, matchedBatch: matBatches[matchIdx] };
+        }
+        const rawId = (meta.batchId || '').trim();
+        if (rawId && rawId !== '__UNASSIGNED__') {
+            return { key: rawId };
+        }
+        const tLow = (meta.tradeName || '').trim().toLowerCase();
+        const mLow = (meta.manufacturer || '').trim().toLowerCase();
+        const lLow = (meta.lotNumber || '').trim().toLowerCase();
+        const exp = (meta.expireDate || '').trim();
+        if (tLow || mLow || lLow || exp) {
+            return { key: `meta:${tLow}|${mLow}|${lLow}|${exp}` };
+        }
+        const lblLow = (meta.batchLabel || '').trim().toLowerCase();
+        if (lblLow) {
+            return { key: `label:${lblLow}` };
+        }
+        return { key: '__UNASSIGNED__' };
+    };
+
+    const restoreMaterialStockWithBatch = (
+        mat: Material,
+        amountToRestore: number,
+        meta: {
+            batchId?: string;
+            batchLabel?: string;
+            tradeName?: string;
+            manufacturer?: string;
+            lotNumber?: string;
+            expireDate?: string;
+        }
+    ): { nextQty: number; nextBatches?: MaterialBatch[]; restoredBatchLabel: string } => {
+        const delta = Math.round((Number(amountToRestore) || 0) * 100) / 100;
+        const nextQty = Math.round(((Number(mat.quantity) || 0) + delta) * 100) / 100;
+        const currentBatches: MaterialBatch[] = Array.isArray(mat.batches)
+            ? mat.batches.map(b => ({ ...b }))
+            : [];
+
+        const rawId = (meta.batchId || '').trim();
+        const hasRealBatchId = Boolean(rawId && !isSyntheticBatchKey(rawId) && rawId !== '__UNASSIGNED__');
+        const hasMetaFields = Boolean(
+            (meta.tradeName || '').trim() ||
+            (meta.manufacturer || '').trim() ||
+            (meta.lotNumber || '').trim() ||
+            (meta.expireDate || '').trim()
+        );
+        const hasBatchLabel = Boolean((meta.batchLabel || '').trim());
+
+        const matchIdx = findMatchingMaterialBatchIndex(currentBatches, meta);
+        if (matchIdx !== -1) {
+            const target = currentBatches[matchIdx];
+            const updatedBatch: MaterialBatch = {
+                ...target,
+                quantity: Math.max(0, Math.round(((Number(target.quantity) || 0) + delta) * 100) / 100),
+            };
+            const nextBatches = currentBatches.map((b, idx) => (idx === matchIdx ? updatedBatch : b));
+            return {
+                nextQty,
+                nextBatches,
+                restoredBatchLabel: formatBatchLabel(updatedBatch),
+            };
+        }
+
+        // If the deleted record belonged to a real batch/company that was removed (e.g. reached 0 earlier),
+        // recreate it instead of letting the restored stock drift into unassigned balance!
+        if ((hasRealBatchId || hasMetaFields) && delta > 0 && currentBatches.length > 0) {
+            const recreatedBatch: MaterialBatch = {
+                id: hasRealBatchId ? rawId : `b-restored-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                quantity: delta,
+                tradeName: (meta.tradeName || '').trim(),
+                manufacturer: (meta.manufacturer || '').trim(),
+                lotNumber: (meta.lotNumber || '').trim(),
+                expireDate: (meta.expireDate || '').trim(),
+                physicalState: mat.physicalState || 'Liquid',
+                genericName: mat.genericName || mat.name,
+                volume: mat.volume || '',
+                permittedQty: mat.permittedQty || '',
+                healthHazard: mat.healthHazard ?? 0,
+                fireHazard: mat.fireHazard ?? 0,
+                reactivityHazard: mat.reactivityHazard ?? 0,
+                specificHazard: mat.specificHazard || '',
+                purpose: mat.purpose || '',
+            };
+            return {
+                nextQty,
+                nextBatches: [...currentBatches, recreatedBatch],
+                restoredBatchLabel: (meta.batchLabel || '').trim() || formatBatchLabel(recreatedBatch),
+            };
+        }
+
+        return {
+            nextQty,
+            nextBatches: undefined,
+            restoredBatchLabel: hasBatchLabel ? (meta.batchLabel || '').trim() : '',
+        };
+    };
+
+    const getRecordTimeMs = (val: any): number => {
+        if (!val) return 0;
+        if (typeof val.toMillis === 'function') return val.toMillis();
+        if (typeof val.toDate === 'function') {
+            const dt = val.toDate();
+            return dt instanceof Date && !isNaN(dt.getTime()) ? dt.getTime() : 0;
+        }
+        if (typeof val.seconds === 'number') return val.seconds * 1000;
+        const parsed = new Date(val).getTime();
+        return isNaN(parsed) ? 0 : parsed;
+    };
+
+    const getMovementTimeMs = (rec?: { createdAt?: any; date?: any } | null): number => {
+        if (!rec) return 0;
+        if (rec.createdAt) {
+            const ms = getRecordTimeMs(rec.createdAt);
+            if (ms > 0) return ms;
+        }
+        return getRecordTimeMs(rec.date);
+    };
+
     const getCustodyBatchBalances = (
         materialName: string,
         distMatcher: (d: MaterialDistribution) => boolean,
         useMatcher: (u: MaterialUsage) => boolean
     ) => {
         const clean = materialName.trim();
+        const matObj = materials.find(m => m.name.trim() === clean);
+        const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
         const buckets = new Map<string, {
             batchId: string;
             label: string;
@@ -945,62 +1121,156 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             used: number;
             balance: number;
         }>();
-        const ensureBucket = (rawId: string | undefined, meta?: { batchLabel?: string; tradeName?: string; manufacturer?: string; lotNumber?: string; expireDate?: string }) => {
-            const key = rawId && rawId.trim() ? rawId.trim() : '__UNASSIGNED__';
+        const ensureBucket = (
+            meta: { batchId?: string; batchLabel?: string; tradeName?: string; manufacturer?: string; lotNumber?: string; expireDate?: string }
+        ) => {
+            const { key, matchedBatch } = resolveBatchBucketKey(meta, matObj);
+            const effTrade = meta.tradeName || matchedBatch?.tradeName || '';
+            const effMfg = meta.manufacturer || matchedBatch?.manufacturer || '';
+            const effLot = meta.lotNumber || matchedBatch?.lotNumber || '';
+            const effExp = meta.expireDate || matchedBatch?.expireDate || '';
+            const effLabel = key === '__UNASSIGNED__'
+                ? (language === 'en' ? 'Unassigned (Legacy)' : 'رصيد غير مصنّف')
+                : (matchedBatch ? formatBatchLabel(matchedBatch) : ((meta.batchLabel || '').trim() || formatBatchLabel({ tradeName: effTrade, manufacturer: effMfg, lotNumber: effLot, expireDate: effExp })));
+
             if (!buckets.has(key)) {
                 buckets.set(key, {
                     batchId: key,
-                    label: key === '__UNASSIGNED__'
-                        ? (language === 'en' ? 'Unassigned (Legacy)' : 'رصيد غير مصنّف')
-                        : (meta?.batchLabel || formatBatchLabel(meta)),
-                    tradeName: meta?.tradeName || '',
-                    manufacturer: meta?.manufacturer || '',
-                    lotNumber: meta?.lotNumber || '',
-                    expireDate: meta?.expireDate || '',
+                    label: effLabel,
+                    tradeName: effTrade,
+                    manufacturer: effMfg,
+                    lotNumber: effLot,
+                    expireDate: effExp,
                     distributed: 0,
                     used: 0,
                     balance: 0,
                 });
-            } else if (key !== '__UNASSIGNED__' && meta) {
+            } else if (key !== '__UNASSIGNED__') {
                 const existing = buckets.get(key)!;
-                if (!existing.tradeName && meta.tradeName) existing.tradeName = meta.tradeName;
-                if (!existing.manufacturer && meta.manufacturer) existing.manufacturer = meta.manufacturer;
-                if (!existing.lotNumber && meta.lotNumber) existing.lotNumber = meta.lotNumber;
-                if (!existing.expireDate && meta.expireDate) existing.expireDate = meta.expireDate;
-                if (meta.batchLabel) existing.label = meta.batchLabel;
+                if (!existing.tradeName && effTrade) existing.tradeName = effTrade;
+                if (!existing.manufacturer && effMfg) existing.manufacturer = effMfg;
+                if (!existing.lotNumber && effLot) existing.lotNumber = effLot;
+                if (!existing.expireDate && effExp) existing.expireDate = effExp;
+                if (matchedBatch || (meta.batchLabel && meta.batchLabel.trim())) {
+                    existing.label = effLabel;
+                }
             }
             return buckets.get(key)!;
         };
 
+        type CustodyEvent = {
+            kind: 'dist_in' | 'dist_out' | 'usage';
+            amount: number;
+            timeMs: number;
+            meta: { batchId?: string; batchLabel?: string; tradeName?: string; manufacturer?: string; lotNumber?: string; expireDate?: string };
+        };
+
+        const events: CustodyEvent[] = [];
+
         distributions
             .filter(d => d.material.trim() === clean && distMatcher(d))
             .forEach(d => {
-                const b = ensureBucket(d.batchId, {
-                    batchLabel: d.batchLabel,
-                    tradeName: d.tradeName,
-                    manufacturer: d.manufacturer,
-                    lotNumber: d.lotNumber,
-                    expireDate: d.expireDate,
+                const amt = Number(d.amount) || 0;
+                if (amt === 0) return;
+                events.push({
+                    kind: amt > 0 ? 'dist_in' : 'dist_out',
+                    amount: amt,
+                    timeMs: getMovementTimeMs(d),
+                    meta: {
+                        batchId: d.batchId,
+                        batchLabel: d.batchLabel,
+                        tradeName: d.tradeName,
+                        manufacturer: d.manufacturer,
+                        lotNumber: d.lotNumber,
+                        expireDate: d.expireDate,
+                    },
                 });
-                b.distributed = Math.round((b.distributed + (Number(d.amount) || 0)) * 100) / 100;
             });
 
         usages
             .filter(u => u.material.trim() === clean && u.fromCustody && useMatcher(u))
             .forEach(u => {
-                const b = ensureBucket(u.batchId, {
-                    batchLabel: u.batchLabel,
-                    tradeName: u.tradeName,
-                    manufacturer: u.manufacturer,
-                    lotNumber: u.lotNumber,
-                    expireDate: u.expireDate,
+                const amt = Number(u.amount) || 0;
+                if (amt === 0) return;
+                events.push({
+                    kind: 'usage',
+                    amount: amt,
+                    timeMs: getMovementTimeMs(u),
+                    meta: {
+                        batchId: u.batchId,
+                        batchLabel: u.batchLabel,
+                        tradeName: u.tradeName,
+                        manufacturer: u.manufacturer,
+                        lotNumber: u.lotNumber,
+                        expireDate: u.expireDate,
+                    },
                 });
-                b.used = Math.round((b.used + (Number(u.amount) || 0)) * 100) / 100;
             });
+
+        // Replay chronologically so historical batch usages/transfers drawn from available
+        // unassigned legacy stock don't create hidden negative deficits that eat future deliveries.
+        events.sort((a, b) => {
+            if (a.timeMs !== b.timeMs) return a.timeMs - b.timeMs;
+            const order = (k: CustodyEvent['kind']) => (k === 'dist_in' ? 0 : 1);
+            return order(a.kind) - order(b.kind);
+        });
+
+        events.forEach(ev => {
+            const target = ensureBucket(ev.meta);
+            if (ev.kind === 'dist_in') {
+                if (target.batchId === '__UNASSIGNED__') {
+                    let remainingIn = ev.amount;
+                    for (const bucket of buckets.values()) {
+                        if (remainingIn <= 0) break;
+                        if (bucket.batchId === '__UNASSIGNED__') continue;
+                        const bucketBal = round2(bucket.distributed - bucket.used);
+                        if (bucketBal < 0) {
+                            const cover = Math.min(remainingIn, round2(-bucketBal));
+                            bucket.distributed = round2(bucket.distributed + cover);
+                            remainingIn = round2(remainingIn - cover);
+                        }
+                    }
+                    if (remainingIn > 0) {
+                        target.distributed = round2(target.distributed + remainingIn);
+                    }
+                } else {
+                    target.distributed = round2(target.distributed + ev.amount);
+                }
+                return;
+            }
+            const need = Math.abs(ev.amount);
+            const targetAvail = Math.max(0, round2(target.distributed - target.used));
+            let fromTarget = need;
+            let fromUnassigned = 0;
+
+            if (target.batchId !== '__UNASSIGNED__' && need > targetAvail && buckets.has('__UNASSIGNED__')) {
+                const legacy = buckets.get('__UNASSIGNED__')!;
+                const legacyAvail = Math.max(0, round2(legacy.distributed - legacy.used));
+                if (legacyAvail > 0) {
+                    const deficit = round2(need - targetAvail);
+                    fromUnassigned = Math.min(deficit, legacyAvail);
+                    fromTarget = round2(need - fromUnassigned);
+                }
+            }
+
+            if (ev.kind === 'usage') {
+                target.used = round2(target.used + fromTarget);
+                if (fromUnassigned > 0) {
+                    const legacy = buckets.get('__UNASSIGNED__')!;
+                    legacy.used = round2(legacy.used + fromUnassigned);
+                }
+            } else {
+                target.distributed = round2(target.distributed - fromTarget);
+                if (fromUnassigned > 0) {
+                    const legacy = buckets.get('__UNASSIGNED__')!;
+                    legacy.distributed = round2(legacy.distributed - fromUnassigned);
+                }
+            }
+        });
 
         const result = Array.from(buckets.values()).map(b => ({
             ...b,
-            balance: Math.round((b.distributed - b.used) * 100) / 100,
+            balance: round2(b.distributed - b.used),
         }));
         return result;
     };
@@ -1228,6 +1498,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 staffEmail: userEmail,
                 staffRole: userRole,
                 date: tsDate,
+                createdAt: Timestamp.now(),
                 isCorrection: false,
                 departmentId: selectedDepartmentId
             };
@@ -1457,7 +1728,7 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             return;
         }
 
-        const mat = materials.find(m => m.name === distMaterial);
+        const mat = materials.find(m => m.name === distMaterial) || materials.find(m => m.name.trim() === distMaterial.trim());
         if (!mat) return;
 
         const amount = parseFloat(distAmount);
@@ -1472,8 +1743,14 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
         }
 
         const distBatchInfo = getMaterialBatchInfo(mat);
+        const isDistBatchStillValid = Boolean(
+            distBatchId &&
+            (distBatchId === '__UNASSIGNED__'
+                ? distBatchInfo.unassignedQty > 0
+                : distBatchInfo.batches.some(b => b.id === distBatchId && (Number(b.quantity) || 0) > 0))
+        );
         const activeDistBatchId = distBatchInfo.hasBatches
-            ? (distBatchId || getDefaultBatchSelection(mat))
+            ? (isDistBatchStillValid ? distBatchId : getDefaultBatchSelection(mat))
             : '__UNASSIGNED__';
         let selectedDistBatch: MaterialBatch | undefined;
         if (distBatchInfo.hasBatches) {
@@ -1527,22 +1804,32 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             const tsDate = isNaN(dateObj.getTime()) ? Timestamp.now() : Timestamp.fromDate(dateObj);
 
             const distPayload: Record<string, any> = {
-                material: distMaterial,
+                material: mat.name,
                 amount: amount,
                 staffName: distStaffName,
                 staffEmail: resolvedEmail,
                 staffId: resolvedId,
                 distributedBy: userName,
                 date: tsDate,
+                createdAt: Timestamp.now(),
                 departmentId: selectedDepartmentId
             };
+            let assignedLabel = '';
             if (selectedDistBatch) {
+                assignedLabel = formatBatchLabel(selectedDistBatch);
                 distPayload.batchId = selectedDistBatch.id;
-                distPayload.batchLabel = formatBatchLabel(selectedDistBatch);
+                distPayload.batchLabel = assignedLabel;
                 if (selectedDistBatch.tradeName) distPayload.tradeName = selectedDistBatch.tradeName;
                 if (selectedDistBatch.manufacturer) distPayload.manufacturer = selectedDistBatch.manufacturer;
                 if (selectedDistBatch.lotNumber) distPayload.lotNumber = selectedDistBatch.lotNumber;
                 if (selectedDistBatch.expireDate) distPayload.expireDate = selectedDistBatch.expireDate;
+            } else if (!distBatchInfo.hasBatches && (mat.tradeName || mat.manufacturer || mat.lotNumber || mat.expireDate)) {
+                assignedLabel = formatBatchLabel(mat);
+                distPayload.batchLabel = assignedLabel;
+                if (mat.tradeName) distPayload.tradeName = mat.tradeName;
+                if (mat.manufacturer) distPayload.manufacturer = mat.manufacturer;
+                if (mat.lotNumber) distPayload.lotNumber = mat.lotNumber;
+                if (mat.expireDate) distPayload.expireDate = mat.expireDate;
             }
             await addDoc(collection(inventoryDb, 'distributions'), distPayload);
 
@@ -1555,8 +1842,13 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             setDistStaffId('');
             setDistDate(new Date().toISOString().split('T')[0]);
 
+            const typeSuffix = assignedLabel ? ` (${assignedLabel})` : '';
             setToast({ 
-                msg: isOnline ? '✅ تم تسجيل توزيع العهدة بنجاح! الرجاء عدم إعادة الضغط.' : '✅ تم تسجيل التوزيع محلياً (ضعف إنترنت). ستتم المزامنة تلقائياً - يرجى عدم التكرار.', 
+                msg: isOnline
+                    ? (language === 'en'
+                        ? `✅ Custody assigned to ${distStaffName}${typeSuffix}`
+                        : `✅ تم توزيع العهدة لـ ${distStaffName}${typeSuffix} بنجاح!`)
+                    : '✅ تم تسجيل التوزيع محلياً (ضعف إنترنت). ستتم المزامنة تلقائياً - يرجى عدم التكرار.', 
                 type: 'success' 
             });
         } catch (err: any) {
@@ -1645,12 +1937,15 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 staffId: userId || '',
                 staffRole: userRole,
                 date: tsDate,
+                createdAt: Timestamp.now(),
                 isCorrection: false,
                 fromCustody: true,
                 departmentId: selectedDepartmentId
             };
             if (pickedCustodyBatch.batchId !== '__UNASSIGNED__') {
-                custodyUsagePayload.batchId = pickedCustodyBatch.batchId;
+                if (!isSyntheticBatchKey(pickedCustodyBatch.batchId)) {
+                    custodyUsagePayload.batchId = pickedCustodyBatch.batchId;
+                }
                 custodyUsagePayload.batchLabel = pickedCustodyBatch.label;
                 if (pickedCustodyBatch.tradeName) custodyUsagePayload.tradeName = pickedCustodyBatch.tradeName;
                 if (pickedCustodyBatch.manufacturer) custodyUsagePayload.manufacturer = pickedCustodyBatch.manufacturer;
@@ -1734,7 +2029,9 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 departmentId: selectedDepartmentId
             };
             if (pickedTransferBatch.batchId !== '__UNASSIGNED__') {
-                transferPayload.batchId = pickedTransferBatch.batchId;
+                if (!isSyntheticBatchKey(pickedTransferBatch.batchId)) {
+                    transferPayload.batchId = pickedTransferBatch.batchId;
+                }
                 transferPayload.batchLabel = pickedTransferBatch.label;
                 if (pickedTransferBatch.tradeName) transferPayload.tradeName = pickedTransferBatch.tradeName;
                 if (pickedTransferBatch.manufacturer) transferPayload.manufacturer = pickedTransferBatch.manufacturer;
@@ -1776,30 +2073,33 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
         const normalizedSenderName = transfer.senderName ? transfer.senderName.toLowerCase().trim() : '';
         const senderMat = transfer.material.trim();
 
-        const senderDistributed = distributions.filter(d => {
-            if (d.material.trim() !== senderMat) return false;
-            const dEmail = d.staffEmail ? d.staffEmail.toLowerCase().trim() : '';
-            const dName = d.staffName ? d.staffName.toLowerCase().trim() : '';
-            if (dEmail && normalizedSenderEmail) {
-                return dEmail === normalizedSenderEmail;
-            }
-            return !!(normalizedSenderName && dName === normalizedSenderName);
-        }).reduce((sum, d) => sum + d.amount, 0);
+        const matObjForTransfer = materials.find(m => m.name.trim() === senderMat);
+        const targetTransferKey = resolveBatchBucketKey({
+            batchId: transfer.batchId,
+            batchLabel: transfer.batchLabel,
+            tradeName: transfer.tradeName,
+            manufacturer: transfer.manufacturer,
+            lotNumber: transfer.lotNumber,
+            expireDate: transfer.expireDate,
+        }, matObjForTransfer).key;
 
-        const senderUsed = usages.filter(u => {
-            if (u.material.trim() !== senderMat || !u.fromCustody) return false;
-            const uEmail = u.staffEmail ? u.staffEmail.toLowerCase().trim() : '';
-            const uName = u.staffName ? u.staffName.toLowerCase().trim() : '';
-            if (uEmail && normalizedSenderEmail) {
-                return uEmail === normalizedSenderEmail;
-            }
-            return !!(normalizedSenderName && uName === normalizedSenderName);
-        }).reduce((sum, u) => sum + u.amount, 0);
+        const matchesSenderRecord = (recEmail?: string, recName?: string) => {
+            const rEmail = recEmail ? recEmail.toLowerCase().trim() : '';
+            const rName = recName ? recName.toLowerCase().trim() : '';
+            if (rEmail && normalizedSenderEmail) return rEmail === normalizedSenderEmail;
+            return !!(normalizedSenderName && rName === normalizedSenderName);
+        };
 
-        const senderBalance = senderDistributed - senderUsed;
+        const senderBatchBalances = getCustodyBatchBalances(
+            senderMat,
+            (d) => matchesSenderRecord(d.staffEmail, d.staffName),
+            (u) => matchesSenderRecord(u.staffEmail, u.staffName)
+        );
+        const targetBucket = senderBatchBalances.find(b => b.batchId === targetTransferKey);
+        const senderBalance = targetBucket ? targetBucket.balance : 0;
 
         if (transfer.amount > senderBalance) {
-            setToast({ msg: `❌ خطأ: رصيد عهدة المرسل غير كافٍ الآن لنقلها! المتاح لديه: ${senderBalance}`, type: 'error' });
+            setToast({ msg: `❌ خطأ: رصيد عهدة المرسل من هذا الصنف/الدفعة غير كافٍ الآن لنقلها! المتاح لديه: ${senderBalance}`, type: 'error' });
             return;
         }
 
@@ -1810,13 +2110,18 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
             });
 
             const batchCopy: Record<string, any> = {};
-            if (transfer.batchId) batchCopy.batchId = transfer.batchId;
-            if (transfer.batchLabel) batchCopy.batchLabel = transfer.batchLabel;
+            if (transfer.batchId && !isSyntheticBatchKey(transfer.batchId)) batchCopy.batchId = transfer.batchId;
             if (transfer.tradeName) batchCopy.tradeName = transfer.tradeName;
             if (transfer.manufacturer) batchCopy.manufacturer = transfer.manufacturer;
             if (transfer.lotNumber) batchCopy.lotNumber = transfer.lotNumber;
             if (transfer.expireDate) batchCopy.expireDate = transfer.expireDate;
+            if (transfer.batchLabel) {
+                batchCopy.batchLabel = transfer.batchLabel;
+            } else if (transfer.tradeName || transfer.manufacturer || transfer.lotNumber || transfer.expireDate) {
+                batchCopy.batchLabel = formatBatchLabel(transfer);
+            }
 
+            const transferNowTs = Timestamp.now();
             await addDoc(collection(inventoryDb, 'distributions'), {
                 material: transfer.material,
                 amount: -transfer.amount,
@@ -1824,7 +2129,8 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 staffEmail: transfer.senderEmail,
                 staffId: (transfer as any).senderId || '',
                 distributedBy: transfer.senderName,
-                date: Timestamp.now(),
+                date: transferNowTs,
+                createdAt: transferNowTs,
                 departmentId: transfer.departmentId,
                 isTransfer: true,
                 transferPartner: transfer.recipientName,
@@ -1839,7 +2145,8 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                 staffEmail: transfer.recipientEmail,
                 staffId: transfer.recipientId || '',
                 distributedBy: transfer.senderName,
-                date: Timestamp.now(),
+                date: transferNowTs,
+                createdAt: transferNowTs,
                 departmentId: transfer.departmentId,
                 isTransfer: true,
                 transferPartner: transfer.senderName,
@@ -2432,43 +2739,68 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
 
     const handleDeleteUsage = async (usage: MaterialUsage) => {
         if (deletingUsageIds.includes(usage.id)) return;
+        const matForRestore = !usage.fromCustody
+            ? (materials.find(m => m.name === usage.material) || materials.find(m => m.name.trim() === usage.material.trim()))
+            : undefined;
+        const usageBatchHint = usage.batchLabel || (usage.tradeName || usage.manufacturer || usage.lotNumber || usage.expireDate ? formatBatchLabel(usage) : '');
         const confirmMsg = language === 'en'
-            ? `Are you sure you want to delete this usage record?${usage.fromCustody ? ' (Removes usage from staff custody)' : ' (Restores quantity to main stock)'}`
-            : `هل أنت متأكد من حذف هذا السجل؟${usage.fromCustody ? ' (سيتم إلغاء الاستهلاك من عهدة الموظف)' : ' (سيتم استرجاع الكمية فوراً للمخزن)'}`;
+            ? `Are you sure you want to delete this usage record?${usage.fromCustody ? ' (Removes usage from staff custody)' : ` (Restores quantity to main stock${usageBatchHint ? ` — ${usageBatchHint}` : ''})`}`
+            : `هل أنت متأكد من حذف هذا السجل؟${usage.fromCustody ? ' (سيتم إلغاء الاستهلاك من عهدة الموظف)' : ` (سيتم استرجاع الكمية فوراً للمخزن${usageBatchHint ? ` على نفس الصنف: ${usageBatchHint}` : ''})`}`;
         if (!confirm(confirmMsg)) return;
 
         // 1. Mark as deleting to prevent double clicks
         setDeletingUsageIds(prev => [...prev, usage.id]);
 
+        const prevMatSnapshot = matForRestore
+            ? { ...matForRestore, batches: matForRestore.batches ? matForRestore.batches.map(b => ({ ...b })) : undefined }
+            : undefined;
+
+        const restored = matForRestore
+            ? restoreMaterialStockWithBatch(matForRestore, usage.amount, {
+                batchId: usage.batchId,
+                batchLabel: usage.batchLabel,
+                tradeName: usage.tradeName,
+                manufacturer: usage.manufacturer,
+                lotNumber: usage.lotNumber,
+                expireDate: usage.expireDate,
+            })
+            : null;
+
         // 2. Optimistic UI update: Remove usage immediately from state
         setUsages(prev => prev.filter(u => u.id !== usage.id));
 
-        // 3. Optimistically restore stock in local state if not from custody
-        if (!usage.fromCustody) {
-            setMaterials(prev => prev.map(m => m.name === usage.material ? { ...m, quantity: m.quantity + usage.amount } : m));
+        // 3. Optimistically restore stock & exact batch in local state if not from custody
+        if (matForRestore && restored) {
+            setMaterials(prev => prev.map(m =>
+                m.id === matForRestore.id
+                    ? { ...m, quantity: restored.nextQty, ...(restored.nextBatches !== undefined ? { batches: restored.nextBatches } : {}) }
+                    : m
+            ));
         }
 
         try {
             // 4. Update Firestore
-            if (!usage.fromCustody) {
-                const mat = materials.find(m => m.name === usage.material);
-                if (mat) {
-                    await updateDoc(doc(inventoryDb, 'materials', mat.id), {
-                        quantity: increment(usage.amount)
-                    });
+            if (matForRestore && restored) {
+                const matPatch: Record<string, any> = { quantity: restored.nextQty };
+                if (restored.nextBatches !== undefined) {
+                    matPatch.batches = restored.nextBatches;
                 }
+                await updateDoc(doc(inventoryDb, 'materials', matForRestore.id), matPatch);
             }
             await deleteDoc(doc(inventoryDb, 'usages', usage.id));
+            const labelSuffix = restored?.restoredBatchLabel ? ` (${restored.restoredBatchLabel})` : '';
             setToast({
-                msg: language === 'en' ? 'Usage record deleted and stock restored' : 'تم حذف السجل واسترجاع الكمية للمخزن فوراً ✅',
+                msg: language === 'en'
+                    ? `Usage record deleted and stock restored${labelSuffix}`
+                    : `تم حذف السجل واسترجاع الكمية${labelSuffix} فوراً ✅`,
                 type: 'success'
             });
         } catch (e: any) {
             console.error("Delete usage error:", e);
-            // Revert state if error occurs
+            // Revert full state snapshot if error occurs
             setUsages(prev => [usage, ...prev]);
-            if (!usage.fromCustody) {
-                setMaterials(prev => prev.map(m => m.name === usage.material ? { ...m, quantity: Math.max(0, m.quantity - usage.amount) } : m));
+            if (prevMatSnapshot) {
+                setMaterials(prev => prev.map(m => m.id === prevMatSnapshot.id ? prevMatSnapshot : m));
             }
             setToast({ msg: language === 'en' ? 'Failed to delete record' : 'حدث خطأ أثناء الحذف', type: 'error' });
         } finally {
@@ -2478,37 +2810,75 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
 
     const handleDeleteDistribution = async (dist: MaterialDistribution) => {
         if (deletingDistIds.includes(dist.id)) return;
-        const confirmMsg = language === 'en'
-            ? `Are you sure you want to delete this custody distribution? (Will restore ${dist.amount} to main stock)`
-            : `هل أنت متأكد من حذف حركة التوزيع هذه؟ (سيتم استرجاع ${dist.amount} علبة فوراً إلى رصيد المخزن الرئيسي)`;
+        const isPeerTransfer = Boolean(dist.isTransfer);
+        const mat = !isPeerTransfer
+            ? (materials.find(m => m.name === dist.material) || materials.find(m => m.name.trim() === dist.material.trim()))
+            : undefined;
+        const batchHint = dist.batchLabel || (dist.tradeName || dist.manufacturer || dist.lotNumber || dist.expireDate ? formatBatchLabel(dist) : '');
+        const confirmMsg = isPeerTransfer
+            ? (language === 'en'
+                ? 'This record is a staff-to-staff transfer leg. Deleting it will NOT modify main warehouse stock. Continue?'
+                : 'هذه الحركة جزء من نقل عهدة بين موظفين، ولن يتم تعديل رصيد المخزن الرئيسي عند حذفها. هل تريد المتابعة؟')
+            : (language === 'en'
+                ? `Are you sure you want to delete this custody distribution? (Will restore ${dist.amount} to main stock${batchHint ? ` — ${batchHint}` : ''})`
+                : `هل أنت متأكد من إلغاء/حذف حركة التوزيع هذه؟ (سيتم استرجاع ${dist.amount} فوراً إلى المخزن الرئيسي${batchHint ? ` على نفس الصنف/الدفعة: ${batchHint}` : ''})`);
         if (!confirm(confirmMsg)) return;
 
         // 1. Mark as deleting to prevent double clicks
         setDeletingDistIds(prev => [...prev, dist.id]);
 
+        const prevMatSnapshot = mat
+            ? { ...mat, batches: mat.batches ? mat.batches.map(b => ({ ...b })) : undefined }
+            : undefined;
+
+        const restored = mat
+            ? restoreMaterialStockWithBatch(mat, dist.amount, {
+                batchId: dist.batchId,
+                batchLabel: dist.batchLabel,
+                tradeName: dist.tradeName,
+                manufacturer: dist.manufacturer,
+                lotNumber: dist.lotNumber,
+                expireDate: dist.expireDate,
+            })
+            : null;
+
         // 2. Optimistic UI update: Remove distribution immediately
         setDistributions(prev => prev.filter(d => d.id !== dist.id));
 
-        // 3. Optimistically restore main stock in local state
-        setMaterials(prev => prev.map(m => m.name === dist.material ? { ...m, quantity: m.quantity + dist.amount } : m));
+        // 3. Optimistically restore main stock & exact batch in local state (never for peer transfers)
+        if (mat && restored) {
+            setMaterials(prev => prev.map(m =>
+                m.id === mat.id
+                    ? { ...m, quantity: restored.nextQty, ...(restored.nextBatches !== undefined ? { batches: restored.nextBatches } : {}) }
+                    : m
+            ));
+        }
 
         try {
-            const mat = materials.find(m => m.name === dist.material);
-            if (mat) {
-                await updateDoc(doc(inventoryDb, 'materials', mat.id), {
-                    quantity: increment(dist.amount)
-                });
+            if (mat && restored) {
+                const matPatch: Record<string, any> = { quantity: restored.nextQty };
+                if (restored.nextBatches !== undefined) {
+                    matPatch.batches = restored.nextBatches;
+                }
+                await updateDoc(doc(inventoryDb, 'materials', mat.id), matPatch);
             }
             await deleteDoc(doc(inventoryDb, 'distributions', dist.id));
+            const labelSuffix = restored?.restoredBatchLabel ? ` — ${restored.restoredBatchLabel}` : '';
             setToast({
-                msg: language === 'en' ? 'Distribution deleted and stock restored' : `تم حذف التوزيع واسترجاع ${dist.amount} للمخزن فوراً ✅`,
+                msg: isPeerTransfer
+                    ? (language === 'en' ? 'Transfer log deleted' : 'تم حذف سجل النقل بنجاح ✅')
+                    : (language === 'en'
+                        ? `Distribution cancelled and ${dist.amount} restored${labelSuffix}`
+                        : `تم إلغاء التوزيع واسترجاع ${dist.amount} على نفس الصنف${labelSuffix} بنجاح ✅`),
                 type: 'success'
             });
         } catch (e: any) {
             console.error("Delete distribution error:", e);
-            // Revert optimistic state
+            // Revert optimistic state with full batch snapshot
             setDistributions(prev => [dist, ...prev]);
-            setMaterials(prev => prev.map(m => m.name === dist.material ? { ...m, quantity: Math.max(0, m.quantity - dist.amount) } : m));
+            if (prevMatSnapshot) {
+                setMaterials(prev => prev.map(m => m.id === prevMatSnapshot.id ? prevMatSnapshot : m));
+            }
             setToast({ msg: language === 'en' ? 'Failed to delete distribution' : 'حدث خطأ أثناء الحذف', type: 'error' });
         } finally {
             setDeletingDistIds(prev => prev.filter(id => id !== dist.id));
@@ -3714,17 +4084,40 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                 </select>
                                             </div>
                                             {distMaterial && (() => {
-                                                const matObj = materials.find(m => m.name === distMaterial);
+                                                const matObj = materials.find(m => m.name === distMaterial) || materials.find(m => m.name.trim() === distMaterial.trim());
                                                 const bInfo = getMaterialBatchInfo(matObj);
-                                                if (!bInfo.hasBatches) return null;
+                                                if (!bInfo.hasBatches) {
+                                                    const hasSingleMeta = Boolean(matObj && (matObj.tradeName || matObj.manufacturer || matObj.lotNumber || matObj.expireDate));
+                                                    if (!hasSingleMeta) return null;
+                                                    return (
+                                                        <div className="pt-1">
+                                                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                                                <i className="fas fa-check-circle text-emerald-600 text-[10px]"></i>
+                                                                {language === 'en' ? 'Will arrive as: ' : 'سيصل للموظف بنوع: '}
+                                                                {formatBatchLabel(matObj)}
+                                                            </span>
+                                                        </div>
+                                                    );
+                                                }
+                                                const activeDistSelection = (
+                                                    distBatchId &&
+                                                    (distBatchId === '__UNASSIGNED__'
+                                                        ? bInfo.unassignedQty > 0
+                                                        : bInfo.batches.some(b => b.id === distBatchId && b.quantity > 0))
+                                                )
+                                                    ? distBatchId
+                                                    : getDefaultBatchSelection(matObj);
+                                                const activeBatchObj = activeDistSelection && activeDistSelection !== '__UNASSIGNED__'
+                                                    ? bInfo.batches.find(b => b.id === activeDistSelection)
+                                                    : undefined;
                                                 return (
-                                                    <div className="space-y-1 pt-1">
+                                                    <div className="space-y-1.5 pt-1">
                                                         <label className="block text-xs font-bold text-orange-700">
                                                             {language === 'en' ? 'Company / Batch to Hand Over' : 'الشركة / الدفعة المسلّمة للموظف'}
                                                         </label>
                                                         <select
                                                             className="w-full bg-orange-50/70 border border-orange-200 rounded-xl p-3 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-orange-300"
-                                                            value={distBatchId || getDefaultBatchSelection(matObj)}
+                                                            value={activeDistSelection}
                                                             onChange={e => setDistBatchId(e.target.value)}
                                                         >
                                                             {bInfo.batches.filter(b => b.quantity > 0).map(b => (
@@ -3738,6 +4131,24 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                                 </option>
                                                             )}
                                                         </select>
+                                                        {activeBatchObj ? (
+                                                            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                                                <i className="fas fa-check-circle text-emerald-600 text-[10px]"></i>
+                                                                <span>
+                                                                    {language === 'en' ? 'Will arrive as: ' : 'سيصل للموظف بنوع: '}
+                                                                    {formatBatchLabel(activeBatchObj)}
+                                                                </span>
+                                                            </div>
+                                                        ) : activeDistSelection === '__UNASSIGNED__' ? (
+                                                            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
+                                                                <i className="fas fa-exclamation-triangle text-amber-600 text-[10px]"></i>
+                                                                <span>
+                                                                    {language === 'en'
+                                                                        ? 'Warning: Unassigned stock selected. Pick a batch above if available.'
+                                                                        : 'تنبيه: هذا رصيد غير مصنّف — اختر شركة/دفعة محددة أو صنّفه من صفحة المواد.'}
+                                                                </span>
+                                                            </div>
+                                                        ) : null}
                                                     </div>
                                                 );
                                             })()}
@@ -3816,14 +4227,34 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                 const s = distListSearch.toLowerCase();
                                                 return d.material.toLowerCase().includes(s) ||
                                                     d.staffName.toLowerCase().includes(s) ||
+                                                    (d.batchLabel && d.batchLabel.toLowerCase().includes(s)) ||
+                                                    (d.tradeName && d.tradeName.toLowerCase().includes(s)) ||
+                                                    (d.manufacturer && d.manufacturer.toLowerCase().includes(s)) ||
+                                                    (d.lotNumber && d.lotNumber.toLowerCase().includes(s)) ||
                                                     (d.distributedBy && d.distributedBy.toLowerCase().includes(s)) ||
                                                     (d.transferPartner && d.transferPartner.toLowerCase().includes(s));
                                             })
-                                            .map(d => (
+                                            .map(d => {
+                                                const distBatchText = d.batchLabel || (d.tradeName || d.manufacturer || d.lotNumber || d.expireDate ? formatBatchLabel(d) : '');
+                                                return (
                                                 <div key={d.id} className="bg-slate-50 hover:bg-orange-50/30 p-3.5 rounded-xl flex items-center gap-3 shadow-sm border border-slate-100/80 transition-all">
                                                     <div className="w-10 h-10 bg-orange-100 text-orange-600 rounded-xl flex items-center justify-center font-black text-sm shrink-0"><i className="fas fa-user-tag"></i></div>
                                                     <div className="flex-1 min-w-0">
                                                         <h4 className="font-bold text-slate-800 text-sm truncate">{d.material}</h4>
+                                                        {distBatchText ? (
+                                                            <div className="mt-0.5">
+                                                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-100/80 text-orange-900 border border-orange-200 max-w-full truncate">
+                                                                    <i className="fas fa-tag text-[8px] text-orange-600"></i>
+                                                                    <span className="truncate">{distBatchText}</span>
+                                                                </span>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="mt-0.5">
+                                                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-600">
+                                                                    {language === 'en' ? 'Unassigned' : 'غير مصنّف'}
+                                                                </span>
+                                                            </div>
+                                                        )}
                                                         <div className="text-[10px] text-slate-500 space-y-0.5 mt-0.5">
                                                             <div className="flex items-center gap-1.5 truncate">
                                                                 <i className="fas fa-user text-slate-300 text-[9px]"></i> 
@@ -3865,7 +4296,8 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                         </button>
                                                     </div>
                                                 </div>
-                                            ))}
+                                                );
+                                            })}
                                     </div>
                                 </div>
                             </div>
@@ -4215,7 +4647,8 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                 >
                                                     <option value="">...</option>
                                                     {materials.map(m => {
-                                                        const availTotal = getCustodyBatchBalances(m.name, isUserDistribution, isUserUsage).reduce((s, b) => s + Math.max(0, b.balance), 0);
+                                                        const batchList = getCustodyBatchBalances(m.name, isUserDistribution, isUserUsage);
+                                                        const availTotal = Math.max(0, Math.round(batchList.reduce((s, b) => s + b.balance, 0) * 100) / 100);
                                                         if (availTotal <= 0) return null;
                                                         return (
                                                             <option key={m.id} value={m.name}>
@@ -4328,7 +4761,8 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                 >
                                                     <option value="">{language === 'en' ? 'Select material to transfer...' : 'اختر المادة لنقلها...'}</option>
                                                     {materials.map(m => {
-                                                        const balance = getCustodyBatchBalances(m.name, isUserDistribution, isUserUsage).reduce((s, b) => s + Math.max(0, b.balance), 0);
+                                                        const batchList = getCustodyBatchBalances(m.name, isUserDistribution, isUserUsage);
+                                                        const balance = Math.max(0, Math.round(batchList.reduce((s, b) => s + b.balance, 0) * 100) / 100);
                                                         if (balance <= 0) return null;
                                                         return (
                                                             <option key={m.id} value={m.name}>
@@ -4418,6 +4852,12 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                     <div className="flex justify-between items-start">
                                                         <div>
                                                             <h4 className="font-bold text-slate-800 text-sm">{tr.material}</h4>
+                                                            {(tr.batchLabel || tr.tradeName || tr.manufacturer || tr.lotNumber || tr.expireDate) && (
+                                                                <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200">
+                                                                    <i className="fas fa-tag text-[8px] text-teal-600"></i>
+                                                                    {tr.batchLabel || formatBatchLabel(tr)}
+                                                                </span>
+                                                            )}
                                                             <p className="text-xs text-slate-500 mt-1">
                                                                 {t('inv.custody.transferor')}: <span className="font-bold text-slate-700">{tr.senderName}</span>
                                                             </p>
@@ -4474,9 +4914,17 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                                                 <i className="fas fa-file-medical"></i>
                                                             </div>
                                                             <div className="flex-1 min-w-0">
-                                                                <div className="flex justify-between items-start">
-                                                                    <h4 className="font-bold text-slate-800 text-sm truncate">{u.material}</h4>
-                                                                    <span className="text-red-500 font-extrabold text-sm">
+                                                                <div className="flex justify-between items-start gap-2">
+                                                                    <div className="min-w-0">
+                                                                        <h4 className="font-bold text-slate-800 text-sm truncate">{u.material}</h4>
+                                                                        {(u.batchLabel || u.tradeName || u.manufacturer || u.lotNumber || u.expireDate) && (
+                                                                            <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 max-w-full truncate">
+                                                                                <i className="fas fa-tag text-[8px] text-teal-600"></i>
+                                                                                <span className="truncate">{u.batchLabel || formatBatchLabel(u)}</span>
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <span className="text-red-500 font-extrabold text-sm shrink-0">
                                                                         -{u.amount}
                                                                     </span>
                                                                 </div>
@@ -4508,27 +4956,115 @@ const InventorySystem: React.FC<InventorySystemProps> = ({ userRole, userName, u
                                     const balance = Math.round((distributed - used) * 100) / 100;
                                     if (distributed === 0) return null;
                                     const activeBatches = batchBalances.filter(b => b.balance > 0);
+                                    const isExpanded = expandedCustodyMatId === m.id;
+                                    const matMovements = isExpanded
+                                        ? [
+                                            ...distributions
+                                                .filter(d => d.material.trim() === m.name.trim() && isUserDistribution(d))
+                                                .map(d => {
+                                                    const recordedMs = getMovementTimeMs(d);
+                                                    const reportMs = getRecordTimeMs(d.date);
+                                                    return {
+                                                        id: `d-${d.id}`,
+                                                        kind: d.amount >= 0 ? 'in' as const : 'out' as const,
+                                                        amount: d.amount,
+                                                        timeMs: recordedMs,
+                                                        reportTimeMs: reportMs,
+                                                        hasSeparateCreatedAt: Boolean(d.createdAt),
+                                                        label: d.batchLabel || ((d.tradeName || d.manufacturer || d.lotNumber || d.expireDate) ? formatBatchLabel(d) : (language === 'en' ? 'Unassigned' : 'غير مصنّف')),
+                                                        note: d.isTransfer
+                                                            ? (d.amount < 0
+                                                                ? (language === 'en' ? `Transfer to ${d.transferPartner}` : `تحويل إلى ${d.transferPartner}`)
+                                                                : (language === 'en' ? `Transfer from ${d.transferPartner}` : `تحويل من ${d.transferPartner}`))
+                                                            : (language === 'en' ? `From ${d.distributedBy || 'Store'}` : `استلام من ${d.distributedBy || 'المخزن'}`),
+                                                    };
+                                                }),
+                                            ...usages
+                                                .filter(u => u.material.trim() === m.name.trim() && u.fromCustody && isUserUsage(u))
+                                                .map(u => {
+                                                    const recordedMs = getMovementTimeMs(u);
+                                                    const reportMs = getRecordTimeMs(u.date);
+                                                    return {
+                                                        id: `u-${u.id}`,
+                                                        kind: 'usage' as const,
+                                                        amount: -Math.abs(u.amount),
+                                                        timeMs: recordedMs,
+                                                        reportTimeMs: reportMs,
+                                                        hasSeparateCreatedAt: Boolean(u.createdAt),
+                                                        label: u.batchLabel || ((u.tradeName || u.manufacturer || u.lotNumber || u.expireDate) ? formatBatchLabel(u) : (language === 'en' ? 'Unassigned' : 'غير مصنّف')),
+                                                        note: u.patientFileNumber
+                                                            ? (language === 'en' ? `File: ${u.patientFileNumber}` : `ملف: ${u.patientFileNumber}`)
+                                                            : (language === 'en' ? 'Custody usage' : 'صرف من العهدة'),
+                                                    };
+                                                }),
+                                        ].sort((a, b) => b.timeMs - a.timeMs).slice(0, 15)
+                                        : [];
                                     return (
-                                        <div key={m.id} className="bg-white p-4 rounded-2xl flex items-start gap-4 shadow-sm border border-slate-100">
-                                            <div className="w-12 h-12 bg-teal-50 text-teal-500 rounded-xl flex items-center justify-center font-black shrink-0"><i className="fas fa-boxes"></i></div>
-                                            <div className="flex-1 min-w-0">
-                                                <h4 className="font-bold text-slate-800">{m.name}</h4>
-                                                <div className="text-xs text-slate-500 flex items-center gap-2 mt-1">
-                                                    {language === 'en' ? `Received: ${distributed} | Used: ${used}` : `المستلم: ${distributed} | المنصرف: ${used}`}
-                                                </div>
-                                                {activeBatches.length > 0 && !(activeBatches.length === 1 && activeBatches[0].batchId === '__UNASSIGNED__') && (
-                                                    <div className="flex flex-wrap gap-1 mt-2">
-                                                        {activeBatches.map(b => (
-                                                            <span key={b.batchId} className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-100">
-                                                                {b.label}: {b.balance}
-                                                            </span>
-                                                        ))}
+                                        <div key={m.id} className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                                            <div className="flex items-start gap-4">
+                                                <div className="w-12 h-12 bg-teal-50 text-teal-500 rounded-xl flex items-center justify-center font-black shrink-0"><i className="fas fa-boxes"></i></div>
+                                                <div className="flex-1 min-w-0">
+                                                    <h4 className="font-bold text-slate-800">{m.name}</h4>
+                                                    <div className="text-xs text-slate-500 flex items-center gap-2 mt-1">
+                                                        {language === 'en' ? `Received: ${distributed} | Used: ${used}` : `المستلم: ${distributed} | المنصرف: ${used}`}
                                                     </div>
-                                                )}
+                                                    {activeBatches.length > 0 && !(activeBatches.length === 1 && activeBatches[0].batchId === '__UNASSIGNED__') && (
+                                                        <div className="flex flex-wrap gap-1 mt-2">
+                                                            {activeBatches.map(b => (
+                                                                <span key={b.batchId} className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-100">
+                                                                    {b.label}: {b.balance}
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="text-center shrink-0 flex flex-col items-center gap-1">
+                                                    <span className={`block font-black ${balance > 0 ? 'text-teal-600' : 'text-red-500'}`}>{balance}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setExpandedCustodyMatId(prev => prev === m.id ? null : m.id)}
+                                                        className="text-[10px] font-bold text-slate-400 hover:text-teal-600 px-1.5 py-0.5 rounded hover:bg-teal-50 transition-colors cursor-pointer"
+                                                    >
+                                                        <i className={`fas fa-chevron-${isExpanded ? 'up' : 'down'} text-[9px] me-1`}></i>
+                                                        {language === 'en' ? 'Details' : 'الحركات'}
+                                                    </button>
+                                                </div>
                                             </div>
-                                            <div className="text-center shrink-0">
-                                                <span className={`block font-black ${balance > 0 ? 'text-teal-600' : 'text-red-500'}`}>{balance}</span>
-                                            </div>
+                                            {isExpanded && (
+                                                <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 max-h-56 overflow-y-auto">
+                                                    {matMovements.map(mv => {
+                                                        const locale = language === 'en' ? 'en-US' : 'ar-EG';
+                                                        const sameDay = mv.timeMs > 0 && mv.reportTimeMs > 0
+                                                            ? new Date(mv.timeMs).toDateString() === new Date(mv.reportTimeMs).toDateString()
+                                                            : true;
+                                                        return (
+                                                        <div key={mv.id} className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="font-bold text-slate-700 truncate">{mv.label}</div>
+                                                                <div className="text-[10px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                                                    <span>{mv.note}</span>
+                                                                    {mv.timeMs > 0 && (
+                                                                        <span className="font-mono">
+                                                                            {new Date(mv.timeMs).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}
+                                                                            {mv.hasSeparateCreatedAt ? ` ${new Date(mv.timeMs).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : ''}
+                                                                        </span>
+                                                                    )}
+                                                                    {mv.hasSeparateCreatedAt && !sameDay && mv.reportTimeMs > 0 && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-bold text-[9px]">
+                                                                            {language === 'en' ? 'Report date: ' : 'تاريخ الصرف: '}
+                                                                            {new Date(mv.reportTimeMs).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' })}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                            <span className={`font-black shrink-0 ${mv.amount >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                                                                {mv.amount >= 0 ? `+${mv.amount}` : mv.amount}
+                                                            </span>
+                                                        </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
                                         </div>
                                     );
                                 })}

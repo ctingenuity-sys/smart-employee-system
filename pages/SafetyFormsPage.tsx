@@ -33,6 +33,7 @@ interface HazMatItem {
   purpose: string;
   inventoryMaterialId?: string;
   inventoryBatchKey?: string;
+  inventoryStockQty?: number;
 }
 
 interface SignatureBlock {
@@ -527,6 +528,13 @@ const getNumericTotalQty = (val?: string): number => {
   return found ? Math.round(sum * 100) / 100 : NaN;
 };
 
+// Permitted Qty is the maximum ALLOWED STORAGE (warehouse stock on hand), never monthly used quantity.
+const isOverPermittedStorage = (item: HazMatItem): boolean => {
+  if (typeof item.inventoryStockQty !== 'number' || isNaN(item.inventoryStockQty)) return false;
+  const perm = parseFloat(item.permittedQty);
+  return !isNaN(perm) && perm >= 0 && item.inventoryStockQty > perm;
+};
+
 const csvEscape = (v: unknown): string => {
   const s = String(v ?? '');
   return `"${s.replace(/"/g, '""')}"`;
@@ -668,8 +676,6 @@ const SafetyFormsPage: React.FC = () => {
   const [invPullLoading, setInvPullLoading] = useState(false);
   const [invPullItems, setInvPullItems] = useState<InventoryPullCandidate[]>([]);
   const [invPullFilter, setInvPullFilter] = useState<'HAZMAT' | 'ALL' | 'USED_MONTH'>('HAZMAT');
-  const [invQtySource, setInvQtySource] = useState<'used' | 'stock'>('stock');
-  const [invVolSource, setInvVolSource] = useState<'used' | 'pack'>('pack');
   const [invMergeMode, setInvMergeMode] = useState<'merge' | 'append'>('merge');
   const [invSyncBack, setInvSyncBack] = useState(true);
   const [invPullSearch, setInvPullSearch] = useState('');
@@ -887,9 +893,7 @@ const SafetyFormsPage: React.FC = () => {
       if (exp === 'expired') expired++;
       if (exp === 'soon') expiringSoon++;
       if (item.healthHazard >= 2 || item.fireHazard >= 2 || item.reactivityHazard >= 2) highHazard++;
-      const qty = getNumericTotalQty(item.quantity);
-      const perm = parseFloat(item.permittedQty);
-      if (!isNaN(qty) && !isNaN(perm) && perm >= 0 && qty > perm) overPermitted++;
+      if (isOverPermittedStorage(item)) overPermitted++;
     });
     return { total: hazmatDoc.items.length, expired, expiringSoon, highHazard, overPermitted };
   }, [hazmatDoc.items]);
@@ -906,9 +910,7 @@ const SafetyFormsPage: React.FC = () => {
       } else if (hazmatExpiryFilter === 'HAZARD') {
         if (!(item.healthHazard >= 2 || item.fireHazard >= 2 || item.reactivityHazard >= 2)) return false;
       } else if (hazmatExpiryFilter === 'OVER') {
-        const qty = getNumericTotalQty(item.quantity);
-        const perm = parseFloat(item.permittedQty);
-        if (isNaN(qty) || isNaN(perm) || qty <= perm) return false;
+        if (!isOverPermittedStorage(item)) return false;
       }
       if (q) {
         const hay = `${item.genericName} ${item.tradeName} ${item.manufacturer} ${item.lotNumber} ${item.purpose} ${item.physicalState}`.toLowerCase();
@@ -977,6 +979,7 @@ const SafetyFormsPage: React.FC = () => {
                 id: editingItemId,
                 ...(it.inventoryMaterialId ? { inventoryMaterialId: it.inventoryMaterialId } : {}),
                 ...(it.inventoryBatchKey ? { inventoryBatchKey: it.inventoryBatchKey } : {}),
+                ...(typeof it.inventoryStockQty === 'number' ? { inventoryStockQty: it.inventoryStockQty } : {}),
               }
             : it
         )
@@ -1204,7 +1207,7 @@ const SafetyFormsPage: React.FC = () => {
       targetDeptId: string,
       targetMonthKey: string,
       currentItems: HazMatItem[],
-      qtySource: 'used' | 'stock' = 'stock',
+      qtySource: 'used' | 'stock' = 'used',
       volSource: 'used' | 'pack' = 'pack'
     ): Promise<InventoryPullCandidate[]> => {
       // Strict per-department isolation: never query across other departments.
@@ -1657,7 +1660,7 @@ const SafetyFormsPage: React.FC = () => {
 
   const fetchInventoryCandidates = useCallback(
     async (
-      qtySource: 'used' | 'stock' = 'stock',
+      qtySource: 'used' | 'stock' = 'used',
       filterMode: 'HAZMAT' | 'ALL' | 'USED_MONTH' = 'HAZMAT',
       volSource: 'used' | 'pack' = 'pack',
       autoFallbackToAll: boolean = false
@@ -1735,7 +1738,7 @@ const SafetyFormsPage: React.FC = () => {
           selectedDepartmentId,
           monthKey,
           snapshotDoc.items,
-          'stock',
+          'used',
           'pack'
         );
         if (autoSyncedKeyRef.current !== currentKey || candidates.length === 0) return;
@@ -1783,7 +1786,7 @@ const SafetyFormsPage: React.FC = () => {
               const nextQty = cand.quantity.trim() || prev.quantity;
               const nextLot = cand.lotNumber.trim() || prev.lotNumber;
               const nextExp = cand.expireDate || prev.expireDate;
-              const nextVol = prev.volume.trim() || cand.volume.trim();
+              const nextVol = cand.volume.trim() || prev.volume.trim();
               const nextPerm = prev.permittedQty.trim() || cand.permittedQty.trim();
               const nextPurp = prev.purpose.trim() || cand.purpose.trim();
               const nextSpec = prev.specificHazard.trim() || cand.specificHazard.trim();
@@ -1792,6 +1795,7 @@ const SafetyFormsPage: React.FC = () => {
               const nextReact = prev.reactivityHazard || cand.reactivityHazard;
               const nextMatId = cand.materialId || prev.inventoryMaterialId;
               const nextBatchKey = cand.batchKey || prev.inventoryBatchKey;
+              const nextStockQty = cand.stockQty;
 
               const rowChanged =
                 nextQty !== prev.quantity ||
@@ -1805,7 +1809,8 @@ const SafetyFormsPage: React.FC = () => {
                 nextFire !== prev.fireHazard ||
                 nextReact !== prev.reactivityHazard ||
                 nextMatId !== prev.inventoryMaterialId ||
-                nextBatchKey !== prev.inventoryBatchKey;
+                nextBatchKey !== prev.inventoryBatchKey ||
+                nextStockQty !== prev.inventoryStockQty;
 
               if (rowChanged) {
                 nextItems[targetIdx] = {
@@ -1820,6 +1825,7 @@ const SafetyFormsPage: React.FC = () => {
                   healthHazard: nextHealth,
                   fireHazard: nextFire,
                   reactivityHazard: nextReact,
+                  inventoryStockQty: nextStockQty,
                   ...(nextMatId ? { inventoryMaterialId: nextMatId } : {}),
                   ...(nextBatchKey ? { inventoryBatchKey: nextBatchKey } : {}),
                 };
@@ -1846,6 +1852,7 @@ const SafetyFormsPage: React.FC = () => {
             reactivityHazard: cand.reactivityHazard,
             specificHazard: cand.specificHazard.trim(),
             purpose: cand.purpose.trim(),
+            inventoryStockQty: cand.stockQty,
             ...(cand.materialId ? { inventoryMaterialId: cand.materialId } : {}),
             ...(cand.batchKey ? { inventoryBatchKey: cand.batchKey } : {}),
           });
@@ -1878,9 +1885,7 @@ const SafetyFormsPage: React.FC = () => {
     setIsInvPullOpen(true);
     setInvPullSearch('');
     setInvPullFilter('HAZMAT');
-    setInvQtySource('stock');
-    setInvVolSource('pack');
-    await fetchInventoryCandidates('stock', 'HAZMAT', 'pack', true);
+    await fetchInventoryCandidates('used', 'HAZMAT', 'pack', true);
   };
 
   const handleInvFilterChange = (nextFilter: 'HAZMAT' | 'ALL' | 'USED_MONTH') => {
@@ -1896,29 +1901,6 @@ const SafetyFormsPage: React.FC = () => {
             : item.usedInMonth > 0;
         return { ...item, selected: shouldSelect };
       })
-    );
-  };
-
-  const handleInvQtySourceChange = (nextSource: 'used' | 'stock') => {
-    setInvQtySource(nextSource);
-    setInvPullItems((prev) =>
-      prev.map((item) => ({
-        ...item,
-        quantity:
-          nextSource === 'used'
-            ? item.usedQtyLines || String(Math.round(item.usedInMonth * 100) / 100)
-            : item.stockQtyLines || String(Math.round(item.stockQty * 100) / 100),
-      }))
-    );
-  };
-
-  const handleInvVolSourceChange = (nextSource: 'used' | 'pack') => {
-    setInvVolSource(nextSource);
-    setInvPullItems((prev) =>
-      prev.map((item) => ({
-        ...item,
-        volume: nextSource === 'used' ? String(item.usedInMonth) : item.packVolume,
-      }))
     );
   };
 
@@ -1996,6 +1978,7 @@ const SafetyFormsPage: React.FC = () => {
             reactivityHazard: cand.reactivityHazard !== undefined ? cand.reactivityHazard : prev.reactivityHazard,
             specificHazard: cand.specificHazard.trim() || prev.specificHazard,
             purpose: cand.purpose.trim() || prev.purpose,
+            inventoryStockQty: cand.stockQty,
             ...(linkedMatId || prev.inventoryMaterialId
               ? { inventoryMaterialId: linkedMatId || prev.inventoryMaterialId }
               : {}),
@@ -2021,6 +2004,7 @@ const SafetyFormsPage: React.FC = () => {
             reactivityHazard: cand.reactivityHazard,
             specificHazard: cand.specificHazard.trim(),
             purpose: cand.purpose.trim(),
+            inventoryStockQty: cand.stockQty,
             ...(linkedMatId ? { inventoryMaterialId: linkedMatId } : {}),
             ...(linkedBatchKey ? { inventoryBatchKey: linkedBatchKey } : {}),
           });
@@ -2043,6 +2027,7 @@ const SafetyFormsPage: React.FC = () => {
           reactivityHazard: cand.reactivityHazard,
           specificHazard: cand.specificHazard.trim(),
           purpose: cand.purpose.trim(),
+          inventoryStockQty: cand.stockQty,
           ...(linkedMatId ? { inventoryMaterialId: linkedMatId } : {}),
           ...(linkedBatchKey ? { inventoryBatchKey: linkedBatchKey } : {}),
         });
@@ -2050,7 +2035,7 @@ const SafetyFormsPage: React.FC = () => {
       }
 
       // Group sync-back edits per materialId so multiple batches of the same material never overwrite each other.
-      // Never overwrite volume when invVolSource === 'used' (monthly used count != pack size).
+      // Volume is always locked to container pack size, so syncing it back is safe.
       if (invSyncBack && cand.materialId) {
         const patch: Record<string, any> = {
           physicalState: cand.physicalState || 'Liquid',
@@ -2063,13 +2048,11 @@ const SafetyFormsPage: React.FC = () => {
           reactivityHazard: cand.reactivityHazard,
           specificHazard: cand.specificHazard.trim(),
           purpose: cand.purpose.trim(),
+          volume: cand.volume.trim(),
         };
         if (!cand.isGroupedMultiBatch) {
           patch.lotNumber = cand.lotNumber.trim();
           patch.expireDate = cand.expireDate || '';
-        }
-        if (invVolSource === 'pack') {
-          patch.volume = cand.volume.trim();
         }
         if (cand.batchId) {
           if (!batchSyncByMatId.has(cand.materialId)) {
@@ -2648,9 +2631,12 @@ const SafetyFormsPage: React.FC = () => {
                 {hazmatKPIs.expiringSoon}
               </p>
             </div>
-            <div className={`rounded-xl border p-3 ${cardBg}`}>
+            <div
+              className={`rounded-xl border p-3 ${cardBg}`}
+              title={isAr ? 'مقارنة رصيد التخزين الفعلي بالمخزن مع الحد المسموح تخزينه فقط (لا علاقة له بعدد المستخدم)' : 'Compares current warehouse stock against permitted storage limit only (not monthly used count)'}
+            >
               <p className={`text-[11px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                {isAr ? 'تجاوزت المسموح' : 'Over Permitted'}
+                {isAr ? 'تجاوزت حد التخزين' : 'Over Storage Limit'}
               </p>
               <p className={`text-2xl font-extrabold mt-0.5 ${hazmatKPIs.overPermitted > 0 ? 'text-orange-500' : 'text-emerald-600'}`}>
                 {hazmatKPIs.overPermitted}
@@ -2706,7 +2692,7 @@ const SafetyFormsPage: React.FC = () => {
               >
                 <option value="ALL">{isAr ? 'كل الحالات' : 'All Status'}</option>
                 <option value="ALERT">{isAr ? 'قريبة/منتهية الصلاحية' : 'Expiring / Expired'}</option>
-                <option value="OVER">{isAr ? 'تجاوزت الحد المسموح' : 'Over Permitted Qty'}</option>
+                <option value="OVER">{isAr ? 'تجاوزت حد التخزين المسموح' : 'Over Permitted Storage'}</option>
                 <option value="HAZARD">{isAr ? 'خطورة ≥ 2' : 'Hazard ≥ 2'}</option>
               </select>
 
@@ -2899,8 +2885,7 @@ const SafetyFormsPage: React.FC = () => {
                         const rowLineCount = isMultiRow ? Math.max(lotLines.length, expLines.length, qtyLines.length) : 1;
                         const expStatus = getWorstExpiryStatus(item.expireDate);
                         const qty = getNumericTotalQty(item.quantity);
-                        const perm = parseFloat(item.permittedQty);
-                        const isOver = !isNaN(qty) && !isNaN(perm) && perm >= 0 && qty > perm;
+                        const isOver = isOverPermittedStorage(item);
                         const fullIdx = hazmatDoc.items.findIndex((it) => it.id === item.id);
                         const isFirst = fullIdx <= 0;
                         const isLast = fullIdx === -1 || fullIdx >= hazmatDoc.items.length - 1;
@@ -3010,9 +2995,7 @@ const SafetyFormsPage: React.FC = () => {
                               )}
                             </td>
                             <td
-                              className={`border border-black px-1.5 py-1.5 font-bold ${isMultiRow ? 'align-top' : 'align-middle'} ${
-                                isOver ? 'text-orange-600 print:text-black' : ''
-                              }`}
+                              className={`border border-black px-1.5 py-1.5 font-bold ${isMultiRow ? 'align-top' : 'align-middle'}`}
                             >
                               {qtyLines.length <= 1 ? (
                                 <span>{qtyLines[0] || item.quantity || '-'}</span>
@@ -3032,7 +3015,26 @@ const SafetyFormsPage: React.FC = () => {
                               )}
                             </td>
                             <td className="border border-black px-1.5 py-1.5">{item.volume}</td>
-                            <td className="border border-black px-1.5 py-1.5">{item.permittedQty}</td>
+                            <td
+                              className={`border border-black px-1.5 py-1.5 ${
+                                isOver ? 'bg-orange-100 text-orange-800 font-extrabold print:bg-transparent print:text-black' : ''
+                              }`}
+                              title={
+                                isOver
+                                  ? isAr
+                                    ? `رصيد المخزن الحالي (${item.inventoryStockQty}) يتجاوز الحد المسموح تخزينه (${item.permittedQty})`
+                                    : `Current warehouse stock (${item.inventoryStockQty}) exceeds permitted storage (${item.permittedQty})`
+                                  : typeof item.inventoryStockQty === 'number'
+                                  ? isAr
+                                    ? `رصيد المخزن الحالي: ${item.inventoryStockQty} (المسموح تخزينه: ${item.permittedQty || '-'})`
+                                    : `Current warehouse stock: ${item.inventoryStockQty} (Permitted storage: ${item.permittedQty || '-'})`
+                                  : isAr
+                                  ? 'الحد المسموح تخزينه في المخزن'
+                                  : 'Maximum permitted storage quantity'
+                              }
+                            >
+                              {item.permittedQty}
+                            </td>
                             <td
                               className="border border-black px-1.5 py-1.5 font-extrabold text-black"
                               style={{ backgroundColor: '#0070c0' }}
@@ -4154,59 +4156,29 @@ const SafetyFormsPage: React.FC = () => {
                 </button>
               </div>
 
-              <div
-                className={`inline-flex rounded-xl border p-0.5 text-[11px] font-bold ${
-                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-300'
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${
+                  isDark
+                    ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
                 }`}
-                title={isAr ? 'مصدر عمود الكمية (Quantity)' : 'Quantity column source'}
+                title={isAr ? 'عمود الكمية (Quantity) ثابت على عدد المستخدم في الشهر' : 'Quantity column is fixed to monthly used count'}
               >
-                <span className="px-2 py-1 text-slate-400">{isAr ? 'الكمية:' : 'Qty:'}</span>
-                <button
-                  type="button"
-                  onClick={() => handleInvQtySourceChange('used')}
-                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                    invQtySource === 'used' ? 'bg-emerald-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
-                  }`}
-                >
-                  {isAr ? 'المستخدم الشهر ده' : 'Used (Month)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleInvQtySourceChange('stock')}
-                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                    invQtySource === 'stock' ? 'bg-emerald-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
-                  }`}
-                >
-                  {isAr ? 'الرصيد' : 'Stock'}
-                </button>
-              </div>
+                <i className="fas fa-lock text-[9px]"></i>
+                <span>{isAr ? 'الكمية: عدد المستخدم' : 'Qty: Used (Month)'}</span>
+              </span>
 
-              <div
-                className={`inline-flex rounded-xl border p-0.5 text-[11px] font-bold ${
-                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-300'
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${
+                  isDark
+                    ? 'bg-blue-950/40 border-blue-700/60 text-blue-300'
+                    : 'bg-blue-50 border-blue-200 text-blue-700'
                 }`}
-                title={isAr ? 'مصدر عمود الحجم/الوحدة (Volume)' : 'Volume/Unit column source'}
+                title={isAr ? 'عمود الحجم (Volume) ثابت على حجم العبوة' : 'Volume column is fixed to container pack size'}
               >
-                <span className="px-2 py-1 text-slate-400">{isAr ? 'الحجم/الوحدة:' : 'Vol:'}</span>
-                <button
-                  type="button"
-                  onClick={() => handleInvVolSourceChange('pack')}
-                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                    invVolSource === 'pack' ? 'bg-blue-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
-                  }`}
-                >
-                  {isAr ? 'حجم العبوة' : 'Pack Size'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleInvVolSourceChange('used')}
-                  className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                    invVolSource === 'used' ? 'bg-blue-600 text-white' : isDark ? 'text-slate-300' : 'text-slate-600'
-                  }`}
-                >
-                  {isAr ? 'عدد المستخدم' : 'Used Count'}
-                </button>
-              </div>
+                <i className="fas fa-lock text-[9px]"></i>
+                <span>{isAr ? 'الحجم: حجم العبوة' : 'Vol: Pack Size'}</span>
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -4227,7 +4199,7 @@ const SafetyFormsPage: React.FC = () => {
               )}
               <button
                 type="button"
-                onClick={() => fetchInventoryCandidates(invQtySource, invPullFilter, invVolSource)}
+                onClick={() => fetchInventoryCandidates('used', invPullFilter, 'pack')}
                 className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer flex items-center gap-1.5 ${
                   isDark ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
                 }`}
